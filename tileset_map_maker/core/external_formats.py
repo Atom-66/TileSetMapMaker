@@ -1,11 +1,15 @@
 import base64
 import gzip
+import math
 import os
 import shutil
 import struct
 import xml.etree.ElementTree as ET
 import zlib
+from pathlib import PureWindowsPath
 from typing import Dict, List, Optional, Tuple
+
+from PyQt6.QtGui import QImageReader
 
 from ..models.asset import AssetType, TilesetConfig
 from ..models.layer import CollisionObject, CollisionShape, ItemType, MapItem
@@ -18,7 +22,8 @@ class ExternalFormatError(ValueError):
 
 
 def resolve_safe_asset_path(
-    base_dir: str, stored_path: str, allow_absolute: bool = True
+    base_dir: str, stored_path: str, allow_absolute: bool = True,
+    *, root_dir: Optional[str] = None,
 ) -> str:
     if os.path.isabs(stored_path):
         if not allow_absolute:
@@ -26,8 +31,8 @@ def resolve_safe_asset_path(
                 "Ścieżka zasobu w formacie zewnętrznym musi być relatywna."
             )
         return os.path.abspath(stored_path)
-    base = os.path.realpath(base_dir)
-    resolved = os.path.realpath(os.path.join(base, stored_path))
+    base = os.path.realpath(root_dir or base_dir)
+    resolved = os.path.realpath(os.path.join(base_dir, stored_path))
     try:
         common = os.path.commonpath((base, resolved))
     except ValueError as exc:
@@ -55,7 +60,8 @@ class TiledTMX:
     FLIP_H = 0x80000000
     FLIP_V = 0x40000000
     FLIP_D = 0x20000000
-    ALL_FLIP_FLAGS = FLIP_H | FLIP_V | FLIP_D
+    ROTATE_HEX_120 = 0x10000000
+    ALL_FLIP_FLAGS = FLIP_H | FLIP_V | FLIP_D | ROTATE_HEX_120
 
     last_warnings: List[str] = []
 
@@ -70,7 +76,7 @@ class TiledTMX:
             if fh and fv:
                 return gid, 180.0, False, False
             return gid, 0.0, fh, fv
-        # Anti-diagonal flip present
+        # Tiled swaps the axes before applying the horizontal and vertical flips.
         if fh and not fv:
             return gid, 90.0, False, False
         if fv and not fh:
@@ -134,9 +140,15 @@ class TiledTMX:
             raw_b64 = (data_node.text or "").strip()
             raw_bytes = base64.b64decode(raw_b64) if raw_b64 else b""
             if compression == "zlib":
-                raw_bytes = zlib.decompress(raw_bytes)
+                try:
+                    raw_bytes = zlib.decompress(raw_bytes)
+                except zlib.error as exc:
+                    raise ExternalFormatError("Uszkodzona warstwa TMX skompresowana zlib.") from exc
             elif compression == "gzip":
-                raw_bytes = gzip.decompress(raw_bytes)
+                try:
+                    raw_bytes = gzip.decompress(raw_bytes)
+                except (EOFError, zlib.error) as exc:
+                    raise ExternalFormatError("Uszkodzona warstwa TMX skompresowana gzip.") from exc
             elif compression == "zstd":
                 try:
                     import zstandard
@@ -500,6 +512,41 @@ class TiledTMX:
         return values
 
     @classmethod
+    def _recover_tileset_atlas(
+        cls, base_dir: str, source: str, tile_width: int, tile_height: int, tile_count: int
+    ) -> Optional[ET.Element]:
+        """Recover a missing TSX only when a local PNG matches its GID range."""
+        stem = PureWindowsPath(source).stem
+        key = stem.replace("_", " ").casefold()
+        matches = [
+            name for name in os.listdir(base_dir)
+            if name.lower().endswith(".png") and name[:-4].replace("_", " ").casefold() == key
+        ]
+        if tile_count <= 0 or len(matches) != 1:
+            return None
+        try:
+            image_path = resolve_safe_asset_path(base_dir, matches[0], allow_absolute=False)
+        except ExternalFormatError:
+            return None
+        size = QImageReader(image_path).size()
+        if not size.isValid():
+            return None
+        columns = size.width() // tile_width
+        rows = size.height() // tile_height
+        if columns * rows != tile_count:
+            return None
+        tileset = ET.Element(
+            "tileset", name=stem, tilewidth=str(tile_width), tileheight=str(tile_height),
+            columns=str(columns), tilecount=str(tile_count),
+        )
+        ET.SubElement(tileset, "image", source=matches[0])
+        cls.last_warnings.append(
+            f"Brak TSX: {source}. Użyto lokalnego atlasu {matches[0]} i siatki mapy "
+            f"{tile_width}×{tile_height} px (bez marginesów i odstępów)."
+        )
+        return tileset
+
+    @classmethod
     def import_project(
         cls, file_path: str, asset_manager: AssetManager
     ) -> Project:
@@ -551,24 +598,34 @@ class TiledTMX:
         gid_tiles: Dict[
             int, Tuple[str, int, int, int, int, int, int, int, int, Dict[str, object]]
         ] = {}
-        for tileset_node in root.findall("tileset"):
+        tileset_nodes = root.findall("tileset")
+        first_gids = sorted({int(node.get("firstgid", "1")) for node in tileset_nodes})
+        gid_ranges = {start: end - start for start, end in zip(first_gids, first_gids[1:])}
+        for tileset_node in tileset_nodes:
             source = tileset_node.get("source")
             first_gid = int(tileset_node.get("firstgid", "1"))
+            effective = tileset_node
+            source_dir = base_dir
             if source:
-                source_path = resolve_safe_asset_path(
-                    base_dir, source, allow_absolute=False
-                )
-                if not os.path.isfile(source_path):
-                    cls.last_warnings.append(f"Brakujący plik tilesetu TSX: {source}")
-                    continue
-                ts_root = ET.parse(source_path).getroot()
-                image_node = ts_root.find("image")
-                effective = ts_root
-                source_dir = os.path.dirname(source_path)
-            else:
-                image_node = tileset_node.find("image")
-                effective = tileset_node
-                source_dir = base_dir
+                path_error = None
+                try:
+                    source_path = resolve_safe_asset_path(base_dir, source, allow_absolute=False)
+                except ExternalFormatError as exc:
+                    source_path = None
+                    path_error = exc
+                if source_path and os.path.isfile(source_path):
+                    effective = ET.parse(source_path).getroot()
+                    source_dir = os.path.dirname(source_path)
+                else:
+                    effective = cls._recover_tileset_atlas(
+                        base_dir, source, tile_width, tile_height, gid_ranges.get(first_gid, 0)
+                    )
+                    if effective is None:
+                        if path_error is not None:
+                            raise path_error
+                        cls.last_warnings.append(f"Brakujący plik tilesetu TSX: {source}")
+                        continue
+            image_node = effective.find("image")
 
             # Support collection-of-images tilesets (<tile id="..."><image source="..."/></tile>)
             tile_offset = effective.find("tileoffset")
@@ -588,14 +645,16 @@ class TiledTMX:
                             continue
                         local_id = int(tnode.get("id", "0"))
                         img_src = t_img.get("source", "")
-                        img_path = resolve_safe_asset_path(source_dir, img_src, allow_absolute=False)
+                        img_path = resolve_safe_asset_path(
+                            source_dir, img_src, allow_absolute=False, root_dir=base_dir
+                        )
                         if not os.path.isfile(img_path):
                             cls.last_warnings.append(f"Brakujący obraz kafelka TMX: {img_src}")
                             continue
                         asset, _, err = asset_manager.import_single_file(
                             img_path, target_category_path="Tiled", force_asset_type=AssetType.SINGLE_IMAGE
                         )
-                        if asset:
+                        if asset and asset_manager.get_pixmap(asset.id):
                             asset.tileset_config = TilesetConfig(
                                 tile_width=asset.width,
                                 tile_height=asset.height,
@@ -620,7 +679,7 @@ class TiledTMX:
                                 asset.width,
                                 asset.height,
                                 tile_offset_x,
-                                tile_offset_y,
+                                tile_offset_y - (asset.height - tile_height),
                                 tile_properties.get(local_id, {}),
                             )
                 else:
@@ -631,7 +690,7 @@ class TiledTMX:
             if not image_source:
                 continue
             image_path = resolve_safe_asset_path(
-                source_dir, image_source, allow_absolute=False
+                source_dir, image_source, allow_absolute=False, root_dir=base_dir
             )
             if not os.path.isfile(image_path):
                 cls.last_warnings.append(f"Brakujący plik grafiki tilesetu: {image_source}")
@@ -639,8 +698,9 @@ class TiledTMX:
             asset, _, error = asset_manager.import_single_file(
                 image_path, target_category_path="Tiled", force_asset_type=AssetType.TILESET
             )
-            if not asset:
-                cls.last_warnings.append(error or f"Nie udało się zaimportować: {image_path}")
+            image = asset_manager.get_pixmap(asset.id) if asset else None
+            if image is None or image.isNull():
+                cls.last_warnings.append(error or f"Nie udało się wczytać obrazu: {image_path}")
                 continue
             tw = int(effective.get("tilewidth", tile_width))
             th = int(effective.get("tileheight", tile_height))
@@ -653,6 +713,7 @@ class TiledTMX:
                 columns = columns_raw
             rows_calc = max(1, (asset.height - 2 * margin + spacing) // max(1, th + spacing))
             tile_count = int(effective.get("tilecount", str(max(1, columns * rows_calc))))
+            asset.asset_type = AssetType.TILESET
             asset.tileset_config = TilesetConfig(
                 tile_width=tw, tile_height=th, margin_x=margin, margin_y=margin,
                 spacing_x=spacing, spacing_y=spacing,
@@ -685,13 +746,34 @@ class TiledTMX:
                     tile_properties.get(local_id, {}),
                 )
 
-        if root.findall("group"):
-            cls.last_warnings.append("Wykryto zagnieżdżone grupy <group> w TMX.")
-
         project.layers.clear()
+        layer_nodes = []
+
+        def collect_layers(parent, group_id=None, offset_x=0.0, offset_y=0.0):
+            for node in parent:
+                if node.tag == "group":
+                    group = project.add_group(node.get("name", "Group"), group_id)
+                    group.visible = node.get("visible", "1") == "1"
+                    group.opacity = float(node.get("opacity", "1"))
+                    group.locked = node.get("locked", "0") == "1"
+                    group.properties = cls._properties(node)
+                    layer_document_order[group.id] = len(layer_nodes)
+                    layer_nodes.append((node, group_id, offset_x, offset_y))
+                    collect_layers(
+                        node, group.id,
+                        offset_x + float(node.get("offsetx", "0")),
+                        offset_y + float(node.get("offsety", "0")),
+                    )
+                elif node.tag in ("layer", "objectgroup", "imagelayer"):
+                    layer_nodes.append((node, group_id, offset_x, offset_y))
+
         layer_lookup: Dict[str, object] = {}
         layer_document_order: Dict[str, int] = {}
-        for layer_node in root.findall("layer"):
+        collect_layers(root)
+        missing_gids = set()
+        for order, (layer_node, group_id, offset_x, offset_y) in enumerate(layer_nodes):
+            if layer_node.tag != "layer":
+                continue
             props = cls._properties(layer_node)
             layer_properties = {
                 key: value
@@ -703,14 +785,15 @@ class TiledTMX:
             }
             layer_offset_x = (
                 float(layer_node.get("x", "0")) * tile_width
-                + float(layer_node.get("offsetx", "0"))
+                + float(layer_node.get("offsetx", "0")) + offset_x
             )
             layer_offset_y = (
                 float(layer_node.get("y", "0")) * tile_height
-                + float(layer_node.get("offsety", "0"))
+                + float(layer_node.get("offsety", "0")) + offset_y
             )
             layer = project.add_layer(
                 layer_node.get("name", "Tiled Layer"),
+                group_id=group_id,
                 layer_type=str(
                     props.get("tileset_map_maker.layer_type", "tile")
                 ),
@@ -718,11 +801,12 @@ class TiledTMX:
             layer.id = str(props.get("tileset_map_maker.layer_id", layer.id))
             layer.visible = layer_node.get("visible", "1") == "1"
             layer.opacity = float(layer_node.get("opacity", "1"))
+            layer.locked = layer_node.get("locked", "0") == "1"
             layer.offset_x = layer_offset_x
             layer.offset_y = layer_offset_y
             layer.properties = layer_properties
             layer_lookup[layer.id] = layer
-            layer_document_order[layer.id] = list(root).index(layer_node)
+            layer_document_order[layer.id] = order
             data_node = layer_node.find("data")
             if data_node is None:
                 cls.last_warnings.append(f"Warstwa '{layer.name}' nie zawiera węzła <data>.")
@@ -742,6 +826,7 @@ class TiledTMX:
                     continue
                 tile = gid_tiles.get(gid)
                 if not tile:
+                    missing_gids.add(gid)
                     continue
                 item = MapItem(
                     tile[0],
@@ -762,7 +847,9 @@ class TiledTMX:
                 )
                 layer.set_tile(item.col, item.row, item)
 
-        for group in root.findall("objectgroup"):
+        for order, (group, group_id, offset_x, offset_y) in enumerate(layer_nodes):
+            if group.tag != "objectgroup":
+                continue
             props = cls._properties(group)
             layer_properties = {
                 key: value
@@ -772,13 +859,14 @@ class TiledTMX:
                     "tileset_map_maker.layer_id",
                 }
             }
-            group_offset_x = float(group.get("offsetx", "0"))
-            group_offset_y = float(group.get("offsety", "0"))
+            group_offset_x = float(group.get("offsetx", "0")) + offset_x
+            group_offset_y = float(group.get("offsety", "0")) + offset_y
             requested_id = str(props.get("tileset_map_maker.layer_id", ""))
             layer = layer_lookup.get(requested_id)
             if not layer:
                 layer = project.add_layer(
                     group.get("name", "Objects"),
+                    group_id=group_id,
                     layer_type=str(
                         props.get("tileset_map_maker.layer_type", "object")
                     ),
@@ -787,10 +875,11 @@ class TiledTMX:
                     layer.id = requested_id
             layer.visible = group.get("visible", "1") == "1"
             layer.opacity = float(group.get("opacity", "1"))
+            layer.locked = group.get("locked", "0") == "1"
             layer.offset_x = group_offset_x
             layer.offset_y = group_offset_y
             layer.properties = layer_properties
-            group_order = list(root).index(group)
+            group_order = order
             layer_document_order[layer.id] = min(
                 layer_document_order.get(layer.id, group_order), group_order
             )
@@ -801,9 +890,29 @@ class TiledTMX:
                 w = float(object_node.get("width", "1"))
                 h = float(object_node.get("height", "1"))
                 if object_node.get("gid"):
-                    cls.last_warnings.append(
-                        f"Obiekt kafelkowy '{object_node.get('name', object_node.get('id', '?'))}' nie jest obsługiwany."
-                    )
+                    gid, rotation, flip_x, flip_y = cls.decode_gid_flags(int(object_node.get("gid")))
+                    tile = gid_tiles.get(gid)
+                    if tile is None:
+                        missing_gids.add(gid)
+                        continue
+                    w = float(object_node.get("width", str(tile[5]))) or tile[5]
+                    h = float(object_node.get("height", str(tile[6]))) or tile[6]
+                    # Orthogonal tile objects use a bottom-left origin by default.
+                    object_angle = float(object_node.get("rotation", "0"))
+                    angle = math.radians(object_angle)
+                    dx = tile[7] + w / 2
+                    dy = tile[8] + tile[4] - tile_height - h / 2
+                    x += dx * math.cos(angle) - dy * math.sin(angle) - w / 2
+                    y += dx * math.sin(angle) + dy * math.cos(angle) - h / 2
+                    layer.add_object(MapItem(
+                        tile[0], int(x // tile_width), int(y // tile_width),
+                        item_type=ItemType.OBJECT, free_x=x, free_y=y,
+                        source_x=tile[1], source_y=tile[2], source_w=tile[3], source_h=tile[4],
+                        dest_w=w, dest_h=h, flip_x=flip_x, flip_y=flip_y,
+                        rotation=rotation + object_angle,
+                        object_type=object_node.get("class", object_node.get("type", "")),
+                        properties=object_props,
+                    ))
                     continue
                 if object_node.get("type") == "collision":
                     if any(
@@ -879,7 +988,9 @@ class TiledTMX:
                     properties=object_props,
                 )
                 layer.add_object(item)
-        for image_layer in root.findall("imagelayer"):
+        for order, (image_layer, group_id, offset_x, offset_y) in enumerate(layer_nodes):
+            if image_layer.tag != "imagelayer":
+                continue
             image_node = image_layer.find("image")
             if image_node is None or not image_node.get("source"):
                 cls.last_warnings.append(
@@ -904,12 +1015,12 @@ class TiledTMX:
                 cls.last_warnings.append(error or f"Nie udało się zaimportować obrazu: {image_source}")
                 continue
             layer = project.add_layer(
-                image_layer.get("name", "Image Layer"), layer_type="object"
+                image_layer.get("name", "Image Layer"), layer_type="object", group_id=group_id
             )
             layer.visible = image_layer.get("visible", "1") == "1"
             layer.opacity = float(image_layer.get("opacity", "1"))
-            layer.offset_x = float(image_layer.get("offsetx", "0"))
-            layer.offset_y = float(image_layer.get("offsety", "0"))
+            layer.offset_x = float(image_layer.get("offsetx", "0")) + offset_x
+            layer.offset_y = float(image_layer.get("offsety", "0")) + offset_y
             x = float(image_layer.get("x", "0")) * tile_width
             y = float(image_layer.get("y", "0")) * tile_height
             layer.add_object(
@@ -927,15 +1038,27 @@ class TiledTMX:
                     object_type="tiled_image_layer",
                 )
             )
-            layer_document_order[layer.id] = list(root).index(image_layer)
+            layer_document_order[layer.id] = order
             if image_node.get("trans"):
                 cls.last_warnings.append(
                     f"Kolor transparentny warstwy obrazu '{layer.name}' nie jest stosowany."
                 )
+        if missing_gids:
+            gids = ", ".join(map(str, sorted(missing_gids)[:10]))
+            cls.last_warnings.append(f"Brak definicji dla {len(missing_gids)} identyfikatorów kafelków TMX (GID: {gids}).")
         project.layers.sort(
-            key=lambda layer: layer_document_order.get(layer.id, len(root))
+            key=lambda layer: layer_document_order.get(layer.id, len(layer_nodes))
         )
         project.active_map_id = project.get_active_map().id
-        if not project.layers:
+        if not project.get_render_order_layers():
             project.add_layer("Imported")
+        editable = next((
+            layer for layer in reversed(project.get_render_order_layers())
+            if layer.layer_type == "tile" and project.get_effective_visible(layer)
+            and not project.get_effective_locked(layer)
+        ), None)
+        if editable is not None:
+            project.active_layer_id = editable.id
+        else:
+            project.get_active_layer()
         return project

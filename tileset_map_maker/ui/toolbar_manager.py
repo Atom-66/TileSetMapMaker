@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QWidget,
     QToolBar,
+    QScrollArea,
     QHBoxLayout,
     QVBoxLayout,
     QLayout,
@@ -98,13 +99,11 @@ TOOLBAR_BUTTON_STYLE = """
     QToolButton {
         background: #27272a;
         color: #e4e4e7;
-        border: 1px solid #3f3f46;
+        border: 1px solid #71717a;
         border-radius: 4px;
-        padding: 0px 4px;
+        padding: 0;
         font-size: 11px;
         font-weight: 500;
-        height: 24px;
-        max-height: 24px;
     }
     QToolButton:hover {
         background: #3f3f46;
@@ -176,17 +175,7 @@ class ToolbarCategoryWidget(QWidget):
         super().__init__(parent)
         self.category_def = category_def
         self.setObjectName(f"CategoryWidget_{category_def.id}")
-        self.main_layout = QHBoxLayout(self)
-        self.main_layout.setContentsMargins(2, 1, 2, 1)
-        self.main_layout.setSpacing(3)
-        self.header_layout = QHBoxLayout()
-        self.header_layout.setContentsMargins(0, 0, 0, 0)
-        self.header_layout.setSpacing(2)
-        self.layout_box = QHBoxLayout()
-        self.layout_box.setContentsMargins(0, 0, 0, 0)
-        self.layout_box.setSpacing(3)
-        self.main_layout.addLayout(self.header_layout, 0)
-        self.main_layout.addLayout(self.layout_box)
+        self.layout_box = FlowLayout(self, margin=2, h_spacing=3, v_spacing=3, minimum_height=0)
         self.item_widgets: Dict[str, QWidget] = {}
         self.setStyleSheet("""
             ToolbarCategoryWidget {
@@ -197,7 +186,13 @@ class ToolbarCategoryWidget(QWidget):
         """)
 
     def set_grip(self, grip: "CategoryGripWidget") -> None:
-        self.header_layout.addWidget(grip)
+        self.layout_box.addWidget(grip)
+
+    def sizeHint(self) -> QSize:
+        return self.layout_box.unwrapped_size()
+
+    def heightForWidth(self, width: int) -> int:
+        return self.layout_box.heightForWidth(width)
 
     def add_item_widget(self, item_id: str, widget: QWidget) -> None:
         self.item_widgets[item_id] = widget
@@ -598,11 +593,12 @@ class FlowLayout(QLayout):
     rows when width is constrained, with automatic heightForWidth computation.
     """
 
-    def __init__(self, parent: Optional[QWidget] = None, margin: int = 4, h_spacing: int = 4, v_spacing: int = 4):
+    def __init__(self, parent: Optional[QWidget] = None, margin: int = 4, h_spacing: int = 4, v_spacing: int = 4, minimum_height: int = 48):
         super().__init__(parent)
         self.setContentsMargins(margin, margin, margin, margin)
         self._h_spacing = h_spacing
         self._v_spacing = v_spacing
+        self._minimum_height = minimum_height
         self._item_list: List[Any] = []
 
     def addItem(self, item: Any) -> None:
@@ -628,7 +624,7 @@ class FlowLayout(QLayout):
         return True
 
     def heightForWidth(self, width: int) -> int:
-        return max(self._do_layout(QRect(0, 0, width, 0), apply_geometry=False), 48)
+        return max(self._do_layout(QRect(0, 0, width, 0), apply_geometry=False), self._minimum_height)
 
     def setGeometry(self, rect: QRect) -> None:
         super().setGeometry(rect)
@@ -642,6 +638,13 @@ class FlowLayout(QLayout):
         # FlowLayout adapts to whatever width the window gives it.
         m = self.contentsMargins()
         return QSize(60 + m.left() + m.right(), 26 + m.top() + m.bottom())
+
+    def unwrapped_size(self) -> QSize:
+        sizes = [item.sizeHint() for item in self._item_list if not item.isEmpty()]
+        margins = self.contentsMargins()
+        width = sum(size.width() for size in sizes) + max(0, len(sizes) - 1) * self._h_spacing
+        height = max((size.height() for size in sizes), default=0)
+        return QSize(width + margins.left() + margins.right(), height + margins.top() + margins.bottom())
 
     def _do_layout(self, rect: QRect, apply_geometry: bool = True) -> int:
         m = self.contentsMargins()
@@ -659,9 +662,9 @@ class FlowLayout(QLayout):
                 continue
             item_sz = item.sizeHint()
             item_w = min(item_sz.width(), avail_w)
-            item_h = max(item_sz.height(), 26)
+            item_h = max(item.heightForWidth(item_w) if item.hasHeightForWidth() else item_sz.height(), 26)
             next_x = x + item_w + h_spacing
-            if next_x - h_spacing > effective_rect.right() and line_height > 0:
+            if next_x - h_spacing > effective_rect.x() + avail_w and line_height > 0:
                 x = effective_rect.x()
                 y = y + line_height + v_spacing
                 next_x = x + item_w + h_spacing
@@ -742,9 +745,15 @@ class CustomizableToolBar(QToolBar):
         # We position the container ourselves to always fill the whole toolbar.
         self._syncing_container = False
         self._last_flow_height = -1
-        self.container = FlowContainerWidget(self, parent=self)
+        self.scroll_area = QScrollArea(self)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.container = FlowContainerWidget(self)
+        self.scroll_area.setWidget(self.container)
         self.flow_layout = FlowLayout(self.container, margin=3, h_spacing=4, v_spacing=4)
         self.container.show()
+        self.scroll_area.show()
 
     def set_manager(self, manager: "ToolbarManager") -> None:
         self.manager = manager
@@ -784,7 +793,8 @@ class CustomizableToolBar(QToolBar):
     def addAction(self, action: QAction) -> QAction:
         btn = QToolButton(self.container)
         btn.setDefaultAction(action)
-        btn.setFixedSize(26, 26)
+        btn.setIconSize(QSize(20, 20))
+        btn.setFixedSize(30, 30)
         btn.setStyleSheet(TOOLBAR_BUTTON_STYLE)
         self._action_widgets[action] = btn
         self._actions_list.append(action)
@@ -860,12 +870,17 @@ class CustomizableToolBar(QToolBar):
         self._syncing_container = True
         try:
             r = self.rect()
-            if self.container.geometry() != r:
-                self.container.setGeometry(r)
-            else:
-                self.flow_layout.setGeometry(self.container.rect())
-            self.container.raise_()
+            self.scroll_area.setGeometry(r)
             h = self._flow_height(r.width())
+            full_height = self.flow_layout.heightForWidth(r.width())
+            scrolling = full_height > self.MAX_FLOW_HEIGHT
+            self.scroll_area.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOn if scrolling else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            )
+            width = self.scroll_area.viewport().width()
+            self.container.resize(width, max(r.height(), self.flow_layout.heightForWidth(width)))
+            self.flow_layout.setGeometry(self.container.rect())
+            self.scroll_area.raise_()
             if h != self._last_flow_height:
                 self._last_flow_height = h
                 self.updateGeometry()
@@ -929,7 +944,7 @@ class CustomizableToolBar(QToolBar):
 
         button_resolved = self._toolbar_button_request(mime)
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
-        container_pos = self.container.mapFrom(self, pos)
+        container_pos = self.container.mapFromGlobal(self.mapToGlobal(pos))
         if button_resolved is not None:
             request, operation = button_resolved
             source_category_id = request.source_category_id
@@ -3563,11 +3578,11 @@ class ToolbarManager(QObject):
                 if item.action:
                     btn = QToolButton(category_widget)
                     btn.setDefaultAction(item.action)
-                    btn.setFixedSize(26, 26)
+                    btn.setIconSize(QSize(20, 20))
+                    btn.setFixedSize(30, 30)
                     btn.setStyleSheet(TOOLBAR_BUTTON_STYLE)
-                    if btn:
-                        item.button = btn
-                    w = btn or item.button
+                    item.button = btn
+                    w = btn
                 elif item.widget:
                     item.widget.show()
                     item.widget.setVisible(True)

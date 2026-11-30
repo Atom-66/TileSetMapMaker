@@ -1054,14 +1054,19 @@ class MainWindow(QMainWindow):
 
     def _on_asset_selected(self, item) -> None:
         if item:
-            name = getattr(item, "name", "SubTile")
+            name = getattr(item, "name", None) or getattr(item, "asset_name", None) or "SubTile"
             self.lbl_status_asset.setText(f"{tr('status.asset')}: {name}")
             if isinstance(item, Asset) and item.asset_type == AssetType.TILESET:
                 if self.tileset_palette.active_asset_id != item.id:
                     self.tileset_palette.set_active_asset(item)
             elif isinstance(item, SelectedSubTile):
                 parent_asset = self.asset_manager.get_asset(item.asset_id)
-                if parent_asset:
+                if (
+                    parent_asset
+                    and parent_asset.asset_type == AssetType.TILESET
+                    and parent_asset.get_tile_rect(item.col, item.row)
+                    == item.get_tile_slice(0, 0)
+                ):
                     if self.tileset_palette.active_asset_id != parent_asset.id:
                         self.tileset_palette.set_active_asset(parent_asset, item)
                     else:
@@ -1069,6 +1074,9 @@ class MainWindow(QMainWindow):
         else:
             self.lbl_status_asset.setText(f"{tr('status.asset')}: {tr('status.none')}")
         self.properties_panel.set_selected_item(item)
+        if self.canvas.active_tool is self.tool_panel.get_tool("eyedropper"):
+            self.brush_options.sync_transform_buttons()
+            self._on_brush_options_changed()
 
     def _on_history_changed(self, can_undo: bool, can_redo: bool, undo_desc: str, redo_desc: str) -> None:
         self.act_undo.setEnabled(can_undo)
@@ -1294,6 +1302,12 @@ class MainWindow(QMainWindow):
 
         if os.path.splitext(path)[1].casefold() == ".tmx":
             proj = ProjectIO.import_tmx(path, self.asset_manager)
+            if proj is None:
+                QMessageBox.critical(
+                    self, tr("dialog.project.error_title"),
+                    ProjectIO.get_last_error() or tr("dialog.project.open_error"),
+                )
+                return
             warnings = ProjectIO.get_last_warnings()
             if warnings:
                 QMessageBox.warning(

@@ -5,8 +5,8 @@ Inspired by Godot Editor, Aseprite, and professional digital content creation to
 
 import re
 
-from PyQt6.QtCore import QEvent, QObject, Qt
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtCore import QEvent, QObject, QSize, Qt
+from PyQt6.QtWidgets import QApplication, QAbstractButton, QDockWidget, QWidget
 
 DARK_THEME_QSS = """
 QMainWindow {
@@ -36,7 +36,7 @@ QToolButton {
     color: #d4d4d8;
     border: 1px solid transparent;
     border-radius: 6px;
-    padding: 6px 10px;
+    padding: 6px 56px 6px 10px;
     font-weight: 500;
 }
 
@@ -141,26 +141,22 @@ QDockWidget::title:hover {
 }
 
 QDockWidget::close-button, QDockWidget::float-button {
-    background: transparent;
-    border: none;
-    border-radius: 3px;
-    padding: 2px;
-    subcontrol-position: top right;
+    background: #30323a;
+    border: 1px solid #71717a;
+    border-radius: 4px;
+    subcontrol-position: center right;
+    subcontrol-origin: padding;
+    width: 20px;
+    height: 20px;
 }
 
 QDockWidget::close-button:hover, QDockWidget::float-button:hover {
     background: #373847;
+    border-color: #93c5fd;
 }
 
-QDockWidget::close-button {
-    subcontrol-origin: margin;
-    right: 4px;
-}
-
-QDockWidget::float-button {
-    subcontrol-origin: margin;
-    right: 22px;
-}
+QDockWidget::close-button { right: 4px; }
+QDockWidget::float-button { right: 29px; }
 
 /* RubberBand (Photoshop / Tiled style docking target preview) */
 QRubberBand {
@@ -545,7 +541,7 @@ QDockWidget::title {
     background-color: #e2e8f0;
     color: #1e293b;
     border-bottom: 1px solid #94a3b8;
-    padding: 6px 10px;
+    padding: 6px 56px 6px 10px;
     font-weight: 600;
 }
 
@@ -554,14 +550,13 @@ QDockWidget::title:hover {
 }
 
 QDockWidget::close-button, QDockWidget::float-button {
-    background: transparent;
-    border: 1px solid transparent;
+    background: #e2e8f0;
+    border: 1px solid #64748b;
     border-radius: 3px;
-    padding: 2px;
-    subcontrol-position: top right;
-    subcontrol-origin: margin;
-    width: 14px;
-    height: 14px;
+    subcontrol-position: center right;
+    subcontrol-origin: padding;
+    width: 20px;
+    height: 20px;
 }
 
 QDockWidget::close-button:hover, QDockWidget::float-button:hover {
@@ -579,7 +574,7 @@ QDockWidget::close-button {
 }
 
 QDockWidget::float-button {
-    right: 22px;
+    right: 29px;
 }
 
 QMainWindow::separator, QSplitter::handle {
@@ -1073,6 +1068,14 @@ def _apply_theme_to_widget(
         if current != themed:
             widget.setStyleSheet(themed)
         widget.setProperty("_tmm_applied_theme_stylesheet", themed)
+    if isinstance(widget, QDockWidget):
+        from .icons import IconFactory
+
+        for name, icon_name in (("qt_dockwidget_closebutton", "close"), ("qt_dockwidget_floatbutton", "copy")):
+            button = widget.findChild(QAbstractButton, name)
+            if button is not None:
+                button.setIcon(IconFactory.get_icon(icon_name, 16))
+                button.setIconSize(QSize(16, 16))
     widget.update()
     if recursive:
         for child in widget.findChildren(

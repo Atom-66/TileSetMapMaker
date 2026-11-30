@@ -1,8 +1,8 @@
 import unittest
 
 from PyQt6.QtGui import QIcon
-from PyQt6.QtCore import QSize
-from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
+from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtWidgets import QApplication, QAbstractButton, QDockWidget, QMainWindow, QPushButton, QWidget
 
 from tileset_map_maker.core.localization import tr
 from tileset_map_maker.ui.icons import IconFactory
@@ -49,8 +49,27 @@ class TestThemeStyles(unittest.TestCase):
         self.assertIn("QDockWidget::close-button, QDockWidget::float-button", stylesheet)
         self.assertIn("QDockWidget::close-button:hover, QDockWidget::float-button:hover", stylesheet)
         self.assertIn("background-color: #cbd5e1;", stylesheet)
-        self.assertIn("QDockWidget::close-button {\n    right: 4px;", stylesheet)
-        self.assertIn("QDockWidget::float-button {\n    right: 22px;", stylesheet)
+        old_stylesheet = self.app.styleSheet()
+        old_theme = int(self.app.property("theme_index") or 0)
+        window = QMainWindow()
+        dock = QDockWidget("Layers", window)
+        window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+        try:
+            apply_application_theme(self.app, 1)
+            window.show()
+            self.app.processEvents()
+            close = dock.findChild(QAbstractButton, "qt_dockwidget_closebutton")
+            detach = dock.findChild(QAbstractButton, "qt_dockwidget_floatbutton")
+            for button in (close, detach):
+                self.assertTrue(button.isVisible())
+                self.assertFalse(button.icon().isNull())
+                self.assertTrue(dock.rect().contains(button.geometry()))
+            self.assertFalse(close.geometry().intersects(detach.geometry()))
+        finally:
+            window.close()
+            window.deleteLater()
+            apply_application_theme(self.app, old_theme)
+            self.app.setStyleSheet(old_stylesheet)
 
     def test_studio_light_toolbar_toggles_keep_text_readable_in_each_state(self):
         app = QApplication.instance()
