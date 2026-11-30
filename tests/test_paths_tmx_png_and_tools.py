@@ -955,8 +955,15 @@ class TestToolsPanelNoAutoExpand(unittest.TestCase):
     def test_startup_restart_and_manual_resize(self):
         from PyQt6.QtCore import QSettings
         settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
-        prev_state = settings.value("windowState")
-        settings.remove("windowState")
+        # A smaller saved window can constrain the dock resize.
+        layout_keys = ("geometry", "windowState")
+        previous_settings = {
+            key: settings.value(key)
+            for key in layout_keys
+            if settings.contains(key)
+        }
+        for key in layout_keys:
+            settings.remove(key)
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 cfg = ConfigManager(os.path.join(tmp, "cfg.json"))
@@ -980,10 +987,11 @@ class TestToolsPanelNoAutoExpand(unittest.TestCase):
                 self.assertLess(win2.tool_dock.width(), 150)
                 win2.close()
         finally:
-            if prev_state is not None:
-                settings.setValue("windowState", prev_state)
-            else:
-                settings.remove("windowState")
+            for key in layout_keys:
+                if key in previous_settings:
+                    settings.setValue(key, previous_settings[key])
+                else:
+                    settings.remove(key)
 
 
 if __name__ == "__main__":
