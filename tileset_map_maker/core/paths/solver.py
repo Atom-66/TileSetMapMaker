@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from ...models.autotile import (

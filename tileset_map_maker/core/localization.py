@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 import json
 import os
 from typing import Any, Dict, Optional
@@ -339,6 +341,19 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         'dialog.about.title': 'About TileSet Map Maker',
         'dialog.about.description': 'Professional 2D map creator and editor with tileset and PNG object support.',
         'dialog.about.inspirations': 'Inspired by <b>Tiled</b>, <b>Aseprite</b> and <b>Margonem</b>.',
+        'dialog.about.version': 'Version',
+        'dialog.about.license_label': 'License',
+        'dialog.about.authors_label': 'Authors',
+        'dialog.about.opensource_label': 'Open Source',
+        'dialog.about.opensource_text': 'Free and open-source software licensed under GNU GPL v2.0 or later (GPL-2.0-or-later). Binary packages linked with PyQt6 are distributed under GPL-3.0.',
+        'dialog.about.repo_label': 'Source Repository',
+        'dialog.about.user_content_label': 'Your Maps & Assets',
+        'dialog.about.user_content_text': 'Maps, projects, tilesets, PNGs, TMX and ZIP files you create with this editor are NOT covered by GPL and may be used freely in both non-commercial and commercial projects.',
+        'dialog.about.no_warranty': 'This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY, to the extent permitted by applicable law.',
+        'dialog.about.tab_info': 'About',
+        'dialog.about.tab_license': 'License (GPL)',
+        'dialog.about.tab_third_party': 'Third-Party Notices',
+        'common.close': 'Close',
         'dialog.project.open_title': 'Open Map Project',
         'dialog.project.save_title': 'Save Map Project',
         'dialog.project.file_filter': 'Map Projects (*.tmmap);;All Files (*.*)',
@@ -1579,6 +1594,19 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         'dialog.about.title': 'O programie TileSet Map Maker',
         'dialog.about.description': 'Profesjonalny kreator i edytor map 2D z obsługą tilesetów oraz obiektów PNG.',
         'dialog.about.inspirations': 'Inspiracje: <b>Tiled</b>, <b>Aseprite</b> i <b>Margonem</b>.',
+        'dialog.about.version': 'Wersja',
+        'dialog.about.license_label': 'Licencja',
+        'dialog.about.authors_label': 'Autorzy',
+        'dialog.about.opensource_label': 'Otwarty kod źródłowy',
+        'dialog.about.opensource_text': 'Wolne oprogramowanie open source na licencji GNU GPL v2.0 lub nowszej (GPL-2.0-or-later). Paczki binarne powiązane z PyQt6 są dystrybuowane na warunkach GPL-3.0.',
+        'dialog.about.repo_label': 'Repozytorium kodu źródłowego',
+        'dialog.about.user_content_label': 'Twoje mapy i zasoby',
+        'dialog.about.user_content_text': 'Mapy, projekty, tilesety, pliki PNG, TMX i ZIP tworzone w tym edytorze NIE są objęte licencją GPL i mogą być swobodnie używane w projektach darmowych oraz komercyjnych.',
+        'dialog.about.no_warranty': 'Program jest udostępniany w nadziei, że będzie użyteczny, lecz BEZ JAKIEJKOLWIEK GWARANCJI w zakresie dopuszczonym przez obowiązujące prawo.',
+        'dialog.about.tab_info': 'O programie',
+        'dialog.about.tab_license': 'Licencja (GPL)',
+        'dialog.about.tab_third_party': 'Komponenty zewnętrzne',
+        'common.close': 'Zamknij',
         'dialog.project.open_title': 'Otwórz projekt mapy',
         'dialog.project.save_title': 'Zapisz projekt mapy',
         'dialog.project.file_filter': 'Projekty mapy (*.tmmap);;Wszystkie pliki (*.*)',
@@ -2402,13 +2430,19 @@ def retranslate_application(language: str) -> None:
                 if old_title in mapping:
                     widget.setTitle(mapping[old_title])
             if isinstance(widget, QTabWidget):
-                if language == "en":
-                    tab_names = ("Canvas & Grid", "Appearance", "Tools", "Tileset Import", "Keyboard Shortcuts")
+                if widget.count() >= 5 and widget.tabText(0) in ("Canvas & Grid", "Siatka i płótno"):
+                    if language == "en":
+                        tab_names = ("Canvas & Grid", "Appearance", "Tools", "Tileset Import", "Keyboard Shortcuts")
+                    else:
+                        tab_names = ("Siatka i płótno", "Wygląd", "Narzędzia", "Import tilesetów", "Skróty klawiszowe")
+                    for index, name in enumerate(tab_names):
+                        if index < widget.count():
+                            widget.setTabText(index, name)
                 else:
-                    tab_names = ("Siatka i płótno", "Wygląd", "Narzędzia", "Import tilesetów", "Skróty klawiszowe")
-                for index, name in enumerate(tab_names):
-                    if index < widget.count():
-                        widget.setTabText(index, name)
+                    for index in range(widget.count()):
+                        old_tab = widget.tabText(index)
+                        if old_tab in mapping:
+                            widget.setTabText(index, mapping[old_tab])
             if hasattr(widget, "setText") and hasattr(widget, "text"):
                 old = widget.text()
                 if isinstance(old, str) and old in mapping:

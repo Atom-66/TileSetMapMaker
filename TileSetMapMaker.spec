@@ -5,7 +5,12 @@ a = Analysis(
     ['run_app.py'],
     pathex=[],
     binaries=[],
-    datas=[('icons', 'icons')],
+    datas=[
+        ('icons', 'icons'),
+        ('LICENSE', '.'),
+        ('THIRD_PARTY_NOTICES.md', '.'),
+        ('AUTHORS.md', '.'),
+    ],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

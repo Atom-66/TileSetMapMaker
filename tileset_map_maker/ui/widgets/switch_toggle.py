@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 from typing import Optional
 from PyQt6.QtCore import Qt, QRect, QPropertyAnimation, pyqtProperty, pyqtSignal, QEasingCurve
 from PyQt6.QtWidgets import QApplication, QWidget, QHBoxLayout, QLabel, QSizePolicy

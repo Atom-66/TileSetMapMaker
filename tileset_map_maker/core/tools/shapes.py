@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 from typing import List, Dict, Tuple, Optional
 from .base import BaseTool, ToolContext
 from ...models.layer import MapItem

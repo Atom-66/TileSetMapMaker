@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 import random
 import uuid
 from typing import List, Tuple, Optional, Dict, Any

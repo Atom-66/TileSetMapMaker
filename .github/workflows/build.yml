@@ -29,10 +29,40 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-build.txt
+      - name: Run license compliance check and generate SBOM
+        run: python scripts/check_licenses.py --sbom dist/sbom.spdx.json
       - name: Run tests in one process
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m unittest discover -s tests -p "test_*.py" -q
+
+  source-package:
+    name: Build GPL source package & SBOM
+    needs: tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies for SBOM metadata
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
+      - name: Build corresponding source tarball
+        run: python build.py --target source
+      - name: Generate SBOM and verify source package licenses
+        run: python scripts/check_licenses.py --sbom dist/sbom.spdx.json --check-dist dist/TileSetMapMaker-*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TileSetMapMaker-Source-And-SBOM
+          path: |
+            dist/*-src.tar.gz
+            dist/sbom.spdx.json
+            LICENSE
+            THIRD_PARTY_NOTICES.md
+          if-no-files-found: error
+          retention-days: 90
 
   appimage:
     name: Build AppImage
@@ -104,6 +134,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: TileSetMapMaker-Windows
-          path: dist/TileSetMapMaker.exe
+          path: |
+            dist/TileSetMapMaker.exe
+            dist/LICENSE
+            dist/THIRD_PARTY_NOTICES.md
+            dist/AUTHORS.md
           if-no-files-found: error
           retention-days: 90

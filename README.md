@@ -325,5 +325,56 @@ przez weryfikowane testy:
 - generator pełnego świata i terenu,
 - wielokątne zaznaczanie i zaawansowane transformacje zaznaczeń.
 
-Aktualny stan prac, priorytety i kryteria kolejnych etapów znajdują się w
-[ROADMAP.md](ROADMAP.md).
+---
+
+## Licencja i Open Source (`GPL-2.0-or-later`)
+
+Własny kod źródłowy projektu **TileSet Map Maker** jest oprogramowaniem open source udostępnianym na licencji **GNU General Public License v2.0 lub nowszej (`GPL-2.0-or-later`)**, w zakresie, w jakim autor posiada prawa do jego licencjonowania. Pełny, niezmodyfikowany tekst licencji znajduje się w pliku [LICENSE](LICENSE).
+
+W skrócie oznacza to, że możesz:
+
+- **korzystać z aplikacji bezpłatnie** — do celów prywatnych, edukacyjnych i zawodowych,
+- **wykorzystywać aplikację komercyjnie** — w projektach płatnych, studiach gier i firmach,
+- **przeglądać i modyfikować kod źródłowy** — dostosowując narzędzie do własnych potrzeb,
+- **rozpowszechniać aplikację oraz jej zmodyfikowane wersje** — pod warunkiem udostępnienia ich na warunkach licencji GPL (z zachowaniem informacji o prawach autorskich, tekstu licencji oraz dostępu do kompletnego, odpowiadającego kodu źródłowego).
+
+> **Uwaga dotycząca paczek binarnych z PyQt6:** Aplikacja korzysta z biblioteki PyQt6 udostępnianej na licencji `GPL-3.0-only`. Zgodnie z klauzulą „lub nowszej wersji” (*or later*) w `GPL-2.0-or-later`, gotowe dystrybucje binarne (AppImage / EXE) połączone z PyQt6 są rozpowszechniane na łącznych warunkach licencji **GPL-3.0**.
+
+### Dostęp do kodu źródłowego i samodzielne budowanie
+
+- Oficjalne repozytorium kodu źródłowego: <https://github.com/Atom-66/TileSetMapMaker>
+- Każde wydanie binarne posiada odpowiadającą mu paczkę źródłową (`python build.py --target source` → `dist/TileSetMapMaker-<wersja>-src.tar.gz`) zawierającą kompletny kod oraz skrypty budowania.
+- Instrukcje instalacji zależności i samodzielnego budowania znajdują się wyżej w sekcjach **Instalacja i uruchomienie** oraz **Budowanie AppImage i EXE**.
+
+### Brak gwarancji
+
+Program jest rozpowszechniany w nadziei, że będzie użyteczny, ale **BEZ JAKIEJKOLWIEK GWARANCJI**, w tym bez dorozumianej gwarancji przydatności handlowej lub przydatności do określonego celu, w najszerszym zakresie dopuszczonym przez obowiązujące prawo. Szczegóły zawiera plik [LICENSE](LICENSE).
+
+---
+
+## Prawa do map i zasobów tworzonych przez użytkowników
+
+**Korzystanie z TileSet Map Maker NIE narzuca licencji GPL na Twoje prace.**
+
+Licencja GPL dotyczy wyłącznie kodu samego edytora (oraz jego zmodyfikowanych wersji), a **nie obejmuje** materiałów tworzonych przez użytkownika za pomocą programu, w szczególności:
+
+- map i projektów `.tmmap`,
+- projektów gier,
+- własnych tilesetów użytkownika,
+- eksportowanych obrazów `.png`,
+- eksportowanych plików `.tmx` / `.tsx` oraz `.json`,
+- nakładek graficznych,
+- kafelków eksportowanych do archiwów `.zip`,
+- innych zasobów utworzonych przez użytkownika.
+
+Możesz używać własnych map i grafik zarówno w projektach darmowych, jak i komercyjnych, na wybranych przez siebie zasadach — pamiętając wyłącznie o przestrzeganiu licencji zewnętrznych grafik lub tilesetów, których sam użyłeś w swoim projekcie. Edytor nie dodaje do eksportowanych plików żadnych znaków wodnych, ograniczeń komercyjnych ani klauzul GPL.
+
+---
+
+## Dokumentacja licencyjna i współtworzenie
+
+- [LICENSE](LICENSE) — pełna treść GNU General Public License Version 2
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — lista komponentów zewnętrznych i ich licencji (PyQt6, Qt 6, Pillow, Tabler Icons i in.)
+- [LICENSE_AUDIT.md](LICENSE_AUDIT.md) — wyniki audytu licencyjnego projektu i zasobów
+- [AUTHORS.md](AUTHORS.md) — informacje o autorach i współtwórcach
+- [CONTRIBUTING.md](CONTRIBUTING.md) — zasady współtworzenia i kontroli licencji (`python3 scripts/check_licenses.py`)

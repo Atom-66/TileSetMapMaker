@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 """
 Modern Dark Theme QSS and UI Styles.
 Inspired by Godot Editor, Aseprite, and professional digital content creation tools.

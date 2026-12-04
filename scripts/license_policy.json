@@ -1,0 +1,52 @@
+{
+  "project_license": "GPL-2.0-or-later",
+  "allowed_dependency_licenses": [
+    "GPL-2.0-or-later",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+    "MIT",
+    "MIT-CMU",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Apache-2.0",
+    "ISC",
+    "PSF-2.0",
+    "Zlib",
+    "CC0-1.0"
+  ],
+  "incompatible_license_markers": [
+    "proprietary",
+    "commercial only",
+    "all rights reserved",
+    "sspl",
+    "commons clause",
+    "cddl",
+    "epl-1.0",
+    "mpl-1.1",
+    "cc-by-nc",
+    "cc-by-nd"
+  ],
+  "approved_packages": {
+    "PyQt6": "GPL-3.0-only",
+    "PyQt6-Qt6": "LGPL-3.0-only",
+    "PyQt6-sip": "BSD-2-Clause",
+    "Pillow": "MIT-CMU",
+    "zstandard": "BSD-3-Clause",
+    "pyinstaller": "GPL-2.0-or-later"
+  },
+  "required_repo_files": [
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "AUTHORS.md",
+    "CONTRIBUTING.md",
+    "LICENSE_AUDIT.md"
+  ],
+  "required_dist_files": [
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "AUTHORS.md"
+  ]
+}

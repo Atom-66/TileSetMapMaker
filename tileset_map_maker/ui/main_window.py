@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 import os
 import sys
 from typing import Optional, List, Dict
@@ -730,13 +732,9 @@ class MainWindow(QMainWindow):
             self.project.file_path = old_path
 
     def _show_about_dialog(self) -> None:
-        QMessageBox.about(
-            self,
-            tr("dialog.about.title"),
-            f"<h3>{tr('app.title')} 2D</h3>"
-            f"<p>{tr('dialog.about.description')}</p>"
-            f"<p>{tr('dialog.about.inspirations')}</p>",
-        )
+        from .dialogs.about_dialog import AboutDialog
+        dlg = AboutDialog(self)
+        dlg.exec()
 
     def _init_shortcuts(self) -> None:
         tool_keys = {

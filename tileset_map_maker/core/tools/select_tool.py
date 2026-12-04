@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 from typing import Dict, Tuple, Optional, List
 from PyQt6.QtCore import QRect, QPoint, Qt
 from PyQt6.QtGui import QRegion, QTransform

@@ -210,6 +210,7 @@ class TestLocalization(unittest.TestCase):
     def test_about_dialog_uses_current_locale(self):
         from unittest.mock import patch
         from tileset_map_maker.core.localization import get_localization
+        from tileset_map_maker.ui.dialogs.about_dialog import AboutDialog
         from tileset_map_maker.ui.main_window import MainWindow
 
         localization = get_localization()
@@ -221,10 +222,17 @@ class TestLocalization(unittest.TestCase):
                 ("pl", "O programie TileSet Map Maker", "Profesjonalny kreator"),
             ):
                 localization.set_language(language, persist=False)
-                with patch("tileset_map_maker.ui.main_window.QMessageBox.about") as about:
+                captured = {}
+
+                def _fake_exec(dlg_self):
+                    captured["title"] = dlg_self.windowTitle()
+                    captured["overview"] = dlg_self.lbl_overview.text()
+                    return 0
+
+                with patch.object(AboutDialog, "exec", _fake_exec):
                     window._show_about_dialog()
-                self.assertEqual(about.call_args.args[1], title)
-                self.assertIn(description, about.call_args.args[2])
+                self.assertEqual(captured["title"], title)
+                self.assertIn(description, captured["overview"])
         finally:
             window.close()
             localization.set_language(original_language, persist=False)

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 from abc import ABC, abstractmethod
 from typing import List, Dict, Tuple, Optional, Any
 from PyQt6.QtCore import QObject, pyqtSignal

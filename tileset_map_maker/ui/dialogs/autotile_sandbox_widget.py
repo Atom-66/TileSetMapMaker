@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 import logging
 from typing import Dict, List, Optional, Set, Tuple, Any
 from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, pyqtSignal

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 from typing import Optional, List, Tuple, Any
 from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, QPoint, pyqtSignal
 from PyQt6.QtWidgets import QWidget, QApplication, QMenu

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
 from collections import deque
 from typing import Dict, Tuple, Optional, Set
 from .base import BaseTool, ToolContext
