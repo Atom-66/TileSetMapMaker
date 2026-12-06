@@ -35,9 +35,22 @@ class MapTabBar(QWidget):
         super().__init__(parent)
         self.project = project
 
+        self._dirty_map_ids = set()
         self._init_ui()
         self.refresh_tabs()
         get_localization().languageChanged.connect(self._apply_language)
+
+    def set_map_dirty(self, map_id: str, dirty: bool = True) -> None:
+        if dirty:
+            self._dirty_map_ids.add(map_id)
+        else:
+            self._dirty_map_ids.discard(map_id)
+        self.refresh_tabs()
+
+    def clear_all_dirty(self) -> None:
+        if self._dirty_map_ids:
+            self._dirty_map_ids.clear()
+            self.refresh_tabs()
 
     def _apply_language(self, _language: str) -> None:
         self.btn_add_map.setToolTip(tr("map.add"))
@@ -122,8 +135,13 @@ class MapTabBar(QWidget):
 
         active_idx = 0
         for i, m in enumerate(self.project.maps.values()):
-            idx = self.tab_bar.addTab(IconFactory.get_icon("map", 16), m.name)
+            label = f"● {m.name}" if m.id in self._dirty_map_ids else m.name
+            idx = self.tab_bar.addTab(IconFactory.get_icon("map", 16), label)
             self.tab_bar.setTabData(idx, m.id)
+            self.tab_bar.setTabToolTip(
+                idx,
+                f"{m.name} ({m.map_width}×{m.map_height}, {m.tile_size}px)",
+            )
             if m.id == self.project.active_map_id:
                 active_idx = idx
 

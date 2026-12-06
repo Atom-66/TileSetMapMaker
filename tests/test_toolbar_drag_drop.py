@@ -29,8 +29,7 @@ class TestToolbarDragDrop(unittest.TestCase):
         self.config_manager = ConfigManager(custom_config_path=self.cfg_path)
 
         self.main_toolbar = CustomizableToolBar("Main", toolbar_id="main")
-        self.sec_toolbar = CustomizableToolBar("Secondary", toolbar_id="secondary")
-        self.manager = ToolbarManager(self.main_toolbar, self.config_manager, secondary_toolbar=self.sec_toolbar)
+        self.manager = ToolbarManager(self.main_toolbar, self.config_manager)
 
     def tearDown(self):
         self.tmp_dir.cleanup()
@@ -92,7 +91,7 @@ class TestToolbarDragDrop(unittest.TestCase):
 
         self.assertIn("undo", hist_cat.item_ids)
         self.assertEqual(hist_cat.toolbar_id, "main")
-        self.assertEqual(paths_cat.toolbar_id, "secondary")
+        self.assertEqual(paths_cat.toolbar_id, "main")
 
         # 5a. Przenieś 'undo' z kategorii 'history' do kategorii 'project' pod indeks 1
         self.manager.move_item("undo", "project", 1)
@@ -116,10 +115,7 @@ class TestToolbarDragDrop(unittest.TestCase):
         # 6a. Przenieś kategorię 'history' przed 'project' (indeks 0)
         self.manager.move_category("history", 0)
         self.assertEqual(self.manager.category_order[:3], ["history", "project", "view"])
-
-        # 6b. Przenieś kategorię 'history' na pasek dodatkowy (secondary) pod indeks 5
-        self.manager.move_category("history", 5, target_toolbar_id="secondary")
-        self.assertEqual(self.manager.categories["history"].toolbar_id, "secondary")
+        self.assertEqual(self.manager.categories["history"].toolbar_id, "main")
 
     def test_07_drag_cancel_no_side_effects(self):
         """7. Anulowanie przeciągania nie powoduje zmian w kolejności ani uszkodzeń."""
@@ -144,18 +140,17 @@ class TestToolbarDragDrop(unittest.TestCase):
         # Dokonaj zmian
         self.manager.move_item("export", "project", 0)
         self.manager.move_item("save", "history", 1)
-        self.manager.move_category("system", 0, target_toolbar_id="secondary")
+        self.manager.move_category("system", 0)
 
         # Symuluj restart aplikacji: utwórz nowy manager z tym samym plikiem konfiguracyjnym
         new_main_tb = CustomizableToolBar("Main2", toolbar_id="main")
-        new_sec_tb = CustomizableToolBar("Secondary2", toolbar_id="secondary")
-        new_manager = ToolbarManager(new_main_tb, self.config_manager, secondary_toolbar=new_sec_tb)
+        new_manager = ToolbarManager(new_main_tb, self.config_manager)
         new_manager.load_layout()
 
         # Sprawdź odtworzenie stanu
         self.assertEqual(new_manager.categories["project"].item_ids[0], "export")
         self.assertIn("save", new_manager.categories["history"].item_ids)
-        self.assertEqual(new_manager.categories["system"].toolbar_id, "secondary")
+        self.assertEqual(new_manager.categories["system"].toolbar_id, "main")
         self.assertEqual(new_manager.category_order[0], "system")
 
     def test_09_normal_clicking_vs_edit_mode_safety(self):

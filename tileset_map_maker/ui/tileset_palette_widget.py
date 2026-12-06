@@ -23,6 +23,9 @@ from PyQt6.QtWidgets import (
     QScrollArea,
     QTreeWidget,
     QTreeWidgetItem,
+    QListWidget,
+    QListWidgetItem,
+    QComboBox,
     QAbstractItemView,
     QDialog,
     QFormLayout,
@@ -126,6 +129,8 @@ class TilesetCanvas(QWidget):
 
         # View state cache per tileset asset ID: {asset_id: {"zoom": float, "pan_offset": QPointF, ...}}
         self.tileset_view_states: Dict[str, Dict[str, Any]] = {}
+        self._user_adjusted_view: Dict[str, bool] = {}
+        self._pending_initial_fit: bool = False
         self._has_init_shown = False
 
         self.setMouseTracking(True)
@@ -136,8 +141,29 @@ class TilesetCanvas(QWidget):
         super().showEvent(event)
         if not self._has_init_shown:
             self._has_init_shown = True
-            if self.current_asset and self.current_asset.id not in self.tileset_view_states:
+        if self.current_asset and (
+            self._pending_initial_fit
+            or self.current_asset.id not in self.tileset_view_states
+            or not self._user_adjusted_view.get(self.current_asset.id, False)
+        ):
+            if self.width() > 20 and self.height() > 20:
                 self.fit_to_view()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if not self.current_asset or self.width() <= 20 or self.height() <= 20:
+            return
+        aid = self.current_asset.id
+        if self._pending_initial_fit or not self._user_adjusted_view.get(aid, False):
+            self.fit_to_view()
+        else:
+            w_scaled = self.current_asset.width * self.zoom
+            h_scaled = self.current_asset.height * self.zoom
+            if self.pan_offset.x() > self.width() - 16:
+                self.pan_offset.setX(max(8.0, (self.width() - w_scaled) / 2.0))
+            if self.pan_offset.y() > self.height() - 16:
+                self.pan_offset.setY(max(8.0, (self.height() - h_scaled) / 2.0))
+            self.update()
 
     def save_current_view_state(self) -> None:
         """Saves current zoom, pan offset and selection bounds for the active asset."""
@@ -161,19 +187,21 @@ class TilesetCanvas(QWidget):
             self.sel_start_row = st.get("sel_start_row", 0)
             self.sel_end_col = st.get("sel_end_col", 0)
             self.sel_end_row = st.get("sel_end_row", 0)
+            self._pending_initial_fit = False
             self.zoom_changed.emit(self.zoom)
         else:
-            if self.width() > 0 and self.height() > 0:
-                self.fit_to_view()
-            else:
-                self.zoom = 1.0
-                self.pan_offset = QPointF(16.0, 16.0)
-                self.zoom_changed.emit(self.zoom)
             self.sel_start_col = 0
             self.sel_start_row = 0
             self.sel_end_col = 0
             self.sel_end_row = 0
-            self.save_current_view_state()
+            self._user_adjusted_view[asset_id] = False
+            if self.isVisible() and self.width() > 40 and self.height() > 40:
+                self.fit_to_view()
+            else:
+                self._pending_initial_fit = True
+                self.zoom = 1.0
+                self.pan_offset = QPointF(8.0, 8.0)
+                self.zoom_changed.emit(self.zoom)
 
     def set_asset(self, asset: Optional[Asset]) -> None:
         if not asset:
@@ -199,27 +227,43 @@ class TilesetCanvas(QWidget):
         self.update()
 
     def set_zoom(self, zoom: float) -> None:
-        self.zoom = max(0.25, min(zoom, 16.0))
+        old_zoom = self.zoom
+        new_zoom = max(0.05, min(zoom, 16.0))
+        if self.current_asset and self.width() > 0 and self.height() > 0 and old_zoom > 0:
+            center = QPointF(self.width() / 2.0, self.height() / 2.0)
+            world_before = self.screen_to_world(center)
+            self.zoom = new_zoom
+            world_after = self.screen_to_world(center)
+            self.pan_offset += (world_after - world_before) * self.zoom
+            self._user_adjusted_view[self.current_asset.id] = True
+            self._pending_initial_fit = False
+        else:
+            self.zoom = new_zoom
         self.save_current_view_state()
         self.zoom_changed.emit(self.zoom)
         self.update()
 
     def fit_to_view(self) -> None:
         if not self.current_asset or self.width() <= 0 or self.height() <= 0:
+            self._pending_initial_fit = True
             return
         w = self.current_asset.width
         h = self.current_asset.height
         if w <= 0 or h <= 0:
             return
 
-        margin = 16
-        scale_x = (self.width() - margin * 2) / w
-        scale_y = (self.height() - margin * 2) / h
-        self.zoom = max(0.25, min(min(scale_x, scale_y), 4.0))
+        margin = 8
+        avail_w = max(16, self.width() - margin * 2)
+        avail_h = max(16, self.height() - margin * 2)
+        scale_x = avail_w / w
+        scale_y = avail_h / h
+        self.zoom = max(0.05, min(min(scale_x, scale_y), 4.0))
 
-        cx = (self.width() - w * self.zoom) / 2
-        cy = (self.height() - h * self.zoom) / 2
+        cx = (self.width() - w * self.zoom) / 2.0
+        cy = (self.height() - h * self.zoom) / 2.0
         self.pan_offset = QPointF(cx, cy)
+        self._pending_initial_fit = False
+        self._user_adjusted_view[self.current_asset.id] = False
         self.save_current_view_state()
         self.zoom_changed.emit(self.zoom)
         self.update()
@@ -298,9 +342,10 @@ class TilesetCanvas(QWidget):
         # Background
         app = QApplication.instance()
         theme_index = int(app.property("theme_index") or 0) if app else 0
+        theme_colors = get_canvas_theme_colors(theme_index)
         painter.fillRect(
             self.rect(),
-            QColor(get_canvas_theme_colors(theme_index)["background"]),
+            QColor(theme_colors["background"]),
         )
 
         if not self.current_asset:
@@ -331,17 +376,16 @@ class TilesetCanvas(QWidget):
             h * self.zoom,
         )
 
-        # Checkerboard background
-        check_size = 12 * self.zoom
-        c1 = QColor("#1e1e24")
-        c2 = QColor("#282830")
+        # Checkerboard background (theme-aware)
+        check_size = max(4, int(12 * self.zoom))
+        c1 = QColor(theme_colors.get("checker_a", "#1e1e24"))
+        c2 = QColor(theme_colors.get("checker_b", "#282830"))
         painter.setPen(Qt.PenStyle.NoPen)
-        clip_rect = dest_rect.toRect()
-        for cy in range(int(dest_rect.top()), int(dest_rect.bottom()), int(check_size)):
-            for cx in range(int(dest_rect.left()), int(dest_rect.right()), int(check_size)):
-                rw = min(int(check_size), int(dest_rect.right() - cx))
-                rh = min(int(check_size), int(dest_rect.bottom() - cy))
-                is_even = ((cx - int(dest_rect.left())) // int(check_size) + (cy - int(dest_rect.top())) // int(check_size)) % 2 == 0
+        for cy in range(int(dest_rect.top()), int(dest_rect.bottom()), check_size):
+            for cx in range(int(dest_rect.left()), int(dest_rect.right()), check_size):
+                rw = min(check_size, int(dest_rect.right() - cx))
+                rh = min(check_size, int(dest_rect.bottom() - cy))
+                is_even = ((cx - int(dest_rect.left())) // check_size + (cy - int(dest_rect.top())) // check_size) % 2 == 0
                 painter.fillRect(QRect(cx, cy, rw, rh), c1 if is_even else c2)
 
         # Draw sheet image
@@ -353,9 +397,10 @@ class TilesetCanvas(QWidget):
         cfg = self.current_asset.tileset_config or TilesetConfig(tile_width=32, tile_height=32)
         grid = cfg.compute_grid(w, h)
 
-        # Grid overlay
+        # Grid overlay (theme-aware)
         if self.show_grid:
-            grid_pen = QPen(QColor(255, 255, 255, 75))
+            gr, gg, gb, ga = theme_colors.get("tileset_grid", (255, 255, 255, 75))
+            grid_pen = QPen(QColor(gr, gg, gb, ga))
             grid_pen.setWidth(1)
             painter.setPen(grid_pen)
 
@@ -447,7 +492,7 @@ class TilesetCanvas(QWidget):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             factor = 1.15 if delta > 0 else (1.0 / 1.15)
             old_zoom = self.zoom
-            new_zoom = max(0.25, min(self.zoom * factor, 16.0))
+            new_zoom = max(0.05, min(self.zoom * factor, 16.0))
             if new_zoom == old_zoom:
                 return
 
@@ -456,6 +501,9 @@ class TilesetCanvas(QWidget):
             self.zoom = new_zoom
             world_after = self.screen_to_world(mouse_pos)
             self.pan_offset += (world_after - world_before) * self.zoom
+            if self.current_asset:
+                self._user_adjusted_view[self.current_asset.id] = True
+                self._pending_initial_fit = False
 
             self.save_current_view_state()
             self.zoom_changed.emit(self.zoom)
@@ -1319,6 +1367,77 @@ class TilesetPaletteWidget(QWidget):
         )
         bottom_layout.addWidget(self.txt_library_search)
 
+        # Compact Library Controls: View Mode (List / Compact / Grid), Sort, Filter (All / Fav / Recent)
+        self._library_view_mode: str = "list"
+        self._library_sort_mode: str = "name"
+        self._library_filter_mode: str = "all"
+        self._favorite_asset_ids: Set[str] = set()
+        self._recent_asset_ids: List[str] = []
+        self._grid_thumb_cache: Dict[Tuple[str, int], QIcon] = {}
+        self._load_library_prefs()
+
+        lib_ctrl = QHBoxLayout()
+        lib_ctrl.setContentsMargins(0, 0, 0, 0)
+        lib_ctrl.setSpacing(3)
+
+        self.btn_view_list = QToolButton(self.bottom_widget)
+        self.btn_view_list.setIcon(IconFactory.get_icon("layers", 14))
+        self.btn_view_list.setCheckable(True)
+        self.btn_view_list.setChecked(True)
+        self.btn_view_list.setFixedSize(24, 22)
+        self.btn_view_list.setToolTip(tr("palette.view_list"))
+        self.btn_view_list.clicked.connect(lambda: self.set_library_view_mode("list"))
+        lib_ctrl.addWidget(self.btn_view_list)
+
+        self.btn_view_compact = QToolButton(self.bottom_widget)
+        self.btn_view_compact.setIcon(IconFactory.get_icon("layout", 14))
+        self.btn_view_compact.setCheckable(True)
+        self.btn_view_compact.setFixedSize(24, 22)
+        self.btn_view_compact.setToolTip(tr("palette.view_compact"))
+        self.btn_view_compact.clicked.connect(lambda: self.set_library_view_mode("compact"))
+        lib_ctrl.addWidget(self.btn_view_compact)
+
+        self.btn_view_grid = QToolButton(self.bottom_widget)
+        self.btn_view_grid.setIcon(IconFactory.get_icon("grid", 14))
+        self.btn_view_grid.setCheckable(True)
+        self.btn_view_grid.setFixedSize(24, 22)
+        self.btn_view_grid.setToolTip(tr("palette.view_grid"))
+        self.btn_view_grid.clicked.connect(lambda: self.set_library_view_mode("grid"))
+        lib_ctrl.addWidget(self.btn_view_grid)
+
+        self.combo_lib_sort = QComboBox(self.bottom_widget)
+        self.combo_lib_sort.setFixedHeight(22)
+        for label_key, sort_id in (
+            ("palette.sort_name", "name"),
+            ("palette.sort_tile_size", "tile_size"),
+            ("palette.sort_recent", "recent"),
+        ):
+            self.combo_lib_sort.addItem(tr(label_key), sort_id)
+        self.combo_lib_sort.currentIndexChanged.connect(self._on_library_sort_changed)
+        lib_ctrl.addWidget(self.combo_lib_sort, 1)
+
+        self.combo_lib_filter = QComboBox(self.bottom_widget)
+        self.combo_lib_filter.setFixedHeight(22)
+        for label_key, filter_id in (
+            ("palette.filter_all", "all"),
+            ("palette.filter_favorites", "favorites"),
+            ("palette.filter_recent", "recent"),
+        ):
+            self.combo_lib_filter.addItem(tr(label_key), filter_id)
+        self.combo_lib_filter.currentIndexChanged.connect(self._on_library_filter_mode_changed)
+        lib_ctrl.addWidget(self.combo_lib_filter, 1)
+
+        self.slider_thumb_size = QSlider(Qt.Orientation.Horizontal, self.bottom_widget)
+        self.slider_thumb_size.setRange(36, 96)
+        self.slider_thumb_size.setValue(56)
+        self.slider_thumb_size.setFixedWidth(48)
+        self.slider_thumb_size.setToolTip(tr("palette.thumb_size_tooltip"))
+        self.slider_thumb_size.setVisible(False)
+        self.slider_thumb_size.valueChanged.connect(self._on_thumb_size_changed)
+        lib_ctrl.addWidget(self.slider_thumb_size)
+
+        bottom_layout.addLayout(lib_ctrl)
+
         # Hierarchical Tree Widget displaying folders, subfolders and tilesets
         self.tree = TilesetTreeWidget(self, self.bottom_widget)
         self.tileset_list = self.tree
@@ -1330,6 +1449,19 @@ class TilesetPaletteWidget(QWidget):
         self.tree.customContextMenuRequested.connect(self._on_tree_context_menu)
         self.tree.itemDoubleClicked.connect(self._on_tree_double_clicked)
         bottom_layout.addWidget(self.tree, 1)
+
+        # Thumbnail Grid View (shown when user switches to Grid mode)
+        self.grid_list = QListWidget(self.bottom_widget)
+        self.grid_list.setViewMode(QListWidget.ViewMode.IconMode)
+        self.grid_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.grid_list.setMovement(QListWidget.Movement.Static)
+        self.grid_list.setWordWrap(True)
+        self.grid_list.setSpacing(6)
+        self.grid_list.setIconSize(QSize(56, 56))
+        self.grid_list.setVisible(False)
+        self.grid_list.itemClicked.connect(self._on_grid_item_clicked)
+        self.grid_list.itemDoubleClicked.connect(lambda _it: self._open_slicer_dialog())
+        bottom_layout.addWidget(self.grid_list, 1)
 
         if self.standalone:
             self.splitter.addWidget(self.bottom_widget)
@@ -1678,9 +1810,12 @@ class TilesetPaletteWidget(QWidget):
             item_type = item.data(0, Qt.ItemDataRole.UserRole)
             key = (item_type, item.data(0, Qt.ItemDataRole.UserRole + 1))
             if item_type == "tileset":
-                visible = not query or item.data(
-                    0, Qt.ItemDataRole.UserRole + 1
-                ) in matching_ids
+                asset_id = item.data(0, Qt.ItemDataRole.UserRole + 1)
+                visible = (not query or asset_id in matching_ids)
+                if visible and self._library_filter_mode == "favorites":
+                    visible = asset_id in self._favorite_asset_ids
+                elif visible and self._library_filter_mode == "recent":
+                    visible = asset_id in self._recent_asset_ids
                 item.setHidden(not visible)
                 if key in selected:
                     if visible:
@@ -1705,6 +1840,8 @@ class TilesetPaletteWidget(QWidget):
         for index in range(self.tree.topLevelItemCount()):
             filter_item(self.tree.topLevelItem(index))
         self.tree.blockSignals(False)
+        if self._library_view_mode == "grid":
+            self._populate_grid_view()
 
     def _on_library_selection_changed(self) -> None:
         modifiers = QApplication.keyboardModifiers()
@@ -1802,14 +1939,15 @@ class TilesetPaletteWidget(QWidget):
             asset.tileset_config = TilesetConfig(tile_width=32, tile_height=32)
 
         cfg = asset.tileset_config
-        self.lbl_active_title.setText(
-            tr(
-                "palette.sheet_title",
-                name=asset.name,
-                width=cfg.tile_width,
-                height=cfg.tile_height,
-            )
+        title_text = tr(
+            "palette.sheet_title",
+            name=asset.name,
+            width=cfg.tile_width,
+            height=cfg.tile_height,
         )
+        self.lbl_active_title.setText(title_text)
+        self.lbl_active_title.setToolTip(f"{asset.name}\n{asset.file_path}")
+        self._record_recent_asset(asset.id)
 
         if is_different_asset:
             self.canvas.set_asset(asset)
@@ -1894,6 +2032,11 @@ class TilesetPaletteWidget(QWidget):
                     act_open = menu.addAction(
                         IconFactory.get_icon("eye", 16), tr("palette.folder_context_preview")
                     )
+                    is_fav = asset.id in self._favorite_asset_ids
+                    act_fav = menu.addAction(
+                        IconFactory.get_icon("sparkles", 16),
+                        tr("palette.unfavorite" if is_fav else "palette.favorite"),
+                    )
                     act_slicer = menu.addAction(
                         IconFactory.get_icon("slicer", 16), tr("palette.folder_context_slicer")
                     )
@@ -1914,6 +2057,8 @@ class TilesetPaletteWidget(QWidget):
                     action = menu.exec(self.tree.mapToGlobal(pos))
                     if action == act_open:
                         self.set_active_asset(asset)
+                    elif action == act_fav:
+                        self.toggle_favorite_asset(asset.id)
                     elif action == act_slicer:
                         self._open_slicer_dialog()
                     elif action == act_rename:
@@ -2758,3 +2903,130 @@ class TilesetPaletteWidget(QWidget):
             active_at = engine.get_active_rpg_autotile()
             if active_at:
                 self._select_autotile(active_at)
+
+    # --------------------------------------------------------------------------
+    # ENHANCED LIBRARY: VIEW MODES, SORTING, FAVORITES & RECENT
+    # --------------------------------------------------------------------------
+    def _load_library_prefs(self) -> None:
+        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        favs = settings.value("library/favorites", [])
+        if isinstance(favs, list):
+            self._favorite_asset_ids = {str(x) for x in favs if x}
+        rec = settings.value("library/recent", [])
+        if isinstance(rec, list):
+            self._recent_asset_ids = [str(x) for x in rec if x][:25]
+
+    def _save_library_prefs(self) -> None:
+        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        settings.setValue("library/favorites", sorted(self._favorite_asset_ids))
+        settings.setValue("library/recent", self._recent_asset_ids[:25])
+
+    def toggle_favorite_asset(self, asset_id: str) -> bool:
+        if asset_id in self._favorite_asset_ids:
+            self._favorite_asset_ids.remove(asset_id)
+            is_fav = False
+        else:
+            self._favorite_asset_ids.add(asset_id)
+            is_fav = True
+        self._save_library_prefs()
+        self._apply_library_filter()
+        return is_fav
+
+    def _record_recent_asset(self, asset_id: str) -> None:
+        if not asset_id:
+            return
+        if asset_id in self._recent_asset_ids:
+            self._recent_asset_ids.remove(asset_id)
+        self._recent_asset_ids.insert(0, asset_id)
+        self._recent_asset_ids = self._recent_asset_ids[:25]
+        self._save_library_prefs()
+
+    def set_library_view_mode(self, mode: str) -> None:
+        if mode not in ("list", "compact", "grid"):
+            mode = "list"
+        self._library_view_mode = mode
+        self.btn_view_list.setChecked(mode == "list")
+        self.btn_view_compact.setChecked(mode == "compact")
+        self.btn_view_grid.setChecked(mode == "grid")
+        is_grid = (mode == "grid")
+        self.tree.setVisible(not is_grid)
+        self.grid_list.setVisible(is_grid)
+        self.slider_thumb_size.setVisible(is_grid)
+        if mode == "compact":
+            self.tree.setIconSize(QSize(14, 14))
+            self.tree.setIndentation(12)
+        elif mode == "list":
+            self.tree.setIconSize(QSize(24, 24))
+            self.tree.setIndentation(18)
+        else:
+            self._populate_grid_view()
+
+    def _on_library_sort_changed(self, _index: int) -> None:
+        self._library_sort_mode = self.combo_lib_sort.currentData() or "name"
+        if self._library_sort_mode == "name":
+            self.tree.sortItems(0, Qt.SortOrder.AscendingOrder)
+        if self._library_view_mode == "grid":
+            self._populate_grid_view()
+
+    def _on_library_filter_mode_changed(self, _index: int) -> None:
+        self._library_filter_mode = self.combo_lib_filter.currentData() or "all"
+        self._apply_library_filter()
+
+    def _on_thumb_size_changed(self, size: int) -> None:
+        self.grid_list.setIconSize(QSize(size, size))
+        self.grid_list.setGridSize(QSize(size + 28, size + 28))
+        if self._library_view_mode == "grid":
+            self._populate_grid_view()
+
+    def _sorted_filtered_tilesets(self) -> List[Asset]:
+        query = self.txt_library_search.text().strip().casefold()
+        assets = self.asset_manager.search_assets(query=query, asset_type=AssetType.TILESET)
+        if self._library_filter_mode == "favorites":
+            assets = [a for a in assets if a.id in self._favorite_asset_ids]
+        elif self._library_filter_mode == "recent":
+            rec_set = set(self._recent_asset_ids)
+            assets = [a for a in assets if a.id in rec_set]
+
+        if self._library_sort_mode == "tile_size":
+            assets.sort(
+                key=lambda a: (
+                    (a.tileset_config.tile_width if a.tileset_config else 32)
+                    * (a.tileset_config.tile_height if a.tileset_config else 32),
+                    a.name.casefold(),
+                )
+            )
+        elif self._library_sort_mode == "recent":
+            order = {aid: idx for idx, aid in enumerate(self._recent_asset_ids)}
+            assets.sort(key=lambda a: (order.get(a.id, 9999), a.name.casefold()))
+        else:
+            assets.sort(key=lambda a: a.name.casefold())
+        return assets
+
+    def _populate_grid_view(self) -> None:
+        size = self.slider_thumb_size.value()
+        self.grid_list.setIconSize(QSize(size, size))
+        self.grid_list.setGridSize(QSize(size + 28, size + 28))
+        self.grid_list.blockSignals(True)
+        self.grid_list.clear()
+        for asset in self._sorted_filtered_tilesets():
+            cache_key = (asset.id, size)
+            icon = self._grid_thumb_cache.get(cache_key)
+            if icon is None:
+                thumb = self.asset_manager.get_thumbnail(asset.id, size)
+                icon = QIcon(thumb) if (thumb and not thumb.isNull()) else IconFactory.get_icon("map", min(size, 32))
+                self._grid_thumb_cache[cache_key] = icon
+            star = "★ " if asset.id in self._favorite_asset_ids else ""
+            item = QListWidgetItem(icon, f"{star}{asset.name}")
+            item.setData(Qt.ItemDataRole.UserRole, asset.id)
+            item.setToolTip(f"{asset.name}\n{asset.file_path}")
+            self.grid_list.addItem(item)
+            if asset.id == self.active_asset_id:
+                self.grid_list.setCurrentItem(item)
+        self.grid_list.blockSignals(False)
+
+    def _on_grid_item_clicked(self, item: QListWidgetItem) -> None:
+        asset_id = item.data(Qt.ItemDataRole.UserRole)
+        if asset_id:
+            asset = self.asset_manager.get_asset(asset_id)
+            if asset:
+                self.set_active_asset(asset)

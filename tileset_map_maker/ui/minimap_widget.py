@@ -8,6 +8,7 @@ from PyQt6.QtGui import QPainter, QColor, QPen, QMouseEvent
 from ..models.project import Project
 from ..core.render_engine import RenderEngine, RenderOptions
 from .map_canvas import MapCanvas
+from .styles import get_canvas_theme_colors
 
 
 class MinimapWidget(QWidget):
@@ -28,7 +29,7 @@ class MinimapWidget(QWidget):
         self.render_engine = render_engine
         self.canvas = canvas
 
-        self.setMinimumSize(140, 120)
+        self.setMinimumSize(80, 64)
         self.setMouseTracking(True)
         self._is_dragging = False
 
@@ -56,13 +57,16 @@ class MinimapWidget(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#18181b"))
+        app = QApplication.instance()
+        theme_idx = int(app.property("theme_index") or 0) if app else 0
+        colors = get_canvas_theme_colors(theme_idx)
+        painter.fillRect(self.rect(), QColor(colors.get("minimap_bg", "#18181b")))
 
         w_px, h_px, scale, off_x, off_y, draw_w, draw_h = self._get_transform_params()
         map_rect = QRectF(off_x, off_y, draw_w, draw_h)
 
         # Background of map area
-        painter.fillRect(map_rect, QColor("#121316"))
+        painter.fillRect(map_rect, QColor(colors.get("background", "#121316")))
 
         # Render scaled map layers
         painter.save()
@@ -80,7 +84,7 @@ class MinimapWidget(QWidget):
         painter.restore()
 
         # Border around map
-        painter.setPen(QPen(QColor(63, 63, 70), 1))
+        painter.setPen(QPen(QColor(colors.get("hud_border", "#3f3f46")), 1))
         painter.drawRect(map_rect)
 
         # Live Camera Viewport Rectangle
@@ -94,8 +98,11 @@ class MinimapWidget(QWidget):
         cam_rect = QRectF(cam_x, cam_y, cam_w, cam_h)
 
         # Draw translucent fill and crisp border for viewport box
-        painter.fillRect(cam_rect, QColor(56, 189, 248, 45))
-        cam_pen = QPen(QColor(56, 189, 248, 230))
+        vp_color = QColor(colors.get("minimap_viewport", "#38bdf8"))
+        vp_fill = QColor(vp_color)
+        vp_fill.setAlpha(48)
+        painter.fillRect(cam_rect, vp_fill)
+        cam_pen = QPen(vp_color)
         cam_pen.setWidth(2)
         painter.setPen(cam_pen)
         painter.drawRect(cam_rect)

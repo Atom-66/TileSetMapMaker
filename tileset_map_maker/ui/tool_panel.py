@@ -5,9 +5,15 @@ from PyQt6.QtCore import Qt, QSize, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QWidget,
     QGridLayout,
+    QHBoxLayout,
+    QLabel,
     QToolButton,
     QButtonGroup,
     QLayout,
+    QFrame,
+    QSizePolicy,
+    QStyle,
+    QDockWidget,
 )
 
 from ..core.tools import (
@@ -27,6 +33,90 @@ from .icons import IconFactory
 from ..core.localization import tr, get_localization
 
 
+class CompactToolDockTitleBar(QWidget):
+    """
+    Adaptive title bar for ToolDock.
+    In narrow vertical mode, omits the text label and uses compact icon buttons so
+    the dock header never forces ToolDock wider than a single column of tool buttons.
+    In horizontal or floating mode, displays the full localized title.
+    """
+
+    def __init__(self, dock: QDockWidget, title: str = "", parent: Optional[QWidget] = None):
+        super().__init__(parent or dock)
+        self._dock = dock
+        self._compact_vertical = False
+        self.setObjectName("CompactToolDockTitleBar")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+        self._layout = QHBoxLayout(self)
+        self._layout.setContentsMargins(2, 2, 2, 2)
+        self._layout.setSpacing(2)
+
+        self._title_label = QLabel(title, self)
+        self._title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._layout.addWidget(self._title_label, 1)
+
+        self._float_btn = QToolButton(self)
+        self._float_btn.setAutoRaise(False)
+        self._float_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._float_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton))
+        self._float_btn.clicked.connect(self._toggle_floating)
+        self._layout.addWidget(self._float_btn)
+
+        self._close_btn = QToolButton(self)
+        self._close_btn.setAutoRaise(False)
+        self._close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._close_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton))
+        self._close_btn.clicked.connect(self._dock.close)
+        self._layout.addWidget(self._close_btn)
+
+        self.set_title(title)
+        self.set_compact_vertical(True)
+
+    def _toggle_floating(self) -> None:
+        self._dock.setFloating(not self._dock.isFloating())
+
+    def set_title(self, title: str) -> None:
+        self._title_label.setText(title)
+        self.setToolTip(title)
+
+    def set_compact_vertical(self, compact: bool) -> None:
+        self._compact_vertical = compact
+        if compact:
+            self._title_label.hide()
+            self._layout.setContentsMargins(2, 2, 2, 2)
+            self._layout.setSpacing(2)
+            self._layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._float_btn.setFixedSize(15, 15)
+            self._float_btn.setIconSize(QSize(10, 10))
+            self._close_btn.setFixedSize(15, 15)
+            self._close_btn.setIconSize(QSize(10, 10))
+            self.setMinimumWidth(0)
+            self.setFixedHeight(20)
+        else:
+            self._title_label.show()
+            self._layout.setContentsMargins(8, 3, 4, 3)
+            self._layout.setSpacing(4)
+            self._layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+            self._float_btn.setFixedSize(18, 18)
+            self._float_btn.setIconSize(QSize(12, 12))
+            self._close_btn.setFixedSize(18, 18)
+            self._close_btn.setIconSize(QSize(12, 12))
+            self.setMinimumWidth(0)
+            self.setFixedHeight(max(24, self._title_label.sizeHint().height() + 8))
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:
+        if self._compact_vertical:
+            return QSize(36, 20)
+        return QSize(max(100, self._title_label.sizeHint().width() + 56), self.height() or 26)
+
+    def minimumSizeHint(self) -> QSize:
+        if self._compact_vertical:
+            return QSize(36, 20)
+        return QSize(44, 24)
+
+
 class ToolPanel(QWidget):
     """
     Adaptive tools panel on the side of the canvas with crisp vector icons.
@@ -35,6 +125,7 @@ class ToolPanel(QWidget):
     """
     tool_changed = pyqtSignal(BaseTool)
     orientation_changed = pyqtSignal(object)
+    compact_size_changed = pyqtSignal()
 
     TOOL_DEFS: List[Tuple[str, str]] = [
         ("brush", tr("tool.brush") + " (B)"),
@@ -48,6 +139,9 @@ class ToolPanel(QWidget):
         ("eyedropper", tr("tool.eyedropper") + " (I)"),
         ("stamp", tr("tool.stamp") + " (T)"),
     ]
+
+    # Insert subtle logical separators after Fill, Rect, and Object
+    _GROUP_BREAKS = {2, 4, 7}
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -65,32 +159,42 @@ class ToolPanel(QWidget):
         }
 
         self.buttons: Dict[str, QToolButton] = {}
+        self._separators: List[QFrame] = []
         self.current_orientation = Qt.Orientation.Vertical
+        self._wrapped_cols: int = len(self.TOOL_DEFS)
+        self._wrapped_rows: int = 1
         self.current_layout: Optional[QLayout] = None
         self._layout_mode: Optional[str] = None
         self._orientation_update_in_progress = False
         self._dock_orientation: Optional[Qt.Orientation] = Qt.Orientation.Vertical
         self._orientation_update_pending = False
 
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         self._create_buttons()
         self._apply_orientation(Qt.Orientation.Vertical)
+        self._apply_language(get_localization().get_language())
         get_localization().languageChanged.connect(self._apply_language)
 
     def _apply_language(self, _language: str) -> None:
-        labels = {
-            "brush": tr("tool.brush") + " (B)",
-            "eraser": tr("tool.eraser") + " (E)",
-            "fill": tr("tool.fill") + " (G)",
-            "line": tr("tool.line") + " (L)",
-            "rect": tr("tool.rect") + " (U)",
-            "select": tr("tool.select") + " (S)",
-            "wand": tr("tool.wand") + " (W)",
-            "object": tr("tool.object") + " (V)",
-            "eyedropper": tr("tool.eyedropper") + " (I)",
-            "stamp": tr("tool.stamp") + " (T)",
+        specs = {
+            "brush": ("tool.brush", "B", "tool.desc.brush"),
+            "eraser": ("tool.eraser", "E", "tool.desc.eraser"),
+            "fill": ("tool.fill", "G", "tool.desc.fill"),
+            "line": ("tool.line", "L", "tool.desc.line"),
+            "rect": ("tool.rect", "U", "tool.desc.rect"),
+            "select": ("tool.select", "S", "tool.desc.select"),
+            "wand": ("tool.wand", "W", "tool.desc.wand"),
+            "object": ("tool.object", "V", "tool.desc.object"),
+            "eyedropper": ("tool.eyedropper", "I", "tool.desc.eyedropper"),
+            "stamp": ("tool.stamp", "T", "tool.desc.stamp"),
         }
         for key, button in self.buttons.items():
-            button.setToolTip(labels[key])
+            title_k, sc, desc_k = specs[key]
+            desc = tr(desc_k)
+            if desc and desc != desc_k:
+                button.setToolTip(f"{tr(title_k)} ({sc})\n{desc}")
+            else:
+                button.setToolTip(f"{tr(title_k)} ({sc})")
 
     def _create_buttons(self) -> None:
         self.btn_group = QButtonGroup(self)
@@ -139,64 +243,160 @@ class ToolPanel(QWidget):
         if isinstance(self.layout(), QGridLayout):
             while self.layout().count():
                 self.layout().takeAt(0)
+        for sep in self._separators:
+            sep.setParent(None)
+            sep.deleteLater()
+        self._separators.clear()
 
-    def _apply_orientation(self, orientation: Qt.Orientation) -> None:
+    def _make_separator(self, orientation: Qt.Orientation) -> QFrame:
+        sep = QFrame(self)
+        if orientation == Qt.Orientation.Horizontal:
+            sep.setFrameShape(QFrame.Shape.VLine)
+            sep.setFixedSize(2, 24)
+        else:
+            sep.setFrameShape(QFrame.Shape.HLine)
+            sep.setFixedSize(24, 2)
+        sep.setStyleSheet("background-color: #3f3f46; border: none;")
+        self._separators.append(sep)
+        return sep
+
+    def _single_row_width(self) -> int:
+        btn_w = next(iter(self.buttons.values())).width() if self.buttons else 36
+        n = len(self.TOOL_DEFS)
+        seps = len(self._GROUP_BREAKS)
+        return 8 + n * btn_w + seps * 2 + (n + seps - 1) * 4
+
+    def _single_col_height(self) -> int:
+        btn_h = next(iter(self.buttons.values())).height() if self.buttons else 36
+        n = len(self.TOOL_DEFS)
+        seps = len(self._GROUP_BREAKS)
+        return 8 + n * btn_h + seps * 2 + (n + seps - 1) * 4
+
+    def _compute_horizontal_cols(self) -> int:
+        single_w = self._single_row_width()
+        if not self.isVisible() or self.width() <= 0 or self.width() >= single_w:
+            return len(self.TOOL_DEFS)
+        btn_w = next(iter(self.buttons.values())).width() if self.buttons else 36
+        avail_w = max(btn_w, self.width() - 8)
+        return max(1, min(len(self.TOOL_DEFS), (avail_w + 4) // (btn_w + 4)))
+
+    def _apply_orientation(self, orientation: Qt.Orientation, force: bool = False) -> None:
+        cols_target = (
+            self._compute_horizontal_cols()
+            if orientation == Qt.Orientation.Horizontal
+            else 1
+        )
         if self._orientation_update_in_progress or (
-            self.current_layout is not None and orientation == self.current_orientation
+            not force
+            and self.current_layout is not None
+            and orientation == self.current_orientation
+            and cols_target == self._wrapped_cols
         ):
             return
         self._orientation_update_in_progress = True
+        orientation_changed = orientation != self.current_orientation
+        prev_rows = self._wrapped_rows
         self.current_orientation = orientation
+        self._wrapped_cols = cols_target
         self._clear_current_layout()
         grid = self.layout()
         if not isinstance(grid, QGridLayout):
             grid = QGridLayout(self)
         self.current_layout = grid
-        for index in range(len(self.TOOL_DEFS) + 1):
+        total_slots = len(self.TOOL_DEFS) + len(self._GROUP_BREAKS)
+        for index in range(total_slots + 2):
             grid.setRowStretch(index, 0)
             grid.setColumnStretch(index, 0)
         grid.setContentsMargins(4, 4, 4, 4)
         grid.setHorizontalSpacing(4)
         grid.setVerticalSpacing(4)
+
+        btn_w = next(iter(self.buttons.values())).width() if self.buttons else 36
+        btn_h = next(iter(self.buttons.values())).height() if self.buttons else 36
+        # Never force a huge minimum width (e.g. 422px) that bloats adjacent sidebars or main window!
+        self.setMinimumWidth(btn_w + 8)
+        self.setMaximumWidth(16777215)
+        self.setMaximumHeight(16777215)
+
         if orientation == Qt.Orientation.Horizontal:
-            self.setMinimumWidth(404)
-            self.setMinimumHeight(44)
-            self.setMaximumHeight(16777215)
-            self.setMaximumWidth(16777215)
-            for column, (key, _) in enumerate(self.TOOL_DEFS):
-                grid.addWidget(self.buttons[key], 0, column)
-            grid.setColumnStretch(len(self.TOOL_DEFS), 1)
+            if cols_target >= len(self.TOOL_DEFS):
+                self._wrapped_rows = 1
+                col = 0
+                for idx, (key, _) in enumerate(self.TOOL_DEFS):
+                    grid.addWidget(self.buttons[key], 0, col)
+                    col += 1
+                    if idx in self._GROUP_BREAKS:
+                        grid.addWidget(self._make_separator(orientation), 0, col, Qt.AlignmentFlag.AlignCenter)
+                        col += 1
+                grid.setColumnStretch(col, 1)
+                grid.setRowStretch(1, 1)
+            else:
+                # Compact multi-row wrapping when horizontal dock is narrower than single row
+                row = 0
+                col = 0
+                for idx, (key, _) in enumerate(self.TOOL_DEFS):
+                    grid.addWidget(self.buttons[key], row, col)
+                    col += 1
+                    if col >= cols_target:
+                        col = 0
+                        row += 1
+                self._wrapped_rows = row + (1 if col > 0 else 0)
+                grid.setColumnStretch(cols_target, 1)
+                grid.setRowStretch(self._wrapped_rows, 1)
+            needed_h = 8 + self._wrapped_rows * btn_h + max(0, self._wrapped_rows - 1) * 4
+            self.setMinimumHeight(needed_h)
+            if self._dock_orientation == Qt.Orientation.Horizontal:
+                # Top/Bottom dock: strictly compact vertical height, never stretch vertically
+                self.setMaximumHeight(needed_h)
+                self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            else:
+                self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         else:
-            self.setMinimumWidth(44)
-            self.setMaximumWidth(16777215)
-            self.setMinimumHeight(44)
-            self.setMaximumHeight(16777215)
-            for row, (key, _) in enumerate(self.TOOL_DEFS):
+            self._wrapped_rows = len(self.TOOL_DEFS)
+            self.setMinimumHeight(btn_h + 8)
+            row = 0
+            for idx, (key, _) in enumerate(self.TOOL_DEFS):
                 grid.addWidget(self.buttons[key], row, 0)
-            grid.setRowStretch(len(self.TOOL_DEFS), 1)
+                row += 1
+                if idx in self._GROUP_BREAKS:
+                    grid.addWidget(self._make_separator(orientation), row, 0, Qt.AlignmentFlag.AlignCenter)
+                    row += 1
+            grid.setRowStretch(row, 1)
+            grid.setColumnStretch(1, 1)
+            self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
 
         self.updateGeometry()
         self._orientation_update_in_progress = False
-        self.orientation_changed.emit(orientation)
+        if orientation_changed:
+            self.orientation_changed.emit(orientation)
+        elif self._wrapped_rows != prev_rows:
+            self.compact_size_changed.emit()
 
     def sizeHint(self) -> QSize:
+        btn_w = next(iter(self.buttons.values())).width() if self.buttons else 36
+        btn_h = next(iter(self.buttons.values())).height() if self.buttons else 36
         if self.current_orientation == Qt.Orientation.Horizontal:
-            return QSize(404, 44)
-        return QSize(44, 404)
+            if self._wrapped_cols >= len(self.TOOL_DEFS):
+                return QSize(self._single_row_width(), btn_h + 8)
+            w = 8 + self._wrapped_cols * btn_w + max(0, self._wrapped_cols - 1) * 4
+            h = 8 + self._wrapped_rows * btn_h + max(0, self._wrapped_rows - 1) * 4
+            return QSize(w, h)
+        return QSize(btn_w + 8, self._single_col_height())
 
-    def _update_orientation(self) -> None:
+    def minimumSizeHint(self) -> QSize:
+        btn_w = next(iter(self.buttons.values())).width() if self.buttons else 36
+        btn_h = next(iter(self.buttons.values())).height() if self.buttons else 36
+        return QSize(btn_w + 8, btn_h + 8)
+
+    def _update_orientation(self, force: bool = False) -> None:
         self._orientation_update_pending = False
-        button_height = next(iter(self.buttons.values())).height()
-        margins = self.layout().contentsMargins()
-        vertical_height = (
-            len(self.buttons) * button_height
-            + (len(self.buttons) - 1) * self.layout().verticalSpacing()
-            + margins.top() + margins.bottom()
-        )
+        vertical_height = self._single_col_height()
         if self._dock_orientation == Qt.Orientation.Horizontal:
             target = Qt.Orientation.Horizontal
         elif self._dock_orientation is None:
             if not self.isVisible() or self.height() <= 0 or self.width() <= 0:
+                if force:
+                    self._apply_orientation(self.current_orientation, force=True)
                 return
             target = (
                 Qt.Orientation.Horizontal
@@ -204,10 +404,8 @@ class ToolPanel(QWidget):
                 else Qt.Orientation.Vertical
             )
         else:
-            # Docked vertically (Left/Right): never flip to Horizontal during pre-show
-            # initialization when height is not yet laid out (which would set minWidth=404
-            # and permanently expand the left dock on startup).
-            if not self.isVisible() or self.height() <= 0:
+            btn_w = next(iter(self.buttons.values())).width() if self.buttons else 36
+            if not self.isVisible() or self.height() <= 0 or self.width() < (2 * btn_w + 12):
                 target = Qt.Orientation.Vertical
             else:
                 target = (
@@ -215,8 +413,19 @@ class ToolPanel(QWidget):
                     if self.height() < vertical_height
                     else Qt.Orientation.Vertical
                 )
-        if target != self.current_orientation:
-            self._apply_orientation(target)
+        cols_needed = (
+            self._compute_horizontal_cols()
+            if target == Qt.Orientation.Horizontal
+            else 1
+        )
+        if force or target != self.current_orientation or cols_needed != self._wrapped_cols:
+            self._apply_orientation(target, force=force)
+        elif (
+            target == Qt.Orientation.Vertical
+            and self._dock_orientation == Qt.Orientation.Vertical
+            and self.width() > self.sizeHint().width()
+        ):
+            self.compact_size_changed.emit()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -239,7 +448,7 @@ class ToolPanel(QWidget):
             self._dock_orientation = Qt.Orientation.Vertical
         else:
             self._dock_orientation = None
-        self._update_orientation()
+        self._update_orientation(force=True)
 
     def _on_tool_clicked(self, key: str) -> None:
         tool = self.tools.get(key)

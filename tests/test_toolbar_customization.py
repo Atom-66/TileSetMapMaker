@@ -32,8 +32,7 @@ class TestToolbarCustomization(unittest.TestCase):
         self.cfg_path = os.path.join(self.tmp_dir.name, "test_config.json")
         self.config_manager = ConfigManager(custom_config_path=self.cfg_path)
         self.main_toolbar = QToolBar()
-        self.sec_toolbar = QToolBar()
-        self.manager = ToolbarManager(self.main_toolbar, self.config_manager, secondary_toolbar=self.sec_toolbar)
+        self.manager = ToolbarManager(self.main_toolbar, self.config_manager)
 
     def tearDown(self):
         self.tmp_dir.cleanup()
@@ -74,16 +73,16 @@ class TestToolbarCustomization(unittest.TestCase):
         """Verify all 9 standard categories, Randomizer title, and default toolbars."""
         ordered = self.manager.get_ordered_categories()
         cat_ids = [c.id for c in ordered]
-        expected = ["project", "history", "view", "brush", "paths", "randomizer", "transforms", "system"]
+        expected = ["project", "history", "view", "paths", "transforms", "randomizer", "brush", "system"]
         self.assertEqual(cat_ids, expected)
 
         # Check Randomizer category title
         self.assertEqual(self.manager.categories["randomizer"].title, "Randomizer")
 
-        # Check default toolbar assignment
+        # All categories belong to the single unified main toolbar
         self.assertEqual(self.manager.categories["project"].toolbar_id, "main")
         self.assertEqual(self.manager.categories["brush"].toolbar_id, "main")
-        self.assertEqual(self.manager.categories["paths"].toolbar_id, "secondary")
+        self.assertEqual(self.manager.categories["paths"].toolbar_id, "main")
 
         # Register sample items
         w1 = QWidget()
@@ -99,25 +98,23 @@ class TestToolbarCustomization(unittest.TestCase):
 
         self.manager.build_toolbar()
         self.assertTrue(len(self.main_toolbar.actions()) > 0)
-        self.assertTrue(len(self.sec_toolbar.actions()) > 0)
 
     def test_multi_toolbar_category_movement_and_persistence(self):
-        """Verify categories can be moved between Main and Secondary toolbars and survive restart."""
-        # Move 'brush' category from secondary to main toolbar
+        """Verify legacy secondary toolbar configs migrate to main and persist across restart."""
         payload = self.manager.get_layout_dict()
         for cat in payload["categories"]:
-            if cat["id"] == "brush":
-                cat["toolbar_id"] = "main"
+            if cat["id"] == "paths":
+                cat["toolbar_id"] = "secondary"
 
         self.manager.apply_layout(payload)
-        self.assertEqual(self.manager.categories["brush"].toolbar_id, "main")
+        self.assertEqual(self.manager.categories["paths"].toolbar_id, "main")
 
         # Save and restore in a fresh manager instance
         self.manager.save_layout()
 
-        fresh_manager = ToolbarManager(self.main_toolbar, self.config_manager, secondary_toolbar=self.sec_toolbar)
+        fresh_manager = ToolbarManager(self.main_toolbar, self.config_manager)
         fresh_manager.load_layout()
-        self.assertEqual(fresh_manager.categories["brush"].toolbar_id, "main")
+        self.assertEqual(fresh_manager.categories["paths"].toolbar_id, "main")
 
     def test_item_moving_between_categories(self):
         """Verify moving a button/item from one category to another."""
@@ -171,11 +168,10 @@ class TestToolbarCustomization(unittest.TestCase):
         win = MainWindow()
         dlg = ToolbarCustomizerDialog(win.toolbar_manager, parent=win)
         try:
-            # Check tabs exist
-            self.assertEqual(dlg.tab_toolbars.count(), 2)
+            # Single unified category list containing all 8 categories
+            self.assertFalse(hasattr(dlg, "tab_toolbars"))
+            self.assertEqual(dlg.list_main_cats.count(), 8)
 
-            # Test switching category to the other toolbar
-            dlg.tab_toolbars.setCurrentIndex(0)  # Main toolbar
             project_row = next(
                 row
                 for row in range(dlg.list_main_cats.count())
@@ -184,22 +180,8 @@ class TestToolbarCustomization(unittest.TestCase):
             dlg.list_main_cats.setCurrentRow(project_row)
             selected_cat_id = dlg._get_current_category_id()
             self.assertEqual(selected_cat_id, "project")
+            self.assertEqual(dlg.working_categories[selected_cat_id].toolbar_id, "main")
 
-            initial_tb = dlg.working_categories[selected_cat_id].toolbar_id
-            dlg._switch_category_toolbar()
-            new_tb = dlg.working_categories[selected_cat_id].toolbar_id
-            self.assertNotEqual(initial_tb, new_tb)
-
-            project_list = (
-                dlg.list_main_cats if new_tb == "main" else dlg.list_sec_cats
-            )
-            dlg.tab_toolbars.setCurrentIndex(0 if new_tb == "main" else 1)
-            project_row = next(
-                row
-                for row in range(project_list.count())
-                if project_list.item(row).data(Qt.ItemDataRole.UserRole) == selected_cat_id
-            )
-            project_list.setCurrentRow(project_row)
             new_item = next(
                 index
                 for index in range(dlg.list_items.count())
@@ -209,7 +191,7 @@ class TestToolbarCustomization(unittest.TestCase):
             self.assertEqual(dlg.list_items.item(new_item).text(), "Nowy")
             brush_item = next(
                 category_list.item(index)
-                for category_list in (dlg.list_main_cats, dlg.list_sec_cats)
+                for category_list in (dlg.list_main_cats,)
                 for index in range(category_list.count())
                 if category_list.item(index).data(Qt.ItemDataRole.UserRole) == "brush"
             )
@@ -219,7 +201,7 @@ class TestToolbarCustomization(unittest.TestCase):
             self.assertEqual(dlg.list_items.item(new_item).text(), "New")
             brush_item = next(
                 category_list.item(index)
-                for category_list in (dlg.list_main_cats, dlg.list_sec_cats)
+                for category_list in (dlg.list_main_cats,)
                 for index in range(category_list.count())
                 if category_list.item(index).data(Qt.ItemDataRole.UserRole) == "brush"
             )
@@ -291,12 +273,12 @@ class TestToolbarCustomization(unittest.TestCase):
                 self.assertIsNone(layer.get_tile(c, r), f"Tile at ({c}, {r}) should have been erased by size 3 eraser")
 
     def test_mainwindow_multi_toolbar_and_randomizer_naming(self):
-        """Verify MainWindow has secondary toolbar, 26px controls, and Randomizer naming."""
+        """Verify MainWindow uses a single unified top toolbar (no secondary toolbar) and Randomizer naming."""
         win = MainWindow()
         original_language = win.localization.get_language()
         try:
-            self.assertTrue(hasattr(win, "secondary_toolbar"))
-            self.assertIsNotNone(win.secondary_toolbar)
+            self.assertFalse(hasattr(win, "secondary_toolbar"))
+            self.assertIsNotNone(win.toolbar)
 
             # Randomizer name verification
             self.assertEqual(win.brush_options.chk_variants.text(), "Randomizer")

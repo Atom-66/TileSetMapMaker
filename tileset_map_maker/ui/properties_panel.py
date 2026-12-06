@@ -14,6 +14,8 @@ from PyQt6.QtWidgets import (
     QFrame,
     QLineEdit,
     QDoubleSpinBox,
+    QToolButton,
+    QApplication,
 )
 from PyQt6.QtCore import pyqtSignal
 from ..models.project import Project
@@ -21,25 +23,69 @@ from ..models.layer import MapItem
 from ..models.asset import Asset, AssetType, SelectedSubTile
 from ..core.asset_manager import AssetManager
 from ..core.localization import tr, get_localization
+from .styles import get_canvas_theme_colors
+
+
+class _CollapsibleSection(QWidget):
+    """Compact collapsible section with toggle header for Properties inspector."""
+
+    def __init__(self, title: str = "", expanded: bool = True, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._expanded = expanded
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(2)
+
+        self.btn_header = QToolButton(self)
+        self.btn_header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.btn_header.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+        self.btn_header.setText(title)
+        self.btn_header.setCheckable(True)
+        self.btn_header.setChecked(expanded)
+        self.btn_header.setProperty("collapsibleHeader", True)
+        self.btn_header.setStyleSheet("")
+        self.btn_header.toggled.connect(self._on_toggled)
+        root.addWidget(self.btn_header)
+
+        self.body = QFrame(self)
+        self.body.setVisible(expanded)
+        root.addWidget(self.body)
+
+    def setTitle(self, title: str) -> None:
+        self.btn_header.setText(title)
+
+    def title(self) -> str:
+        return self.btn_header.text()
+
+    def _on_toggled(self, checked: bool) -> None:
+        self._expanded = checked
+        self.btn_header.setArrowType(
+            Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow
+        )
+        self.body.setVisible(checked)
 
 
 def create_checkerboard_preview(
     pixmap: Optional[QPixmap],
-    target_w: int = 120,
-    target_h: int = 120,
+    target_w: int = 84,
+    target_h: int = 84,
     cell_size: int = 8,
 ) -> QPixmap:
     """
-    Renders a crisp preview pixmap with a dark checkerboard background
+    Renders a crisp preview pixmap with a theme-aware checkerboard background
     (transparency pattern) and nearest-neighbor scaling for pixel art.
     """
+    app = QApplication.instance()
+    theme_idx = int(app.property("theme_index") or 0) if app else 0
+    colors = get_canvas_theme_colors(theme_idx)
     out = QPixmap(target_w, target_h)
-    out.fill(QColor("#18181b"))
+    out.fill(QColor(colors.get("checker_b", "#18181b")))
     p = QPainter(out)
 
-    # 1. Dark transparency checkerboard
-    c1 = QColor("#222226")
-    c2 = QColor("#18181c")
+    c1 = QColor(colors.get("checker_a", "#222226"))
+    c2 = QColor(colors.get("checker_b", "#18181c"))
     for y in range(0, target_h, cell_size):
         for x in range(0, target_w, cell_size):
             p.fillRect(
@@ -50,7 +96,6 @@ def create_checkerboard_preview(
                 c1 if ((x // cell_size + y // cell_size) % 2 == 0) else c2,
             )
 
-    # 2. Draw scaled pixmap if available
     if pixmap and not pixmap.isNull():
         max_draw_w = max(1, target_w - 8)
         max_draw_h = max(1, target_h - 8)
@@ -64,8 +109,7 @@ def create_checkerboard_preview(
         oy = (target_h - scaled.height()) // 2
         p.drawPixmap(ox, oy, scaled)
 
-        # High-contrast outline around the cropped tile
-        p.setPen(QColor("#3b82f6"))
+        p.setPen(QColor(colors.get("selection_border", "#3b82f6")))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(ox - 1, oy - 1, scaled.width() + 1, scaled.height() + 1)
     else:
@@ -112,62 +156,53 @@ class PropertiesPanel(QWidget):
         c_layout.setContentsMargins(0, 0, 0, 0)
         c_layout.setSpacing(8)
 
-        # 1. Map Properties
-        self.grp_map = QGroupBox()
-        self.form_map = QFormLayout(self.grp_map)
-        self.form_map.setContentsMargins(8, 8, 8, 8)
+        # 1. Map Properties (Collapsible)
+        self.grp_map = _CollapsibleSection(expanded=True)
+        self.form_map = QFormLayout(self.grp_map.body)
+        self.form_map.setContentsMargins(10, 2, 4, 4)
+        self.form_map.setSpacing(4)
         self.lbl_map_name = QLabel()
         self.lbl_map_dim = QLabel()
         self.lbl_tile_dim = QLabel()
         self.lbl_layers_cnt = QLabel()
+        for lbl in (self.lbl_map_name, self.lbl_map_dim, self.lbl_tile_dim, self.lbl_layers_cnt):
+            lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.form_map.addRow(tr("properties.name"), self.lbl_map_name)
         self.form_map.addRow(tr("properties.map_dimensions"), self.lbl_map_dim)
         self.form_map.addRow(tr("properties.tile_size"), self.lbl_tile_dim)
         self.form_map.addRow(tr("properties.layer_count"), self.lbl_layers_cnt)
         c_layout.addWidget(self.grp_map)
 
-        # 2. Active Layer Properties
-        self.grp_layer = QGroupBox()
-        self.form_layer = QFormLayout(self.grp_layer)
-        self.form_layer.setContentsMargins(8, 8, 8, 8)
+        # 2. Active Layer Properties (Collapsible)
+        self.grp_layer = _CollapsibleSection(expanded=True)
+        self.form_layer = QFormLayout(self.grp_layer.body)
+        self.form_layer.setContentsMargins(10, 2, 4, 4)
+        self.form_layer.setSpacing(4)
         self.lbl_layer_name = QLabel()
         self.lbl_layer_status = QLabel()
         self.lbl_layer_opacity = QLabel()
+        for lbl in (self.lbl_layer_name, self.lbl_layer_status, self.lbl_layer_opacity):
+            lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.form_layer.addRow(tr("properties.name"), self.lbl_layer_name)
         self.form_layer.addRow(tr("properties.status"), self.lbl_layer_status)
         self.form_layer.addRow(tr("properties.opacity"), self.lbl_layer_opacity)
         c_layout.addWidget(self.grp_layer)
 
-        # 3. Selection Properties & Sliced Preview
-        self.grp_sel = QGroupBox()
-        v_sel_layout = QVBoxLayout(self.grp_sel)
-        v_sel_layout.setContentsMargins(8, 8, 8, 8)
-        v_sel_layout.setSpacing(6)
+        # 3. Selection Properties & Compact Sliced Preview (Collapsible)
+        self.grp_sel = _CollapsibleSection(expanded=True)
+        v_sel_layout = QVBoxLayout(self.grp_sel.body)
+        v_sel_layout.setContentsMargins(10, 2, 4, 4)
+        v_sel_layout.setSpacing(4)
 
-        # Visual Thumbnail Container
+        # Compact Visual Thumbnail Container
         preview_container = QFrame()
-        preview_container.setStyleSheet("""
-            QFrame {
-                background-color: #141417;
-                border: 1px solid #27272a;
-                border-radius: 6px;
-                padding: 4px;
-            }
-        """)
         pc_layout = QHBoxLayout(preview_container)
         pc_layout.setContentsMargins(2, 2, 2, 2)
         pc_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.lbl_preview_img = QLabel()
-        self.lbl_preview_img.setFixedSize(120, 120)
+        self.lbl_preview_img.setFixedSize(84, 84)
         self.lbl_preview_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_preview_img.setStyleSheet("""
-            QLabel {
-                background: #18181b;
-                border: 1px solid #3f3f46;
-                border-radius: 4px;
-            }
-        """)
         pc_layout.addWidget(self.lbl_preview_img)
         v_sel_layout.addWidget(preview_container)
 

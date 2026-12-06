@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
 from typing import Optional, Dict
-from PyQt6.QtCore import Qt, QSettings
+from PyQt6.QtCore import Qt, QSettings, QSize
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QDialog,
     QTabWidget,
@@ -9,6 +10,10 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QHBoxLayout,
     QFormLayout,
+    QGroupBox,
+    QScrollArea,
+    QRadioButton,
+    QColorDialog,
     QLabel,
     QComboBox,
     QSlider,
@@ -18,6 +23,9 @@ from PyQt6.QtWidgets import (
     QTableWidgetItem,
     QHeaderView,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QFileDialog,
     QMessageBox,
     QApplication,
 )
@@ -28,6 +36,18 @@ from ...core.localization import get_localization, tr
 from ..widgets.switch_toggle import SwitchToggle
 from ..icons import IconFactory
 from ..styles import apply_application_theme
+from ..theme_manager import (
+    DEFAULT_UI_FONT_SIZE_PT,
+    MAX_UI_FONT_SIZE_PT,
+    MIN_UI_FONT_SIZE_PT,
+    QUICK_ACCENT_PRESETS,
+    BUILTIN_INDEX_TO_ID,
+    get_theme_manager,
+    parse_color,
+    parse_user_color,
+    render_theme_thumbnail,
+)
+from .theme_editor_dialog import ThemeEditorDialog
 
 
 class PreferencesDialog(QDialog):
@@ -43,6 +63,8 @@ class PreferencesDialog(QDialog):
         self.resize(650, 550)
         self.settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
         self.config_manager = ConfigManager()
+        self.theme_manager = get_theme_manager()
+        self._initial_appearance_state = self.theme_manager.snapshot_state()
         self._init_ui()
         self._load_preferences()
         get_localization().languageChanged.connect(self._apply_language)
@@ -85,13 +107,14 @@ class PreferencesDialog(QDialog):
         self.combo_theme.setItemText(1, tr("theme.light"))
         self.combo_theme.setItemText(2, tr("theme.contrast"))
         self.combo_theme.setItemText(3, tr("theme.forest"))
-        self.combo_accent.setItemText(0, tr("accent.blue"))
-        self.combo_accent.setItemText(1, tr("accent.emerald"))
-        self.combo_accent.setItemText(2, tr("accent.violet"))
-        self.combo_accent.setItemText(3, tr("accent.amber"))
-        self.combo_font_size.setItemText(0, tr("font.small"))
-        self.combo_font_size.setItemText(1, tr("font.standard"))
-        self.combo_font_size.setItemText(2, tr("font.large"))
+        self.grp_theme_sec.setTitle(tr("appearance.section.theme"))
+        self.grp_accent_sec.setTitle(tr("appearance.section.accent"))
+        self.grp_typo_sec.setTitle(tr("appearance.section.typography"))
+        self.grp_lang_sec.setTitle(tr("appearance.section.language"))
+        self.radio_accent_theme.setText(tr("appearance.accent.use_theme"))
+        self.radio_accent_custom.setText(tr("appearance.accent.use_custom"))
+        self.btn_accent_reset.setText(tr("appearance.accent.reset"))
+        self.btn_font_default.setText(tr("appearance.font.default"))
         self.chk_snap_default.setText(tr("settings.snap"))
         self.spin_brush_size.setToolTip(tr("settings.brush_size"))
         self.combo_autosave.setItemText(0, tr("autosave.minute"))
@@ -138,27 +161,171 @@ class PreferencesDialog(QDialog):
 
         self.tab_widget.addTab(self.tab_canvas, IconFactory.get_icon("grid", 16), tr("tab.canvas"))
 
-        # Tab 2: Wygląd
+        # Tab 2: Appearance (Theme, Accent Color, Typography, Language)
         self.tab_appearance = QWidget()
-        a_layout = QFormLayout(self.tab_appearance)
-        a_layout.setContentsMargins(12, 12, 12, 12)
-        a_layout.setSpacing(10)
+        a_outer = QVBoxLayout(self.tab_appearance)
+        a_outer.setContentsMargins(6, 6, 6, 6)
+        a_outer.setSpacing(6)
+
+        a_scroll = QScrollArea(self.tab_appearance)
+        a_scroll.setWidgetResizable(True)
+        a_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        a_content = QWidget()
+        a_root = QVBoxLayout(a_content)
+        a_root.setContentsMargins(4, 4, 4, 4)
+        a_root.setSpacing(8)
+
+        # --- Section 1: Theme ---
+        self.grp_theme_sec = QGroupBox(tr("appearance.section.theme"))
+        theme_form = QFormLayout(self.grp_theme_sec)
+        theme_form.setSpacing(6)
 
         self.combo_theme = QComboBox()
         self.combo_theme.addItems([
             tr("theme.dark"), tr("theme.light"), tr("theme.contrast"), tr("theme.forest")
         ])
-        a_layout.addRow(tr("settings.theme"), self.combo_theme)
+        self.combo_theme.currentIndexChanged.connect(self._on_combo_theme_changed)
+        theme_form.addRow(tr("settings.theme"), self.combo_theme)
 
-        self.combo_accent = QComboBox()
-        self.combo_accent.addItems([tr("accent.blue"), tr("accent.emerald"), tr("accent.violet"), tr("accent.amber")])
-        a_layout.addRow(tr("settings.accent"), self.combo_accent)
+        self.list_themes = QListWidget()
+        self.list_themes.setIconSize(QSize(72, 44))
+        self.list_themes.setMaximumHeight(130)
+        self.list_themes.setSpacing(2)
+        self.list_themes.itemClicked.connect(self._on_theme_list_clicked)
+        self.list_themes.itemDoubleClicked.connect(lambda _it: self._edit_selected_theme())
+        theme_form.addRow(tr("theme.manager.gallery"), self.list_themes)
 
-        self.combo_font_size = QComboBox()
-        self.combo_font_size.addItems([tr("font.small"), tr("font.standard"), tr("font.large")])
-        a_layout.addRow(tr("settings.font_size"), self.combo_font_size)
+        theme_btns = QHBoxLayout()
+        theme_btns.setSpacing(4)
+        self.btn_theme_new = QPushButton(tr("theme.manager.new"))
+        self.btn_theme_new.clicked.connect(self._create_theme_from_selected)
+        self.btn_theme_edit = QPushButton(tr("theme.manager.edit"))
+        self.btn_theme_edit.clicked.connect(self._edit_selected_theme)
+        self.btn_theme_dup = QPushButton(tr("theme.manager.duplicate"))
+        self.btn_theme_dup.clicked.connect(self._duplicate_selected_theme)
+        self.btn_theme_del = QPushButton(tr("theme.manager.delete"))
+        self.btn_theme_del.clicked.connect(self._delete_selected_theme)
+        self.btn_theme_import = QPushButton(tr("theme.manager.import"))
+        self.btn_theme_import.clicked.connect(self._import_theme_json)
+        self.btn_theme_export = QPushButton(tr("theme.manager.export"))
+        self.btn_theme_export.clicked.connect(self._export_theme_json)
+        self.btn_theme_reset = QPushButton(tr("theme.manager.reset_default"))
+        self.btn_theme_reset.clicked.connect(self._reset_default_theme)
+        for b in (
+            self.btn_theme_new, self.btn_theme_edit, self.btn_theme_dup,
+            self.btn_theme_del, self.btn_theme_import, self.btn_theme_export, self.btn_theme_reset
+        ):
+            theme_btns.addWidget(b)
+        theme_btns.addStretch()
+        theme_form.addRow("", theme_btns)
 
-        # Language is intentionally located in Appearance, as requested.
+        self.chk_system_theme = SwitchToggle(tr("theme.manager.system_follow"), checked=False)
+        self.chk_system_theme.toggled.connect(self._on_system_theme_toggled)
+        theme_form.addRow(self.chk_system_theme)
+
+        sys_pair_row = QHBoxLayout()
+        self.combo_sys_light = QComboBox()
+        self.combo_sys_dark = QComboBox()
+        self.combo_sys_light.currentIndexChanged.connect(self._on_system_pair_changed)
+        self.combo_sys_dark.currentIndexChanged.connect(self._on_system_pair_changed)
+        sys_pair_row.addWidget(QLabel(tr("theme.manager.system_light")))
+        sys_pair_row.addWidget(self.combo_sys_light, 1)
+        sys_pair_row.addWidget(QLabel(tr("theme.manager.system_dark")))
+        sys_pair_row.addWidget(self.combo_sys_dark, 1)
+        theme_form.addRow("", sys_pair_row)
+        a_root.addWidget(self.grp_theme_sec)
+
+        # --- Section 2: Accent Color ---
+        self.grp_accent_sec = QGroupBox(tr("appearance.section.accent"))
+        acc_form = QFormLayout(self.grp_accent_sec)
+        acc_form.setSpacing(6)
+
+        mode_row = QHBoxLayout()
+        self.radio_accent_theme = QRadioButton(tr("appearance.accent.use_theme"))
+        self.radio_accent_custom = QRadioButton(tr("appearance.accent.use_custom"))
+        self.radio_accent_theme.toggled.connect(self._on_accent_mode_toggled)
+        mode_row.addWidget(self.radio_accent_theme)
+        mode_row.addWidget(self.radio_accent_custom)
+        mode_row.addStretch()
+        acc_form.addRow(mode_row)
+
+        picker_row = QHBoxLayout()
+        picker_row.setSpacing(6)
+        self.btn_accent_picker = QPushButton()
+        self.btn_accent_picker.setFixedSize(30, 24)
+        self.btn_accent_picker.setToolTip(tr("theme.editor.pick_color"))
+        self.btn_accent_picker.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_accent_picker.clicked.connect(self._pick_custom_accent)
+        picker_row.addWidget(self.btn_accent_picker)
+
+        self.edit_accent_color = QLineEdit()
+        self.edit_accent_color.setPlaceholderText("#3b82f6 / rgb(59, 130, 246)")
+        self.edit_accent_color.setFixedWidth(165)
+        self.edit_accent_color.editingFinished.connect(self._on_accent_text_edited)
+        picker_row.addWidget(self.edit_accent_color)
+
+        self.btn_accent_reset = QPushButton(tr("appearance.accent.reset"))
+        self.btn_accent_reset.clicked.connect(self._reset_accent_to_theme)
+        picker_row.addWidget(self.btn_accent_reset)
+        picker_row.addStretch()
+        acc_form.addRow(tr("settings.accent"), picker_row)
+
+        # Optional quick accent color shortcuts
+        swatches_row = QHBoxLayout()
+        swatches_row.setSpacing(4)
+        self._accent_swatch_buttons = []
+        for pname, phex in QUICK_ACCENT_PRESETS:
+            sw = QPushButton()
+            sw.setProperty("_tmm_skip_theme_recolor", True)
+            sw.setFixedSize(22, 20)
+            sw.setToolTip(f"{pname} ({phex})")
+            sw.setCursor(Qt.CursorShape.PointingHandCursor)
+            sw.setStyleSheet(f"background-color: {phex}; border: 1px solid #71717a; border-radius: 3px;")
+            sw.clicked.connect(lambda _ch, c=phex: self._apply_quick_accent(c))
+            swatches_row.addWidget(sw)
+            self._accent_swatch_buttons.append(sw)
+        swatches_row.addStretch()
+        acc_form.addRow(tr("appearance.accent.quick_presets"), swatches_row)
+        a_root.addWidget(self.grp_accent_sec)
+
+        # --- Section 3: Typography ---
+        self.grp_typo_sec = QGroupBox(tr("appearance.section.typography"))
+        typo_form = QFormLayout(self.grp_typo_sec)
+        typo_form.setSpacing(6)
+
+        font_row = QHBoxLayout()
+        font_row.setSpacing(6)
+        self.spin_font_size = QSpinBox()
+        self.spin_font_size.setRange(MIN_UI_FONT_SIZE_PT, MAX_UI_FONT_SIZE_PT)
+        self.spin_font_size.setSuffix(" pt")
+        self.spin_font_size.setValue(DEFAULT_UI_FONT_SIZE_PT)
+        self.spin_font_size.valueChanged.connect(self._on_font_size_changed)
+        font_row.addWidget(self.spin_font_size)
+
+        for lbl_key, pt_val in (
+            ("appearance.font.small", 9),
+            ("appearance.font.medium", 10),
+            ("appearance.font.large", 12),
+            ("appearance.font.xl", 14),
+        ):
+            pb = QPushButton(tr(lbl_key))
+            pb.clicked.connect(lambda _ch, pv=pt_val: self.spin_font_size.setValue(pv))
+            font_row.addWidget(pb)
+
+        self.btn_font_default = QPushButton(tr("appearance.font.default"))
+        self.btn_font_default.clicked.connect(lambda: self.spin_font_size.setValue(DEFAULT_UI_FONT_SIZE_PT))
+        font_row.addWidget(self.btn_font_default)
+        font_row.addStretch()
+        typo_form.addRow(tr("settings.font_size"), font_row)
+
+        self.lbl_font_preview = QLabel(tr("appearance.font.preview_sample", pt=DEFAULT_UI_FONT_SIZE_PT))
+        typo_form.addRow(tr("appearance.font.preview"), self.lbl_font_preview)
+        a_root.addWidget(self.grp_typo_sec)
+
+        # --- Section 4: Language (untouched localization mechanism) ---
+        self.grp_lang_sec = QGroupBox(tr("appearance.section.language"))
+        lang_form = QFormLayout(self.grp_lang_sec)
+        lang_form.setSpacing(6)
         self.combo_language = QComboBox()
         self.combo_language.addItem(tr("language.english"), "en")
         self.combo_language.addItem(tr("language.polish"), "pl")
@@ -167,8 +334,14 @@ class PreferencesDialog(QDialog):
         self.combo_language.currentIndexChanged.connect(
             lambda: get_localization().set_language(self.combo_language.currentData())
         )
-        a_layout.addRow(tr("settings.language"), self.combo_language)
-        a_layout.addRow("", QLabel(tr("settings.immediate")))
+        lang_form.addRow(tr("settings.language"), self.combo_language)
+        lang_form.addRow("", QLabel(tr("settings.immediate")))
+        a_root.addWidget(self.grp_lang_sec)
+
+        a_root.addStretch()
+        a_scroll.setWidget(a_content)
+        a_outer.addWidget(a_scroll)
+        self._refresh_theme_gallery()
 
         self.tab_widget.addTab(self.tab_appearance, IconFactory.get_icon("palette", 16), tr("tab.appearance"))
 
@@ -355,8 +528,31 @@ class PreferencesDialog(QDialog):
         self.chk_show_hud.setChecked(self.settings.value("show_hud", True, type=bool))
         self.chk_checkerboard.setChecked(self.settings.value("render_checkerboard", True, type=bool))
 
-        th_idx = self.settings.value("theme_idx", 0, type=int)
-        self.combo_theme.setCurrentIndex(th_idx)
+        th_idx = self.settings.value("theme_idx", self.theme_manager.get_active_builtin_index(), type=int)
+        self.combo_theme.blockSignals(True)
+        self.combo_theme.setCurrentIndex(th_idx if 0 <= th_idx < 4 else 0)
+        self.combo_theme.blockSignals(False)
+        self.chk_system_theme.blockSignals(True)
+        self.chk_system_theme.setChecked(self.theme_manager.is_system_follow_enabled())
+        self.chk_system_theme.blockSignals(False)
+        self._refresh_theme_gallery()
+
+        # Load Accent Color state
+        acc_mode = self.theme_manager.get_accent_mode()
+        self.radio_accent_theme.blockSignals(True)
+        self.radio_accent_custom.blockSignals(True)
+        self.radio_accent_custom.setChecked(acc_mode == "custom")
+        self.radio_accent_theme.setChecked(acc_mode != "custom")
+        self.radio_accent_theme.blockSignals(False)
+        self.radio_accent_custom.blockSignals(False)
+        self._sync_accent_controls_ui()
+
+        # Load Typography state
+        pt = self.theme_manager.get_ui_font_size()
+        self.spin_font_size.blockSignals(True)
+        self.spin_font_size.setValue(pt)
+        self.spin_font_size.blockSignals(False)
+        self._update_font_preview(pt)
 
         rot_idx = self.settings.value("rot_step_idx", 0, type=int)
         self.combo_rot_step.setCurrentIndex(rot_idx)
@@ -410,9 +606,30 @@ class PreferencesDialog(QDialog):
         self.settings.setValue("show_hud", self.chk_show_hud.isChecked())
         self.settings.setValue("render_checkerboard", self.chk_checkerboard.isChecked())
         self.settings.setValue("theme_idx", self.combo_theme.currentIndex())
-        app = QApplication.instance()
-        if app is not None:
-            apply_application_theme(app, self.combo_theme.currentIndex())
+        light_id = self.combo_sys_light.currentData() or "light"
+        dark_id = self.combo_sys_dark.currentData() or "dark"
+        self.theme_manager.set_system_follow(
+            self.chk_system_theme.isChecked(), light_id=light_id, dark_id=dark_id, persist=True
+        )
+        acc_mode = "custom" if self.radio_accent_custom.isChecked() else "theme"
+        self.theme_manager.set_accent_override(
+            acc_mode,
+            color_hex=self.edit_accent_color.text() if acc_mode == "custom" else None,
+            persist=True,
+        )
+        self.theme_manager.set_ui_font_size(self.spin_font_size.value(), persist=True)
+        if not self.chk_system_theme.isChecked():
+            selected_item = self.list_themes.currentItem()
+            selected_id = selected_item.data(Qt.ItemDataRole.UserRole) if selected_item else None
+            if selected_id and self.theme_manager.get_theme(selected_id):
+                self.theme_manager.set_active_theme(selected_id, persist=True)
+            else:
+                self.theme_manager.set_active_by_index(self.combo_theme.currentIndex(), persist=True)
+        else:
+            app = QApplication.instance()
+            if app is not None:
+                self.theme_manager._apply_to_app(self.theme_manager.get_active_theme())
+        self._initial_appearance_state = self.theme_manager.snapshot_state()
         self.settings.setValue("rot_step_idx", self.combo_rot_step.currentIndex())
         self.settings.setValue("snap_default", self.chk_snap_default.isChecked())
         self.settings.setValue("autosave_interval_idx", self.combo_autosave.currentIndex())
@@ -433,3 +650,224 @@ class PreferencesDialog(QDialog):
         )
 
         self.accept()
+
+    # ------------------------------------------------------------------
+    # Theme Manager Integration
+    # ------------------------------------------------------------------
+    def _theme_display_name(self, theme) -> str:
+        builtin_keys = {
+            "dark": "theme.dark",
+            "light": "theme.light",
+            "high_contrast": "theme.contrast",
+            "forest_adventure": "theme.forest",
+        }
+        if theme.id in builtin_keys:
+            return tr(builtin_keys[theme.id])
+        return theme.name
+
+    def _refresh_theme_gallery(self) -> None:
+        active_id = self.theme_manager.get_active_theme_id()
+        self.list_themes.blockSignals(True)
+        self.list_themes.clear()
+        self.combo_sys_light.clear()
+        self.combo_sys_dark.clear()
+        sys_light, sys_dark = self.theme_manager.get_system_theme_mapping()
+
+        selected_row = 0
+        for row_idx, theme in enumerate(self.theme_manager.all_themes()):
+            label = self._theme_display_name(theme)
+            if theme.id == active_id:
+                label = f"{label}  [{tr('theme.manager.active')}]"
+                selected_row = row_idx
+            item = QListWidgetItem(QIcon(render_theme_thumbnail(theme, 72, 44)), label)
+            item.setData(Qt.ItemDataRole.UserRole, theme.id)
+            item.setToolTip(theme.description or theme.name)
+            self.list_themes.addItem(item)
+
+            self.combo_sys_light.addItem(self._theme_display_name(theme), theme.id)
+            self.combo_sys_dark.addItem(self._theme_display_name(theme), theme.id)
+
+        if self.list_themes.count() > 0:
+            self.list_themes.setCurrentRow(selected_row)
+        self.list_themes.blockSignals(False)
+
+        li = self.combo_sys_light.findData(sys_light)
+        di = self.combo_sys_dark.findData(sys_dark)
+        if li >= 0:
+            self.combo_sys_light.setCurrentIndex(li)
+        if di >= 0:
+            self.combo_sys_dark.setCurrentIndex(di)
+        self._update_theme_buttons_state()
+
+    def _selected_theme_id(self) -> str:
+        item = self.list_themes.currentItem()
+        if item is not None:
+            tid = item.data(Qt.ItemDataRole.UserRole)
+            if isinstance(tid, str):
+                return tid
+        return self.theme_manager.get_active_theme_id()
+
+    def _update_theme_buttons_state(self) -> None:
+        theme = self.theme_manager.get_theme(self._selected_theme_id())
+        is_custom = theme is not None and not theme.builtin
+        self.btn_theme_del.setEnabled(is_custom)
+        follow = self.chk_system_theme.isChecked()
+        self.combo_sys_light.setEnabled(follow)
+        self.combo_sys_dark.setEnabled(follow)
+
+    def _on_combo_theme_changed(self, index: int) -> None:
+        tid = BUILTIN_INDEX_TO_ID.get(index, "dark")
+        self.theme_manager.set_active_theme(tid, persist=False)
+        self._refresh_theme_gallery()
+        self._sync_accent_controls_ui()
+
+    def _on_theme_list_clicked(self, item: QListWidgetItem) -> None:
+        tid = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(tid, str):
+            return
+        theme = self.theme_manager.set_active_theme(tid, persist=False)
+        if theme.builtin_index is not None:
+            self.combo_theme.blockSignals(True)
+            self.combo_theme.setCurrentIndex(theme.builtin_index)
+            self.combo_theme.blockSignals(False)
+        self._refresh_theme_gallery()
+        self._sync_accent_controls_ui()
+
+    def _on_system_theme_toggled(self, checked: bool) -> None:
+        self._update_theme_buttons_state()
+        light_id = self.combo_sys_light.currentData() or "light"
+        dark_id = self.combo_sys_dark.currentData() or "dark"
+        self.theme_manager.set_system_follow(checked, light_id=light_id, dark_id=dark_id, persist=False)
+        self._refresh_theme_gallery()
+
+    def _on_system_pair_changed(self, _index: int) -> None:
+        if not self.chk_system_theme.isChecked():
+            return
+        light_id = self.combo_sys_light.currentData() or "light"
+        dark_id = self.combo_sys_dark.currentData() or "dark"
+        self.theme_manager.set_system_follow(True, light_id=light_id, dark_id=dark_id, persist=False)
+        self._refresh_theme_gallery()
+
+    # ------------------------------------------------------------------
+    # Accent Color & Typography Live Controls
+    # ------------------------------------------------------------------
+    def _sync_accent_controls_ui(self) -> None:
+        is_custom = self.radio_accent_custom.isChecked()
+        color_hex = (
+            self.theme_manager.get_custom_accent()
+            if is_custom
+            else self.theme_manager.get_base_active_theme().token("accent", "#3b82f6")
+        )
+        self.btn_accent_picker.setStyleSheet(
+            f"background-color: {color_hex}; border: 1px solid #71717a; border-radius: 3px;"
+        )
+        self.edit_accent_color.blockSignals(True)
+        self.edit_accent_color.setText(color_hex)
+        self.edit_accent_color.blockSignals(False)
+        self.btn_accent_picker.setEnabled(is_custom)
+        self.edit_accent_color.setEnabled(is_custom)
+        self.btn_accent_reset.setEnabled(is_custom)
+
+    def _on_accent_mode_toggled(self, _checked: bool) -> None:
+        mode = "custom" if self.radio_accent_custom.isChecked() else "theme"
+        self.theme_manager.set_accent_override(mode, persist=False)
+        self._sync_accent_controls_ui()
+
+    def _pick_custom_accent(self) -> None:
+        initial = parse_color(self.theme_manager.get_custom_accent())
+        chosen = QColorDialog.getColor(initial, self, tr("theme.editor.pick_color"))
+        if chosen.isValid():
+            self.radio_accent_custom.setChecked(True)
+            self.theme_manager.set_accent_override("custom", chosen.name(), persist=False)
+            self._sync_accent_controls_ui()
+
+    def _on_accent_text_edited(self) -> None:
+        parsed = parse_user_color(self.edit_accent_color.text())
+        if parsed:
+            self.radio_accent_custom.setChecked(True)
+            self.theme_manager.set_accent_override("custom", parsed, persist=False)
+        self._sync_accent_controls_ui()
+
+    def _apply_quick_accent(self, color_hex: str) -> None:
+        self.radio_accent_custom.setChecked(True)
+        self.theme_manager.set_accent_override("custom", color_hex, persist=False)
+        self._sync_accent_controls_ui()
+
+    def _reset_accent_to_theme(self) -> None:
+        self.radio_accent_theme.setChecked(True)
+        self.theme_manager.set_accent_override("theme", persist=False)
+        self._sync_accent_controls_ui()
+
+    def _update_font_preview(self, pt: int) -> None:
+        self.lbl_font_preview.setText(tr("appearance.font.preview_sample", pt=pt))
+        f = self.lbl_font_preview.font()
+        f.setPointSize(pt)
+        self.lbl_font_preview.setFont(f)
+
+    def _on_font_size_changed(self, pt: int) -> None:
+        self._update_font_preview(pt)
+        self.theme_manager.set_ui_font_size(pt, persist=False)
+
+    def reject(self) -> None:
+        # Atomically restore theme, system-follow, accent override, and UI font size on Cancel
+        self.theme_manager.restore_state(self._initial_appearance_state, persist=False)
+        super().reject()
+
+    def _create_theme_from_selected(self) -> None:
+        source = self.theme_manager.get_theme(self._selected_theme_id()) or self.theme_manager.get_theme("dark")
+        dlg = ThemeEditorDialog(source.copy(builtin=True), self.theme_manager, self)
+        if dlg.exec() and dlg.saved_theme is not None:
+            self._refresh_theme_gallery()
+
+    def _edit_selected_theme(self) -> None:
+        source = self.theme_manager.get_theme(self._selected_theme_id()) or self.theme_manager.get_theme("dark")
+        dlg = ThemeEditorDialog(source, self.theme_manager, self)
+        if dlg.exec() and dlg.saved_theme is not None:
+            self._refresh_theme_gallery()
+
+    def _duplicate_selected_theme(self) -> None:
+        dup = self.theme_manager.duplicate_theme(self._selected_theme_id())
+        self.theme_manager.set_active_theme(dup.id, persist=True)
+        self._refresh_theme_gallery()
+
+    def _delete_selected_theme(self) -> None:
+        tid = self._selected_theme_id()
+        if self.theme_manager.delete_custom_theme(tid):
+            self._refresh_theme_gallery()
+
+    def _import_theme_json(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("theme.manager.import"), "", "JSON (*.json)"
+        )
+        if not path:
+            return
+        try:
+            imported = self.theme_manager.import_theme_from_file(path)
+            self.theme_manager.set_active_theme(imported.id, persist=True)
+            self._refresh_theme_gallery()
+        except Exception as e:
+            QMessageBox.warning(self, tr("theme.manager.import"), str(e))
+
+    def _export_theme_json(self) -> None:
+        tid = self._selected_theme_id()
+        theme = self.theme_manager.get_theme(tid)
+        if theme is None:
+            return
+        default_name = f"{theme.id}.json"
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("theme.manager.export"), default_name, "JSON (*.json)"
+        )
+        if not path:
+            return
+        try:
+            self.theme_manager.export_theme_to_file(tid, path)
+        except Exception as e:
+            QMessageBox.warning(self, tr("theme.manager.export"), str(e))
+
+    def _reset_default_theme(self) -> None:
+        self.chk_system_theme.setChecked(False)
+        self.theme_manager.set_active_theme("dark", persist=True)
+        self.combo_theme.blockSignals(True)
+        self.combo_theme.setCurrentIndex(0)
+        self.combo_theme.blockSignals(False)
+        self._refresh_theme_gallery()

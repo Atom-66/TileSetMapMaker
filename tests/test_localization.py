@@ -245,7 +245,6 @@ class TestLocalization(unittest.TestCase):
         try:
             localization = window.localization
             palette = window.tileset_palette
-            window.toolbar_manager.secondary_toolbar_visible = True
             window.toolbar_manager.build_toolbar()
             window.history_manager.undo_stack.append(
                 SimpleNamespace(description="Rysowanie pędzlem")
@@ -259,14 +258,8 @@ class TestLocalization(unittest.TestCase):
             localization.set_language("pl")
             self.assertEqual(
                 {
-                    **{
-                        category_id: grip.lbl_title.text()
-                        for category_id, grip in window.toolbar.category_grips.items()
-                    },
-                    **{
-                        category_id: grip.lbl_title.text()
-                        for category_id, grip in window.secondary_toolbar.category_grips.items()
-                    },
+                    category_id: grip.lbl_title.text()
+                    for category_id, grip in window.toolbar.category_grips.items()
                 },
                 {
                     "project": "Projekt",
@@ -326,7 +319,7 @@ class TestLocalization(unittest.TestCase):
             menus = window.menuBar().actions()
             self.assertEqual(
                 [action.text() for action in menus],
-                ["&Plik", "&Edycja", "&Widok", "&Narzędzia", "&Pomoc"],
+                ["&Plik", "&Edycja", "&Widok", "Przestrzeń robocza", "&Narzędzia", "&Pomoc"],
             )
             file_items = [action.text() for action in menus[0].menu().actions()]
             self.assertTrue({"Zapisz jako...", "Eksport PNG", "Zamknij program"} <= set(file_items))
@@ -340,13 +333,15 @@ class TestLocalization(unittest.TestCase):
                  "Personalizuj paski narzędzi (Drag & Drop)...",
                  "Dostosuj paski narzędzi (Dialog)..."} <= set(view_items)
             )
-            tool_items = [action.text() for action in menus[3].menu().actions()]
+            ws_items = [action.text() for action in menus[3].menu().actions()]
+            self.assertTrue({"Standardowa", "Malowanie (Maks. płótno)", "Zarządzanie zasobami"} <= set(ws_items))
+            tool_items = [action.text() for action in menus[4].menu().actions()]
             self.assertTrue(
                 {"Pędzel (B)", "Gumka (E)", "Wypełnianie (G)", 
                  "Generator ścieżek", "Losowe warianty", "Zapisz stempel"} <= set(tool_items)
             )
             self.assertEqual(
-                [action.text() for action in menus[4].menu().actions()],
+                [action.text() for action in menus[5].menu().actions()],
                 ["Skróty", "O programie"],
             )
             self.assertEqual(window.minimap_dock.windowTitle(), "Minimapa")
@@ -354,14 +349,8 @@ class TestLocalization(unittest.TestCase):
             localization.set_language("en")
             self.assertEqual(
                 {
-                    **{
-                        category_id: grip.lbl_title.text()
-                        for category_id, grip in window.toolbar.category_grips.items()
-                    },
-                    **{
-                        category_id: grip.lbl_title.text()
-                        for category_id, grip in window.secondary_toolbar.category_grips.items()
-                    },
+                    category_id: grip.lbl_title.text()
+                    for category_id, grip in window.toolbar.category_grips.items()
                 },
                 {
                     "project": "Project",
@@ -420,7 +409,7 @@ class TestLocalization(unittest.TestCase):
             menus = window.menuBar().actions()
             self.assertEqual(
                 [action.text() for action in menus],
-                ["&File", "&Edit", "&View", "&Tools", "&Help"],
+                ["&File", "&Edit", "&View", "Workspace", "&Tools", "&Help"],
             )
             self.assertTrue(
                 {"Save As...", "Export PNG", "Exit"}
@@ -436,13 +425,15 @@ class TestLocalization(unittest.TestCase):
                  "Customize Toolbars (Drag & Drop)...",
                  "Customize Toolbars (Dialog)..."} <= en_view_items
             )
-            en_tool_items = {action.text() for action in menus[3].menu().actions()}
+            en_ws_items = {action.text() for action in menus[3].menu().actions()}
+            self.assertTrue({"Standard", "Painting (Max Canvas)", "Asset Management"} <= en_ws_items)
+            en_tool_items = {action.text() for action in menus[4].menu().actions()}
             self.assertTrue(
                 {"Brush (B)", "Eraser (E)", "Fill (G)", 
                  "Path Generator", "Random Variants", "Save Stamp"} <= en_tool_items
             )
             self.assertEqual(
-                [action.text() for action in menus[4].menu().actions()],
+                [action.text() for action in menus[5].menu().actions()],
                 ["Shortcuts", "About"],
             )
             self.assertEqual(window.minimap_dock.windowTitle(), "Minimap")

@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QVBoxLayout,
     QDockWidget,
+    QToolButton,
     QTabWidget,
     QStatusBar,
     QLabel,
@@ -45,7 +46,7 @@ from .map_tab_bar import MapTabBar
 from .properties_panel import PropertiesPanel
 from .history_panel import HistoryPanel
 from .layer_panel import LayerPanel
-from .tool_panel import ToolPanel
+from .tool_panel import ToolPanel, CompactToolDockTitleBar
 from .brush_options_bar import BrushOptionsBar
 from .toolbar_manager import ToolbarManager, CustomizableToolBar, ToolbarEditModeBanner
 from .minimap_widget import MinimapWidget
@@ -55,6 +56,7 @@ from .dialogs.path_generator_dialog import PathGeneratorDialog
 from .dialogs.tileset_import_dialog import TilesetImportDialog
 from .dialogs.terrain_generator_dialog import TerrainGeneratorDialog
 from .notification_center import NotificationBanner
+from .theme_manager import get_theme_manager
 from ..core.localization import init_localization, tr, retranslate_application
 
 
@@ -77,6 +79,12 @@ class MainWindow(QMainWindow):
         # Core systems
         self.asset_manager = AssetManager()
         self.project = Project(map_width=30, map_height=20, tile_size=32)
+        if self.localization.get_language() == "en":
+            active_m = self.project.get_active_map()
+            if active_m and active_m.name == "Główna Mapa":
+                active_m.name = "Main Map"
+            if active_m and active_m.layers and active_m.layers[0].name == "Warstwa 1":
+                active_m.layers[0].name = "Layer 1"
         self.map_histories: Dict[str, HistoryManager] = {}
         self.history_manager = self.get_map_history(self.project.active_map_id)
         self.set_manager = SetManager()
@@ -118,6 +126,9 @@ class MainWindow(QMainWindow):
             render_engine=self.render_engine,
             asset_manager=self.asset_manager,
             history_manager=self.history_manager,
+        )
+        self.canvas.show_hud = QSettings("TileSetMapMaker", "TileSetMapMaker").value(
+            "show_hud", False, type=bool
         )
         self.canvas.tool_context.autotile_engine = self.autotile_engine
         self.canvas.tool_context.stamp_manager = self.stamp_manager
@@ -181,6 +192,9 @@ class MainWindow(QMainWindow):
         self.tool_dock.setFeatures(dock_features)
         self.tool_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.tool_dock.setMinimumWidth(44)
+        self.tool_dock.setToolTip(tr("dock.tools"))
+        self._tool_dock_title_bar = CompactToolDockTitleBar(self.tool_dock, tr("dock.tools"))
+        self.tool_dock.setTitleBarWidget(self._tool_dock_title_bar)
         self.tool_dock.setWidget(self.tool_panel)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tool_dock)
 
@@ -214,7 +228,7 @@ class MainWindow(QMainWindow):
         self.resizeDocks([self.tool_dock], [44], Qt.Orientation.Horizontal)
         self.resizeDocks([self.tileset_preview_dock], [260], Qt.Orientation.Horizontal)
 
-        # 5. Right Docks: Layers, Objects, Properties, History, Minimap
+        # 5. Right Docks: Minimap (top), Layers (middle - always accessible), Properties & History (bottom tabbed)
         self.layer_dock = QDockWidget(tr("dock.layers"), self)
         self.layer_dock.setObjectName("RightDockLayers")
         self.layer_dock.setFeatures(dock_features)
@@ -232,7 +246,6 @@ class MainWindow(QMainWindow):
         self.properties_panel = PropertiesPanel(self.project, self.asset_manager, self.properties_dock)
         self.properties_dock.setWidget(self.properties_panel)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.properties_dock)
-        self.tabifyDockWidget(self.layer_dock, self.properties_dock)
 
         # 7. History Dock
         self.history_dock = QDockWidget(tr("dock.history"), self)
@@ -242,7 +255,6 @@ class MainWindow(QMainWindow):
         self.history_panel = HistoryPanel(self.history_manager, self.history_dock)
         self.history_dock.setWidget(self.history_panel)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.history_dock)
-        self.tabifyDockWidget(self.layer_dock, self.history_dock)
 
         # 8. Minimap Dock (TASK-505)
         self.minimap_dock = QDockWidget(tr("dock.minimap"), self)
@@ -252,15 +264,18 @@ class MainWindow(QMainWindow):
         self.minimap_widget = MinimapWidget(self.project, self.render_engine, self.canvas, self.minimap_dock)
         self.minimap_dock.setWidget(self.minimap_widget)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.minimap_dock)
-        self.tabifyDockWidget(self.layer_dock, self.minimap_dock)
 
+        self.splitDockWidget(self.minimap_dock, self.layer_dock, Qt.Orientation.Vertical)
+        self.splitDockWidget(self.layer_dock, self.properties_dock, Qt.Orientation.Vertical)
+        self.tabifyDockWidget(self.properties_dock, self.history_dock)
+        self.properties_dock.raise_()
         self.layer_dock.raise_()
 
         # Top Toolbar and Menu Bar
         self._init_toolbar()
         self._init_menubar()
 
-        # Status Bar
+        # Status Bar (clean essentials + optional diagnostics + quick-restore collapsed panels)
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
 
@@ -276,11 +291,30 @@ class MainWindow(QMainWindow):
         self.status_bar.addWidget(self.lbl_status_zoom)
         self.status_bar.addWidget(self.lbl_status_layer)
         self.status_bar.addWidget(self.lbl_status_asset)
+
+        # Quick-restore bar for collapsed/hidden dock panels
+        self._collapsed_dock_bar = QWidget(self.status_bar)
+        self._collapsed_dock_layout = QHBoxLayout(self._collapsed_dock_bar)
+        self._collapsed_dock_layout.setContentsMargins(0, 0, 4, 0)
+        self._collapsed_dock_layout.setSpacing(3)
+        self._collapsed_dock_buttons: Dict[QDockWidget, QToolButton] = {}
+        self.status_bar.addPermanentWidget(self._collapsed_dock_bar)
+        self._setup_quick_collapse_bar()
+
         self.status_bar.addPermanentWidget(self.lbl_status_performance)
+        show_diag = QSettings("TileSetMapMaker", "TileSetMapMaker").value("status/show_diagnostics", False, type=bool)
+        self.lbl_status_performance.setVisible(show_diag)
+        if hasattr(self, "act_show_diagnostics"):
+            self.act_show_diagnostics.setChecked(show_diag)
         self.performance_timer = QTimer(self)
         self.performance_timer.setInterval(1000)
         self.performance_timer.timeout.connect(self._update_performance_status)
-        self.performance_timer.start()
+        if show_diag:
+            self.performance_timer.start()
+
+        # Live ThemeManager repaint hook
+        self._theme_manager = get_theme_manager()
+        self._theme_manager.theme_changed.connect(self._on_theme_changed)
 
     def _on_brush_options_changed(self) -> None:
         self.canvas.update()
@@ -313,12 +347,6 @@ class MainWindow(QMainWindow):
         # Left visible it was an invisible 640x480 overlay on top of the toolbar that
         # swallowed clicks on the first buttons.
         self.brush_options.hide()
-
-        self.secondary_toolbar = CustomizableToolBar(tr("toolbar.secondary_name"), toolbar_id="secondary", parent=self)
-        self.secondary_toolbar.setObjectName("SecondaryToolBar")
-        self.secondary_toolbar.setIconSize(QSize(20, 20))
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.secondary_toolbar)
-        self.insertToolBarBreak(self.secondary_toolbar)
 
         # 1. Project actions
         self.act_new = QAction(IconFactory.get_icon("new", 20), tr("action.new"), self)
@@ -428,14 +456,12 @@ class MainWindow(QMainWindow):
         self.act_reset_ui.triggered.connect(self._reset_dock_layout)
         self.addAction(self.act_reset_ui)
 
-        # Modular Toolbar Manager: unified buttons, categories and personalization across main & secondary toolbars
+        # Modular Toolbar Manager: single unified dynamic top toolbar
         self.toolbar_manager = ToolbarManager(
             toolbar=self.toolbar,
             config_manager=self.config_manager,
-            secondary_toolbar=self.secondary_toolbar,
             parent=self,
         )
-        self.toolbar_manager.secondary_toolbar_visible = False
 
         # Register Project items
         self.toolbar_manager.register_item("new", tr("action.new"), "project", action=self.act_new, icon_name="new")
@@ -473,6 +499,12 @@ class MainWindow(QMainWindow):
 
         # Load layout configuration (or safe default)
         self.toolbar_manager.load_layout()
+        self.toolbar_manager.layout_changed.connect(
+            lambda: QTimer.singleShot(0, self.toolbar._sync_container)
+        )
+        self.toolbar_manager.edit_mode_changed.connect(
+            lambda _active: QTimer.singleShot(0, self.toolbar._sync_container)
+        )
         self._apply_shortcuts()
 
         # Banner for interactive Drag & Drop customization mode
@@ -635,10 +667,16 @@ class MainWindow(QMainWindow):
         self.act_diagnostics = QAction(tr("action.export_diagnostics"), self)
         self.act_diagnostics.triggered.connect(self.export_diagnostics)
         menu_view.addAction(self.act_diagnostics)
+        self.act_show_diagnostics = QAction(tr("action.show_diagnostics"), self)
+        self.act_show_diagnostics.setCheckable(True)
+        self.act_show_diagnostics.setChecked(
+            QSettings("TileSetMapMaker", "TileSetMapMaker").value("status/show_diagnostics", False, type=bool)
+        )
+        self.act_show_diagnostics.toggled.connect(self._toggle_status_diagnostics)
+        menu_view.addAction(self.act_show_diagnostics)
         self.act_map_tab_bar = self._make_widget_toggle_action(tr("action.map_tab_bar"), self.map_tab_bar)
         menu_view.addAction(self.act_map_tab_bar)
         menu_view.addAction(self.toolbar.toggleViewAction())
-        menu_view.addAction(self.secondary_toolbar.toggleViewAction())
         self.act_toolbar_edit = QAction(IconFactory.get_icon("edit", 16), tr("action.toolbar_edit"), self)
         self.act_toolbar_edit.setShortcut("Ctrl+Alt+T")
         self.act_toolbar_edit.setCheckable(True)
@@ -674,7 +712,30 @@ class MainWindow(QMainWindow):
         self.act_full.triggered.connect(self._toggle_fullscreen_workspace)
         menu_view.addAction(self.act_full)
 
-        # 4. Tools
+        # 4. Workspace menu (Photoshop-style named workspaces)
+        self.menu_workspace = mb.addMenu(tr("menu.workspace"))
+        self.act_ws_standard = QAction(IconFactory.get_icon("layout", 16), tr("workspace.standard"), self)
+        self.act_ws_standard.triggered.connect(lambda: self.apply_layout_preset("standard"))
+        self.menu_workspace.addAction(self.act_ws_standard)
+
+        self.act_ws_painting = QAction(IconFactory.get_icon("brush", 16), tr("workspace.painting"), self)
+        self.act_ws_painting.triggered.connect(lambda: self.apply_layout_preset("painting"))
+        self.menu_workspace.addAction(self.act_ws_painting)
+
+        self.act_ws_assets = QAction(IconFactory.get_icon("palette", 16), tr("workspace.asset_management"), self)
+        self.act_ws_assets.triggered.connect(lambda: self.apply_layout_preset("asset_management"))
+        self.menu_workspace.addAction(self.act_ws_assets)
+
+        self.menu_workspace.addSeparator()
+        self.act_ws_save = QAction(IconFactory.get_icon("save", 16), tr("workspace.save_current"), self)
+        self.act_ws_save.triggered.connect(self.save_custom_layout_action)
+        self.menu_workspace.addAction(self.act_ws_save)
+
+        self.act_ws_reset = QAction(IconFactory.get_icon("refresh", 16), tr("workspace.reset_default"), self)
+        self.act_ws_reset.triggered.connect(self._reset_dock_layout)
+        self.menu_workspace.addAction(self.act_ws_reset)
+
+        # 5. Tools
         menu_tools = mb.addMenu(tr("menu.tools"))
         self._tool_menu_actions = []
         for tool_name in ["brush", "eraser", "fill", "line", "rect", "select", "wand", "object", "eyedropper", "stamp"]:
@@ -799,7 +860,10 @@ class MainWindow(QMainWindow):
             self.tool_dock.dockLocationChanged.connect(self._update_tool_dock_width)
             self.tool_dock.topLevelChanged.connect(self._update_tool_dock_width)
             self.tool_panel.orientation_changed.connect(
-                lambda _orientation: QTimer.singleShot(0, self._update_tool_dock_width)
+                lambda _orientation: QTimer.singleShot(0, self._snap_tool_dock_compact_size)
+            )
+            self.tool_panel.compact_size_changed.connect(
+                lambda: QTimer.singleShot(0, self._snap_tool_dock_compact_size)
             )
         self.canvas.quick_tool_requested.connect(self.tool_panel.select_tool_by_key)
         self.layer_panel.layer_changed.connect(self._on_layers_modified)
@@ -821,13 +885,6 @@ class MainWindow(QMainWindow):
         self.map_tab_bar.map_renamed.connect(lambda mid, name: self._on_map_renamed())
         self.map_tab_bar.map_duplicated.connect(self._on_map_duplicated)
 
-        if hasattr(self, "secondary_toolbar") and self.secondary_toolbar:
-            self.secondary_toolbar.visibilityChanged.connect(self._on_secondary_toolbar_visibility_changed)
-
-    def _on_secondary_toolbar_visibility_changed(self, visible: bool) -> None:
-        if hasattr(self, "toolbar_manager") and not getattr(self.toolbar_manager, "_is_loading", False):
-            self.toolbar_manager.secondary_toolbar_visible = visible
-
     def _on_tool_changed(self, tool: BaseTool) -> None:
         self.canvas.set_tool(tool)
         tool_key = "brush"
@@ -840,16 +897,84 @@ class MainWindow(QMainWindow):
 
     def _update_tool_dock_width(self, *args) -> None:
         area = self.dockWidgetArea(self.tool_dock)
-        self.tool_dock.setMinimumWidth(44)
+        self.tool_dock.setMinimumWidth(self.tool_panel.minimumSizeHint().width())
         self.tool_dock.setMaximumWidth(16777215)
         self.tool_dock.setMaximumHeight(16777215)
         if self.tool_dock.isFloating():
+            if hasattr(self, "_tool_dock_title_bar"):
+                self._tool_dock_title_bar.set_compact_vertical(False)
             self.tool_panel.on_dock_location_changed(
                 Qt.DockWidgetArea.NoDockWidgetArea
             )
+            QTimer.singleShot(0, self.tool_dock.adjustSize)
         else:
             self.tool_panel.on_dock_location_changed(area)
+            self._snap_tool_dock_compact_size()
+            QTimer.singleShot(0, self._snap_tool_dock_compact_size)
         QTimer.singleShot(0, self.tool_panel.updateGeometry)
+
+    def _snap_tool_dock_compact_size(self) -> None:
+        """Keep ToolDock compact along its cross-axis so it never wastes vertical or horizontal space."""
+        if not hasattr(self, "tool_dock") or not self.tool_dock.isVisible():
+            return
+        if self.tool_dock.isFloating():
+            if hasattr(self, "_tool_dock_title_bar"):
+                self._tool_dock_title_bar.set_compact_vertical(False)
+            self.tool_dock.setMinimumWidth(self.tool_panel.minimumSizeHint().width())
+            self.tool_dock.setMaximumWidth(16777215)
+            return
+        area = self.dockWidgetArea(self.tool_dock)
+        hint = self.tool_panel.sizeHint()
+        title_h = (
+            self._tool_dock_title_bar.height()
+            if hasattr(self, "_tool_dock_title_bar")
+            else (max(24, self.tool_dock.height() - self.tool_panel.height()) if self.tool_panel.height() > 0 else 26)
+        )
+        if area in (Qt.DockWidgetArea.TopDockWidgetArea, Qt.DockWidgetArea.BottomDockWidgetArea):
+            if hasattr(self, "_tool_dock_title_bar"):
+                self._tool_dock_title_bar.set_compact_vertical(False)
+                title_h = self._tool_dock_title_bar.height()
+            self.tool_dock.setMinimumWidth(self.tool_panel.minimumSizeHint().width())
+            self.tool_dock.setMaximumWidth(16777215)
+            target_h = hint.height() + title_h
+            if abs(self.tool_dock.height() - target_h) > 4:
+                self.resizeDocks([self.tool_dock], [target_h], Qt.Orientation.Vertical)
+        elif area in (Qt.DockWidgetArea.LeftDockWidgetArea, Qt.DockWidgetArea.RightDockWidgetArea):
+            if self.tool_panel.current_orientation == Qt.Orientation.Vertical:
+                # Check if ToolDock is stacked vertically with another wider dock in the same column
+                tool_rect = self.tool_dock.geometry()
+                shares_column_with_other = False
+                for dock in self.findChildren(QDockWidget):
+                    if dock is self.tool_dock or not dock.isVisible() or dock.isFloating():
+                        continue
+                    if self.dockWidgetArea(dock) == area:
+                        other_rect = dock.geometry()
+                        if abs(other_rect.left() - tool_rect.left()) <= 8 and other_rect.top() != tool_rect.top():
+                            shares_column_with_other = True
+                            break
+                if not shares_column_with_other:
+                    if hasattr(self, "_tool_dock_title_bar"):
+                        self._tool_dock_title_bar.set_compact_vertical(True)
+                    compact_w = hint.width()
+                    self.tool_dock.setMinimumWidth(compact_w)
+                    self.tool_dock.setMaximumWidth(compact_w)
+                    if self.tool_dock.width() != compact_w:
+                        self.resizeDocks([self.tool_dock], [compact_w], Qt.Orientation.Horizontal)
+                else:
+                    if hasattr(self, "_tool_dock_title_bar"):
+                        self._tool_dock_title_bar.set_compact_vertical(False)
+                    self.tool_dock.setMinimumWidth(self.tool_panel.minimumSizeHint().width())
+                    self.tool_dock.setMaximumWidth(16777215)
+            else:
+                # Stacked horizontally above/below a sidebar panel: full title + snap height to compact rows
+                if hasattr(self, "_tool_dock_title_bar"):
+                    self._tool_dock_title_bar.set_compact_vertical(False)
+                    title_h = self._tool_dock_title_bar.height()
+                self.tool_dock.setMinimumWidth(self.tool_panel.minimumSizeHint().width())
+                self.tool_dock.setMaximumWidth(16777215)
+                target_h = hint.height() + title_h
+                if abs(self.tool_dock.height() - target_h) > 4:
+                    self.resizeDocks([self.tool_dock], [target_h], Qt.Orientation.Vertical)
 
     def get_map_history(self, map_id: str) -> HistoryManager:
         if map_id not in self.map_histories:
@@ -934,6 +1059,12 @@ class MainWindow(QMainWindow):
             ("act_load_profile", "action.load_profile"),
             ("act_onboarding", "action.onboarding"),
             ("act_diagnostics", "action.export_diagnostics"),
+            ("act_show_diagnostics", "action.show_diagnostics"),
+            ("act_ws_standard", "workspace.standard"),
+            ("act_ws_painting", "workspace.painting"),
+            ("act_ws_assets", "workspace.asset_management"),
+            ("act_ws_save", "workspace.save_current"),
+            ("act_ws_reset", "workspace.reset_default"),
             ("act_map_tab_bar", "action.map_tab_bar"),
             ("act_toolbar_edit", "action.toolbar_edit"),
             ("act_customize_toolbar", "action.customize_toolbar"),
@@ -971,8 +1102,6 @@ class MainWindow(QMainWindow):
 
         if hasattr(self, "toolbar"):
             self.toolbar.setWindowTitle(tr("toolbar.main_name"))
-        if hasattr(self, "secondary_toolbar"):
-            self.secondary_toolbar.setWindowTitle(tr("toolbar.secondary_name"))
 
         dock_keys = [
             ("tool_dock", "dock.tools"),
@@ -987,12 +1116,14 @@ class MainWindow(QMainWindow):
             dock = getattr(self, attr, None)
             if dock is not None:
                 dock.setWindowTitle(tr(key))
+        if hasattr(self, "_tool_dock_title_bar"):
+            self._tool_dock_title_bar.set_title(tr("dock.tools"))
 
         menubar = self.menuBar()
         if menubar is not None:
             actions = menubar.actions()
             menu_keys = (
-                "menu.file", "menu.edit", "menu.view", "menu.tools", "menu.help",
+                "menu.file", "menu.edit", "menu.view", "menu.workspace", "menu.tools", "menu.help",
             )
             for action, key in zip(actions, menu_keys):
                 action.setText(tr(key))
@@ -1005,6 +1136,8 @@ class MainWindow(QMainWindow):
             if hasattr(self, "menu_docks"):
                 self.menu_docks.menuAction().setText(tr("menu.docks"))
 
+        if hasattr(self, "_collapsed_dock_buttons"):
+            self._sync_quick_collapse_bar()
         self._update_status_bar()
         self._update_performance_status()
         self._update_title()
@@ -1564,34 +1697,70 @@ class MainWindow(QMainWindow):
             self.canvas.update()
 
     def open_command_search(self) -> None:
+        """Live-filtering Command Palette (Ctrl+K) reusing all registered QActions."""
+        from PyQt6.QtWidgets import QDialog, QListWidget, QListWidgetItem
+
         actions = [
             action
             for action in self.findChildren(QAction)
             if not action.isSeparator() and action.text()
         ]
-        labels = sorted({action.text().replace("&", "") for action in actions})
-        if not labels:
+        seen = set()
+        unique_actions = []
+        for action in actions:
+            label = action.text().replace("&", "").strip()
+            if label and label not in seen:
+                seen.add(label)
+                unique_actions.append((label, action))
+        unique_actions.sort(key=lambda pair: pair[0].casefold())
+        if not unique_actions:
             return
-        selected, ok = QInputDialog.getItem(
-            self,
-            tr("dialog.command_search.title"),
-            tr("dialog.command_search.prompt"),
-            labels,
-            0,
-            True,
-        )
-        if not ok or not selected:
-            return
-        target = next(
-            (
-                action
-                for action in actions
-                if action.text().replace("&", "") == selected
-            ),
-            None,
-        )
-        if target and target.isEnabled():
-            target.trigger()
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(tr("dialog.command_search.title"))
+        dlg.resize(440, 360)
+        layout = QVBoxLayout(dlg)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(6)
+
+        search_input = QLineEdit(dlg)
+        search_input.setPlaceholderText(tr("dialog.command_search.prompt"))
+        search_input.setClearButtonEnabled(True)
+        layout.addWidget(search_input)
+
+        result_list = QListWidget(dlg)
+        layout.addWidget(result_list, 1)
+
+        def populate(query: str = "") -> None:
+            q = query.strip().casefold()
+            result_list.clear()
+            for label, act in unique_actions:
+                sc = act.shortcut().toString()
+                haystack = f"{label} {sc}".casefold()
+                if q and q not in haystack:
+                    continue
+                display = f"{label}    [{sc}]" if sc else label
+                item = QListWidgetItem(act.icon(), display)
+                item.setData(Qt.ItemDataRole.UserRole, act)
+                result_list.addItem(item)
+            if result_list.count() > 0:
+                result_list.setCurrentRow(0)
+
+        def execute_selected() -> None:
+            item = result_list.currentItem()
+            if item is None:
+                return
+            target = item.data(Qt.ItemDataRole.UserRole)
+            dlg.accept()
+            if target and target.isEnabled():
+                target.trigger()
+
+        search_input.textChanged.connect(populate)
+        search_input.returnPressed.connect(execute_selected)
+        result_list.itemActivated.connect(lambda _it: execute_selected())
+        populate()
+        search_input.setFocus()
+        dlg.exec()
 
     def save_interface_profile(self) -> None:
         name, ok = QInputDialog.getText(
@@ -1686,31 +1855,64 @@ class MainWindow(QMainWindow):
         self.splitDockWidget(self.tool_dock, self.tileset_preview_dock, Qt.Orientation.Horizontal)
         self.splitDockWidget(self.tileset_preview_dock, self.tileset_library_dock, Qt.Orientation.Vertical)
 
-        # Right side: Layers, Properties, History, Minimap
+        # Right side: Minimap (top), Layers (middle - always accessible), Properties & History (bottom tabbed)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.minimap_dock)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.layer_dock)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.properties_dock)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.history_dock)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.minimap_dock)
 
-        # Tab groups on the right side
-        self.tabifyDockWidget(self.layer_dock, self.properties_dock)
-        self.tabifyDockWidget(self.layer_dock, self.history_dock)
-        self.tabifyDockWidget(self.layer_dock, self.minimap_dock)
+        self.splitDockWidget(self.minimap_dock, self.layer_dock, Qt.Orientation.Vertical)
+        self.splitDockWidget(self.layer_dock, self.properties_dock, Qt.Orientation.Vertical)
+        self.tabifyDockWidget(self.properties_dock, self.history_dock)
+        self.properties_dock.raise_()
         self.layer_dock.raise_()
 
         # Proportions
-        self.resizeDocks([self.tileset_preview_dock], [300], Qt.Orientation.Horizontal)
-        self.resizeDocks([self.layer_dock], [280], Qt.Orientation.Horizontal)
+        self.resizeDocks([self.tileset_preview_dock], [270], Qt.Orientation.Horizontal)
+        self.resizeDocks([self.layer_dock], [250], Qt.Orientation.Horizontal)
         self.resizeDocks([self.tool_dock], [44], Qt.Orientation.Horizontal)
+        self.resizeDocks(
+            [self.minimap_dock, self.layer_dock, self.properties_dock],
+            [140, 260, 260],
+            Qt.Orientation.Vertical,
+        )
 
         if hasattr(self, "tileset_palette"):
             self.tileset_palette.reset_splitter_sizes()
         self.canvas.fit_to_view()
+        QTimer.singleShot(0, self._snap_tool_dock_compact_size)
+        QTimer.singleShot(0, self._polish_dock_tab_bars)
 
     def apply_layout_preset(self, preset_name: str) -> None:
-        """Applies a built-in layout preset."""
-        if preset_name == "default":
+        """Applies a built-in workspace / layout preset."""
+        if preset_name in ("default", "standard"):
             self._reset_dock_layout()
+        elif preset_name == "painting":
+            self._reset_dock_layout()
+            # Maximum canvas space: compact Tools, Preview, compact Library; right panels collapsed
+            self.layer_dock.hide()
+            self.properties_dock.hide()
+            self.history_dock.hide()
+            self.minimap_dock.hide()
+            self.tool_dock.show()
+            self.tileset_preview_dock.show()
+            self.tileset_library_dock.show()
+            if hasattr(self, "tileset_palette"):
+                self.tileset_palette.set_library_view_mode("compact")
+            self.resizeDocks([self.tool_dock], [44], Qt.Orientation.Horizontal)
+            self.resizeDocks([self.tileset_preview_dock], [220], Qt.Orientation.Horizontal)
+        elif preset_name == "asset_management":
+            self._reset_dock_layout()
+            # Enlarged library & preview + properties for asset inspection
+            self.history_dock.hide()
+            self.minimap_dock.hide()
+            self.layer_dock.hide()
+            self.properties_dock.show()
+            self.splitDockWidget(self.tileset_preview_dock, self.tileset_library_dock, Qt.Orientation.Horizontal)
+            if hasattr(self, "tileset_palette"):
+                self.tileset_palette.set_library_view_mode("grid")
+            self.resizeDocks([self.tileset_preview_dock, self.tileset_library_dock], [280, 320], Qt.Orientation.Horizontal)
+            self.resizeDocks([self.properties_dock], [260], Qt.Orientation.Horizontal)
         elif preset_name == "map_editing":
             self._reset_dock_layout()
             # Maximized map canvas: keep primary tools and layers visible
@@ -1821,6 +2023,7 @@ class MainWindow(QMainWindow):
 
             if hasattr(self, "status_bar"):
                 self.status_bar.showMessage(tr("dialog.layout.loaded", name=name), 3000)
+            QTimer.singleShot(0, self._snap_tool_dock_compact_size)
             return True
         return False
 
@@ -1955,10 +2158,7 @@ class MainWindow(QMainWindow):
                 self._reset_dock_layout()
         else:
             self._reset_dock_layout()
-
-        # Synchronize secondary toolbar visibility with toolbar_manager layout configuration
-        if hasattr(self, "toolbar_manager") and hasattr(self, "secondary_toolbar") and self.secondary_toolbar:
-            self.secondary_toolbar.setVisible(self.toolbar_manager.secondary_toolbar_visible)
+        QTimer.singleShot(0, self._snap_tool_dock_compact_size)
 
         # Restore persistent tileset library from ConfigManager
         active_id, expanded = self.config_manager.restore_tileset_library(self.asset_manager)
@@ -2025,6 +2225,87 @@ class MainWindow(QMainWindow):
                 event.accept()
                 return
         super().keyPressEvent(event)
+
+    def _setup_quick_collapse_bar(self) -> None:
+        """Register dock panels with the status-bar quick-restore strip."""
+        dock_specs = [
+            (self.tool_dock, "brush"),
+            (self.tileset_preview_dock, "palette"),
+            (self.tileset_library_dock, "folder"),
+            (self.layer_dock, "layers"),
+            (self.properties_dock, "adjustments"),
+            (self.history_dock, "history"),
+            (self.minimap_dock, "map"),
+        ]
+        for dock, icon_name in dock_specs:
+            btn = QToolButton(self._collapsed_dock_bar)
+            btn.setIcon(IconFactory.get_icon(icon_name, 14))
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            btn.setFixedHeight(20)
+            btn.clicked.connect(lambda _ch, d=dock: (d.show(), d.raise_()))
+            btn.setVisible(False)
+            self._collapsed_dock_layout.addWidget(btn)
+            self._collapsed_dock_buttons[dock] = btn
+            dock.visibilityChanged.connect(lambda _vis, _d=dock: self._sync_quick_collapse_bar())
+        self._sync_quick_collapse_bar()
+
+    def _sync_quick_collapse_bar(self) -> None:
+        any_hidden = False
+        for dock, btn in self._collapsed_dock_buttons.items():
+            hidden = dock.isHidden()
+            btn.setText(dock.windowTitle())
+            btn.setToolTip(tr("dock.restore_tooltip", name=dock.windowTitle()))
+            btn.setVisible(hidden)
+            if hidden:
+                any_hidden = True
+        self._collapsed_dock_bar.setVisible(any_hidden)
+
+    def _toggle_status_diagnostics(self, enabled: bool) -> None:
+        QSettings("TileSetMapMaker", "TileSetMapMaker").setValue("status/show_diagnostics", bool(enabled))
+        self.lbl_status_performance.setVisible(bool(enabled))
+        if enabled:
+            self._update_performance_status()
+            if not self.performance_timer.isActive():
+                self.performance_timer.start()
+        else:
+            self.performance_timer.stop()
+
+    def _on_theme_changed(self, _theme) -> None:
+        """Repaint canvases & minimap and re-sync toolbar/tabs immediately on live theme/font/accent change."""
+        if hasattr(self, "canvas"):
+            self.canvas.update()
+        if hasattr(self, "minimap_widget"):
+            self.minimap_widget.update()
+        if hasattr(self, "tileset_palette") and hasattr(self.tileset_palette, "canvas"):
+            self.tileset_palette.canvas.update()
+        if hasattr(self, "properties_panel"):
+            self.properties_panel.refresh()
+        if hasattr(self, "toolbar"):
+            QTimer.singleShot(0, self.toolbar._sync_container)
+        QTimer.singleShot(0, self._snap_tool_dock_compact_size)
+        QTimer.singleShot(0, self._polish_dock_tab_bars)
+
+    def _polish_dock_tab_bars(self) -> None:
+        """Ensure dock tab bars display full readable tab titles without premature elision."""
+        from PyQt6.QtWidgets import QTabBar
+        for tb in self.findChildren(QTabBar, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            tb.setExpanding(False)
+            tb.setDrawBase(False)
+            tb.setElideMode(Qt.TextElideMode.ElideNone)
+            tb.setUsesScrollButtons(True)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if hasattr(self, "toolbar"):
+            QTimer.singleShot(0, self.toolbar._sync_container)
+        QTimer.singleShot(0, self._snap_tool_dock_compact_size)
+        QTimer.singleShot(0, self._polish_dock_tab_bars)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "toolbar"):
+            self.toolbar._sync_container()
+        self._polish_dock_tab_bars()
 
     def closeEvent(self, event) -> None:
         if self.project.is_modified and self.isVisible():

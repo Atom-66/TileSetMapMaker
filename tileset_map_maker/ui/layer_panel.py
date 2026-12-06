@@ -80,9 +80,12 @@ class LayerPanel(QWidget):
         self.combo_blend.setItemText(3, tr("layers.overlay"))
         self.combo_blend.setItemText(4, tr("layers.additive"))
         self.tree_widget.setHeaderLabels([
-            tr("layers.name_visibility_lock"), tr("layers.visibility"),
-            tr("layers.lock"), tr("action.autotile"),
+            tr("layers.name_visibility_lock"), "", "", "",
         ])
+        hdr_item = self.tree_widget.headerItem()
+        hdr_item.setToolTip(1, tr("layers.visibility"))
+        hdr_item.setToolTip(2, tr("layers.lock"))
+        hdr_item.setToolTip(3, tr("action.autotile"))
         self.refresh_layers()
 
     def _init_ui(self) -> None:
@@ -138,13 +141,26 @@ class LayerPanel(QWidget):
         # Hierarchical Layer Tree Widget with Drag & Drop Reordering
         self.tree_widget = LayerTreeWidget(self)
         self.tree_widget.setHeaderLabels([
-            tr("layers.name_visibility_lock"), tr("layers.visibility"),
-            tr("layers.lock"), tr("action.autotile"),
+            tr("layers.name_visibility_lock"), "", "", "",
         ])
-        self.tree_widget.setColumnWidth(0, 140)
-        self.tree_widget.setColumnWidth(1, 40)
-        self.tree_widget.setColumnWidth(2, 40)
-        self.tree_widget.setColumnWidth(3, 40)
+        hdr_item = self.tree_widget.headerItem()
+        hdr_item.setIcon(1, IconFactory.get_icon("eye", 14))
+        hdr_item.setToolTip(1, tr("layers.visibility"))
+        hdr_item.setIcon(2, IconFactory.get_icon("lock", 14))
+        hdr_item.setToolTip(2, tr("layers.lock"))
+        hdr_item.setIcon(3, IconFactory.get_icon("bolt", 14))
+        hdr_item.setToolTip(3, tr("action.autotile"))
+
+        header = self.tree_widget.header()
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(24)
+        header.setSectionResizeMode(0, header.ResizeMode.Stretch)
+        for col in (1, 2, 3):
+            header.setSectionResizeMode(col, header.ResizeMode.Fixed)
+            self.tree_widget.setColumnWidth(col, 26)
+        self.tree_widget.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tree_widget.setTextElideMode(Qt.TextElideMode.ElideRight)
+
         self.tree_widget.itemClicked.connect(self._on_item_clicked)
         self.tree_widget.itemDoubleClicked.connect(self._on_item_double_clicked)
         self.tree_widget.order_changed.connect(self._on_tree_order_changed)
@@ -154,7 +170,8 @@ class LayerPanel(QWidget):
 
         # Action Buttons Toolbar
         btn_layout = QHBoxLayout()
-        btn_layout.setSpacing(4)
+        btn_layout.setContentsMargins(0, 0, 0, 0)
+        btn_layout.setSpacing(3)
 
         btn_style = """
             QToolButton {

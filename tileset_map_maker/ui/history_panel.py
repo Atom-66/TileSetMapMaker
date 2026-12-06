@@ -115,6 +115,33 @@ class HistoryPanel(QWidget):
         self.history_manager.history_changed.connect(self.refresh)
         self.refresh()
 
+    @staticmethod
+    def _icon_for_description(description: str) -> str:
+        desc = (description or "").lower()
+        if "gumk" in desc or "eras" in desc:
+            return "eraser"
+        if "wiadr" in desc or "wypełn" in desc or "fill" in desc:
+            return "fill"
+        if "lini" in desc or "line" in desc:
+            return "line"
+        if "prostok" in desc or "rect" in desc:
+            return "rect"
+        if "stempl" in desc or "stamp" in desc:
+            return "stamp"
+        if "różdżk" in desc or "wand" in desc:
+            return "wand"
+        if "zaznacz" in desc or "select" in desc:
+            return "select"
+        if "warstw" in desc or "layer" in desc:
+            return "layers"
+        if "obiekt" in desc or "object" in desc:
+            return "object"
+        if "losow" in desc or "random" in desc:
+            return "randomizer"
+        if "obrót" in desc or "rotat" in desc:
+            return "rotate"
+        return "brush"
+
     def refresh(self, *args) -> None:
         self.list_history.clear()
         # Initial base state
@@ -127,7 +154,7 @@ class HistoryPanel(QWidget):
         # Undo stack items
         for cmd in self.history_manager.undo_stack:
             item = QListWidgetItem(self._translated_description(cmd.description))
-            item.setIcon(IconFactory.get_icon("check", 16))
+            item.setIcon(IconFactory.get_icon(self._icon_for_description(cmd.description), 16))
             self.list_history.addItem(item)
 
         # Highlight current state
@@ -138,8 +165,8 @@ class HistoryPanel(QWidget):
         for cmd in reversed(self.history_manager.redo_stack):
             description = self._translated_description(cmd.description)
             item = QListWidgetItem(f"{description} {tr('history.undone_suffix')}")
-            item.setIcon(IconFactory.get_icon("undo", 16))
-            item.setForeground(Qt.GlobalColor.darkGray)
+            item.setIcon(IconFactory.get_icon("redo", 16))
+            item.setForeground(Qt.GlobalColor.gray)
             self.list_history.addItem(item)
 
     def _on_item_double_clicked(self, item: QListWidgetItem) -> None:

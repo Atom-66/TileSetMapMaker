@@ -7,7 +7,8 @@ from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import QSettings
 
 from .ui.main_window import MainWindow
-from .ui.styles import apply_application_theme
+from .ui.styles import apply_theme_definition
+from .ui.theme_manager import get_theme_manager
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -21,10 +22,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     app.setApplicationName("TileSet Map Maker")
     app.setOrganizationName("TileSetMapMaker")
 
-    theme_index = QSettings("TileSetMapMaker", "TileSetMapMaker").value(
-        "theme_idx", 0, type=int
-    )
-    apply_application_theme(app, theme_index)
+    theme_mgr = get_theme_manager()
+    settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+    if not settings.value("appearance/theme_id", ""):
+        legacy_idx = settings.value("theme_idx", 0, type=int)
+        theme_mgr.set_active_by_index(legacy_idx, persist=False)
+    apply_theme_definition(app, theme_mgr.get_active_theme())
 
     window = MainWindow()
     window.show()

@@ -175,13 +175,13 @@ class ToolbarCategoryWidget(QWidget):
         super().__init__(parent)
         self.category_def = category_def
         self.setObjectName(f"CategoryWidget_{category_def.id}")
-        self.layout_box = FlowLayout(self, margin=2, h_spacing=3, v_spacing=3, minimum_height=0)
+        self.layout_box = FlowLayout(self, margin=2, h_spacing=2, v_spacing=2, minimum_height=0)
         self.item_widgets: Dict[str, QWidget] = {}
         self.setStyleSheet("""
             ToolbarCategoryWidget {
                 background: #1d1e24;
                 border: 1px solid #34363e;
-                border-radius: 5px;
+                border-radius: 4px;
             }
         """)
 
@@ -214,11 +214,17 @@ class CategoryGripWidget(QWidget):
 
     def _init_ui(self) -> None:
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(4, 0, 4, 0)
+        layout.setContentsMargins(3, 0, 3, 0)
         layout.setSpacing(3)
-        self.setFixedHeight(22)
+        self.setFixedHeight(26)
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self.setToolTip(_category_tooltip(self.category_def))
+
+        self.sep_bar = QFrame(self)
+        self.sep_bar.setFrameShape(QFrame.Shape.VLine)
+        self.sep_bar.setFixedSize(2, 16)
+        self.sep_bar.setStyleSheet("background-color: #3f3f46; border: none;")
+        layout.addWidget(self.sep_bar)
 
         self.lbl_grip = QLabel("⋮⋮")
         self.lbl_grip.setStyleSheet("color: #71717a; font-size: 10px; font-weight: bold; background: transparent;")
@@ -239,6 +245,18 @@ class CategoryGripWidget(QWidget):
                 border: 1px solid #4b4d58;
             }
         """)
+        self.set_edit_mode(getattr(self.manager, "is_edit_mode", False))
+
+    def set_edit_mode(self, active: bool) -> None:
+        self.sep_bar.setVisible(not active)
+        self.lbl_grip.setVisible(active)
+        self.lbl_title.setVisible(active)
+        self.setCursor(
+            Qt.CursorShape.OpenHandCursor if active else Qt.CursorShape.ArrowCursor
+        )
+        self.lbl_title.setText(_category_title(self.category_def))
+        self.setToolTip(_category_tooltip(self.category_def, active))
+        self.updateGeometry()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if (
@@ -582,7 +600,7 @@ class FlowLayout(QLayout):
     rows when width is constrained, with automatic heightForWidth computation.
     """
 
-    def __init__(self, parent: Optional[QWidget] = None, margin: int = 4, h_spacing: int = 4, v_spacing: int = 4, minimum_height: int = 48):
+    def __init__(self, parent: Optional[QWidget] = None, margin: int = 2, h_spacing: int = 4, v_spacing: int = 3, minimum_height: int = 34):
         super().__init__(parent)
         self.setContentsMargins(margin, margin, margin, margin)
         self._h_spacing = h_spacing
@@ -740,7 +758,7 @@ class CustomizableToolBar(QToolBar):
         self.scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.container = FlowContainerWidget(self)
         self.scroll_area.setWidget(self.container)
-        self.flow_layout = FlowLayout(self.container, margin=3, h_spacing=4, v_spacing=4)
+        self.flow_layout = FlowLayout(self.container, margin=2, h_spacing=4, v_spacing=3, minimum_height=34)
         self.container.show()
         self.scroll_area.show()
 
@@ -832,10 +850,8 @@ class CustomizableToolBar(QToolBar):
     MAX_FLOW_HEIGHT = 180
 
     def _flow_height(self, width: int) -> int:
-        # Preserve a stable toolbar band even when the currently visible item set
-        # fits in one short row, and cap maximum height so the bar never pushes
-        # the main window or map canvas off-screen.
-        raw_h = max(self.flow_layout.heightForWidth(max(width, 100)), 48)
+        # Compact height strictly matching the actual number of wrapped rows
+        raw_h = max(self.flow_layout.heightForWidth(max(width, 100)), 34)
         return min(raw_h, self.MAX_FLOW_HEIGHT)
 
     def sizeHint(self) -> QSize:
@@ -1856,41 +1872,6 @@ class ToolbarItemListWidget(QListWidget):
             self.dialog._populate_all(select_cat_id=selected_category)
 
 
-class ToolbarCustomizerTabBar(QTabBar):
-    """Lets an item drag switch toolbar tabs before dropping onto a category."""
-
-    def _customizer_drag_request(self, mime: QMimeData) -> Optional[ToolbarDragRequest]:
-        for mime_type in (
-            "application/x-toolbar-config-item",
-            "application/x-toolbar-config-category",
-        ):
-            if mime.hasFormat(mime_type):
-                request = ToolbarDragRequest.from_bytes(bytes(mime.data(mime_type)))
-                if request is not None and request.context is DragContext.CUSTOMIZER:
-                    return request
-        return None
-
-    def dragEnterEvent(self, event: Any) -> None:
-        if self._customizer_drag_request(event.mimeData()) is not None:
-            event.acceptProposedAction()
-            return
-        super().dragEnterEvent(event)
-
-    def dragMoveEvent(self, event: Any) -> None:
-        if self._customizer_drag_request(event.mimeData()) is not None:
-            pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
-            tab_index = self.tabAt(pos)
-            if tab_index >= 0:
-                tab_widget = self.parentWidget()
-                if isinstance(tab_widget, QTabWidget):
-                    tab_widget.setCurrentIndex(tab_index)
-                event.acceptProposedAction()
-            else:
-                event.ignore()
-            return
-        super().dragMoveEvent(event)
-
-
 class ToolbarCategoryListWidget(QListWidget):
     """Category list handling typed category moves and button reassignment."""
 
@@ -2061,8 +2042,6 @@ class ToolbarCustomizerDialog(QDialog):
                 button=item.button,
             )
 
-        self.working_secondary_visible = self.manager.secondary_toolbar_visible
-
         self._init_ui()
         self._populate_all()
         get_localization().languageChanged.connect(self._apply_language)
@@ -2161,38 +2140,25 @@ class ToolbarCustomizerDialog(QDialog):
         main_layout.setContentsMargins(16, 16, 16, 16)
         main_layout.setSpacing(12)
 
-        # Header with Secondary Toolbar toggle
+        # Header
         header_box = QHBoxLayout()
         lbl_info = QLabel(tr("dialog.toolbar.description"))
         lbl_info.setStyleSheet("font-size: 13px; font-weight: bold; color: #f4f4f5;")
         header_box.addWidget(lbl_info)
-
         header_box.addStretch()
-
-        self.chk_secondary_toolbar = QCheckBox(tr("dialog.toolbar.secondary_toggle"))
-        self.chk_secondary_toolbar.setChecked(self.working_secondary_visible)
-        self.chk_secondary_toolbar.toggled.connect(self._on_secondary_toolbar_toggled)
-        header_box.addWidget(self.chk_secondary_toolbar)
-
         main_layout.addLayout(header_box)
 
-        # Center split: Left (Categories by Toolbar Tab) | Right (Category Items)
+        # Center split: Left (Categories) | Right (Category Items)
         content_layout = QHBoxLayout()
         content_layout.setSpacing(16)
 
-        # 1. Left panel: Tabs for Main and Secondary Toolbars
+        # 1. Left panel: Unified Toolbar Categories
         cat_box = QVBoxLayout()
         cat_box.setSpacing(8)
+        lbl_cats_header = QLabel(tr("dialog.toolbar.main_tab"))
+        lbl_cats_header.setStyleSheet("font-weight: 600; color: #a1a1aa;")
+        cat_box.addWidget(lbl_cats_header)
 
-        self.tab_toolbars = QTabWidget()
-        self.tab_toolbars.setTabBar(ToolbarCustomizerTabBar())
-        self.tab_toolbars.tabBar().setAcceptDrops(True)
-        self.tab_toolbars.currentChanged.connect(self._on_toolbar_tab_changed)
-
-        # Tab: Main Toolbar
-        tab_main_widget = QWidget()
-        tab_main_lay = QVBoxLayout(tab_main_widget)
-        tab_main_lay.setContentsMargins(4, 4, 4, 4)
         self.list_main_cats = ToolbarCategoryListWidget(self)
         self.list_main_cats.toolbar_id = "main"
         self.list_main_cats.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
@@ -2200,26 +2166,9 @@ class ToolbarCustomizerDialog(QDialog):
         self.list_main_cats.itemSelectionChanged.connect(self._on_category_selected)
         self.list_main_cats.itemChanged.connect(self._on_category_item_changed)
         self.list_main_cats.model().rowsMoved.connect(self._on_categories_reordered)
-        tab_main_lay.addWidget(self.list_main_cats)
-        self.tab_toolbars.addTab(tab_main_widget, tr("dialog.toolbar.main_tab"))
+        cat_box.addWidget(self.list_main_cats)
 
-        # Tab: Secondary Toolbar
-        tab_sec_widget = QWidget()
-        tab_sec_lay = QVBoxLayout(tab_sec_widget)
-        tab_sec_lay.setContentsMargins(4, 4, 4, 4)
-        self.list_sec_cats = ToolbarCategoryListWidget(self)
-        self.list_sec_cats.toolbar_id = "secondary"
-        self.list_sec_cats.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
-        self.list_sec_cats.setDefaultDropAction(Qt.DropAction.MoveAction)
-        self.list_sec_cats.itemSelectionChanged.connect(self._on_category_selected)
-        self.list_sec_cats.itemChanged.connect(self._on_category_item_changed)
-        self.list_sec_cats.model().rowsMoved.connect(self._on_categories_reordered)
-        tab_sec_lay.addWidget(self.list_sec_cats)
-        self.tab_toolbars.addTab(tab_sec_widget, tr("dialog.toolbar.secondary_tab"))
-
-        cat_box.addWidget(self.tab_toolbars)
-
-        # Category action buttons: Up/Down + Move to other toolbar
+        # Category action buttons: Up/Down
         cat_btn_layout = QHBoxLayout()
         self.btn_cat_up = QPushButton(tr("dialog.toolbar.up"))
         self.btn_cat_up.clicked.connect(self._move_category_up)
@@ -2228,21 +2177,6 @@ class ToolbarCustomizerDialog(QDialog):
         cat_btn_layout.addWidget(self.btn_cat_up)
         cat_btn_layout.addWidget(self.btn_cat_down)
         cat_box.addLayout(cat_btn_layout)
-
-        self.btn_switch_toolbar = QPushButton(tr("dialog.toolbar.switch"))
-        self.btn_switch_toolbar.setStyleSheet("""
-            QPushButton {
-                background-color: #27272a;
-                border: 1px solid #3b82f6;
-                color: #60a5fa;
-            }
-            QPushButton:hover {
-                background-color: #1e3a5f;
-                color: #ffffff;
-            }
-        """)
-        self.btn_switch_toolbar.clicked.connect(self._switch_category_toolbar)
-        cat_box.addWidget(self.btn_switch_toolbar)
 
         content_layout.addLayout(cat_box, 1)
 
@@ -2334,15 +2268,7 @@ class ToolbarCustomizerDialog(QDialog):
         main_layout.addLayout(bottom_layout)
 
     def _get_active_cat_list(self) -> QListWidget:
-        return self.list_main_cats if self.tab_toolbars.currentIndex() == 0 else self.list_sec_cats
-
-    def _on_toolbar_tab_changed(self, idx: int) -> None:
-        if not hasattr(self, "list_items") or self._item_drag_active:
-            return
-        self._on_category_selected()
-
-    def _on_secondary_toolbar_toggled(self, checked: bool) -> None:
-        self.working_secondary_visible = checked
+        return self.list_main_cats
 
     def _populate_all(self, select_cat_id: Optional[str] = None) -> None:
         self._populate_category_lists(select_cat_id)
@@ -2350,9 +2276,7 @@ class ToolbarCustomizerDialog(QDialog):
 
     def _populate_category_lists(self, select_cat_id: Optional[str] = None) -> None:
         self.list_main_cats.blockSignals(True)
-        self.list_sec_cats.blockSignals(True)
         self.list_main_cats.clear()
-        self.list_sec_cats.clear()
 
         for cat_id in self.working_category_order:
             cat = self.working_categories.get(cat_id)
@@ -2373,34 +2297,20 @@ class ToolbarCustomizerDialog(QDialog):
                 | Qt.ItemFlag.ItemIsDropEnabled
             )
             item.setCheckState(Qt.CheckState.Checked if cat.visible else Qt.CheckState.Unchecked)
-
-            if cat.toolbar_id == "secondary":
-                self.list_sec_cats.addItem(item)
-            else:
-                self.list_main_cats.addItem(item)
+            self.list_main_cats.addItem(item)
 
         self.list_main_cats.blockSignals(False)
-        self.list_sec_cats.blockSignals(False)
 
-        # Select category
-        target_list = self._get_active_cat_list()
         if select_cat_id:
-            for l_w, t_idx in [(self.list_main_cats, 0), (self.list_sec_cats, 1)]:
-                for r in range(l_w.count()):
-                    if l_w.item(r).data(Qt.ItemDataRole.UserRole) == select_cat_id:
-                        self.tab_toolbars.setCurrentIndex(t_idx)
-                        l_w.setCurrentRow(r)
-                        return
+            for r in range(self.list_main_cats.count()):
+                if self.list_main_cats.item(r).data(Qt.ItemDataRole.UserRole) == select_cat_id:
+                    self.list_main_cats.setCurrentRow(r)
+                    return
 
-        if target_list.count() > 0:
-            target_list.setCurrentRow(0)
+        if self.list_main_cats.count() > 0:
+            self.list_main_cats.setCurrentRow(0)
         else:
-            other_list = self.list_sec_cats if target_list == self.list_main_cats else self.list_main_cats
-            if other_list.count() > 0:
-                self.tab_toolbars.setCurrentIndex(1 if other_list == self.list_sec_cats else 0)
-                other_list.setCurrentRow(0)
-            else:
-                self._populate_items(None)
+            self._populate_items(None)
 
     def _get_current_category_id(self) -> Optional[str]:
         curr = self._get_active_cat_list().currentItem()
@@ -2488,18 +2398,10 @@ class ToolbarCustomizerDialog(QDialog):
             self.working_categories[cat_id].visible = (item.checkState() == Qt.CheckState.Checked)
 
     def _on_categories_reordered(self, *args: Any) -> None:
-        main_order = [self.list_main_cats.item(r).data(Qt.ItemDataRole.UserRole) for r in range(self.list_main_cats.count())]
-        sec_order = [self.list_sec_cats.item(r).data(Qt.ItemDataRole.UserRole) for r in range(self.list_sec_cats.count())]
-        self.working_category_order = main_order + sec_order
-
-    def _switch_category_toolbar(self) -> None:
-        cat_id = self._get_current_category_id()
-        if not cat_id or cat_id not in self.working_categories:
-            return
-
-        cat = self.working_categories[cat_id]
-        cat.toolbar_id = "secondary" if cat.toolbar_id == "main" else "main"
-        self._populate_all(select_cat_id=cat_id)
+        self.working_category_order = [
+            self.list_main_cats.item(r).data(Qt.ItemDataRole.UserRole)
+            for r in range(self.list_main_cats.count())
+        ]
 
     def _populate_items(self, cat_id: Optional[str]) -> None:
         self.list_items.blockSignals(True)
@@ -2778,7 +2680,6 @@ class ToolbarCustomizerDialog(QDialog):
         item_vis = {item_id: item.visible for item_id, item in self.working_items.items()}
 
         return {
-            "secondary_toolbar_visible": self.working_secondary_visible,
             "categories": categories_data,
             "item_visibility": item_vis,
         }
@@ -2825,8 +2726,6 @@ class ToolbarCustomizerDialog(QDialog):
                 button=item.button,
             )
 
-        self.working_secondary_visible = True
-        self.chk_secondary_toolbar.setChecked(True)
         self._populate_all()
         self._apply_changes()
 
@@ -2856,10 +2755,10 @@ class ToolbarManager(QObject):
         ("project", "Projekt", "folder", "main", ["new", "open", "save", "export"]),
         ("history", "Historia", "undo", "main", ["undo", "redo"]),
         ("view", "Widok", "grid", "main", ["grid", "fit", "palette"]),
+        ("paths", "Ścieżki", "path", "main", ["path_gen_dialog"]),
+        ("transforms", "Transformacje", "rotate", "main", ["flip_toggle", "flip_v_toggle", "rot_toggle", "seed_group"]),
+        ("randomizer", "Randomizer", "randomizer", "main", ["variants_toggle", "variants_count", "variants_add", "variants_avoid", "variants_dialog"]),
         ("brush", "Pędzel", "brush", "main", ["brush_size", "save_stamp"]),
-        ("paths", "Ścieżki", "path", "secondary", ["path_gen_dialog"]),
-        ("randomizer", "Randomizer", "randomizer", "secondary", ["variants_toggle", "variants_count", "variants_add", "variants_avoid", "variants_dialog"]),
-        ("transforms", "Transformacje", "rotate", "secondary", ["flip_toggle", "flip_v_toggle", "rot_toggle", "seed_group"]),
         ("system", "System", "settings", "main", ["settings", "shortcuts", "reset_ui"]),
     ]
 
@@ -2867,17 +2766,14 @@ class ToolbarManager(QObject):
         self,
         toolbar: QToolBar,
         config_manager: ConfigManager,
-        secondary_toolbar: Optional[QToolBar] = None,
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
         self.toolbar = toolbar
-        self.secondary_toolbar = secondary_toolbar
         self.config_manager = config_manager
         self.parent_widget = parent
 
         self._is_loading: bool = False
-        self.secondary_toolbar_visible = True
         self.is_edit_mode = False
         self.edit_banner: Optional[ToolbarEditModeBanner] = None
         self.dragged_item_id: Optional[str] = None
@@ -2888,8 +2784,6 @@ class ToolbarManager(QObject):
 
         if hasattr(self.toolbar, "set_manager"):
             self.toolbar.set_manager(self)
-        if self.secondary_toolbar and hasattr(self.secondary_toolbar, "set_manager"):
-            self.secondary_toolbar.set_manager(self)
 
         self.categories: Dict[str, ToolbarCategoryDef] = {}
         self.category_order: List[str] = []
@@ -2905,9 +2799,8 @@ class ToolbarManager(QObject):
         get_localization().languageChanged.connect(self._apply_language)
 
     def _apply_language(self, _language: str) -> None:
-        for toolbar in (self.toolbar, self.secondary_toolbar):
-            if toolbar is None:
-                continue
+        toolbar = self.toolbar
+        if toolbar is not None:
             for category_id, category_widget in getattr(
                 toolbar, "category_widgets", {}
             ).items():
@@ -2925,8 +2818,6 @@ class ToolbarManager(QObject):
                     if title_label is not None:
                         title_label.setText(_category_title(category))
         self.toolbar.updateGeometry()
-        if self.secondary_toolbar is not None:
-            self.secondary_toolbar.updateGeometry()
 
     def _init_default_categories(self) -> None:
         for idx, (cat_id, title, icon_name, tb_id, default_items) in enumerate(self.DEFAULT_CATEGORIES):
@@ -3169,19 +3060,12 @@ class ToolbarManager(QObject):
         self.is_edit_mode = active
         if hasattr(self.toolbar, "set_edit_mode"):
             self.toolbar.set_edit_mode(active)
-        if self.secondary_toolbar and hasattr(self.secondary_toolbar, "set_edit_mode"):
-            self.secondary_toolbar.set_edit_mode(active)
         for drag_filter in self._item_drag_filters.values():
             drag_filter.update_cursors()
-        for toolbar in (self.toolbar, self.secondary_toolbar):
-            for grip in getattr(toolbar, "category_grips", {}).values():
-                grip.setCursor(
-                    Qt.CursorShape.OpenHandCursor
-                    if active
-                    else Qt.CursorShape.ArrowCursor
-                )
-                grip.lbl_title.setText(_category_title(grip.category_def))
-                grip.setToolTip(_category_tooltip(grip.category_def, active))
+        for grip in getattr(self.toolbar, "category_grips", {}).values():
+            grip.set_edit_mode(active)
+        if self.toolbar and hasattr(self.toolbar, "_sync_container"):
+            self.toolbar._sync_container()
         if self.edit_banner:
             self.edit_banner.setVisible(active)
         self.edit_mode_changed.emit(active)
@@ -3345,32 +3229,20 @@ class ToolbarManager(QObject):
         self.save_layout()
 
     def _reposition_existing_category_widgets(self) -> bool:
-        """Reorders/reparents category containers without rebuilding their contents."""
+        """Reorders category containers in-place without rebuilding their contents."""
         if not isinstance(self.toolbar, CustomizableToolBar):
             return False
-        toolbars = [self.toolbar]
-        if isinstance(self.secondary_toolbar, CustomizableToolBar):
-            toolbars.append(self.secondary_toolbar)
 
-        widgets: Dict[str, ToolbarCategoryWidget] = {}
-        for toolbar in toolbars:
-            for cat_id, category_widget in toolbar.category_widgets.items():
-                widgets[cat_id] = category_widget
-            for index in range(toolbar.flow_layout.count()):
-                layout_item = toolbar.flow_layout.itemAt(index)
-                if layout_item and layout_item.widget() is not None:
-                    widget = layout_item.widget()
-                    if not isinstance(widget, ToolbarCategoryWidget):
-                        return False
+        widgets: Dict[str, ToolbarCategoryWidget] = dict(self.toolbar.category_widgets)
+        for index in range(self.toolbar.flow_layout.count()):
+            layout_item = self.toolbar.flow_layout.itemAt(index)
+            if layout_item and layout_item.widget() is not None:
+                if not isinstance(layout_item.widget(), ToolbarCategoryWidget):
+                    return False
 
-        desired_by_toolbar: Dict[str, List[ToolbarCategoryDef]] = {
-            "main": [],
-            "secondary": [],
-        }
+        desired: List[ToolbarCategoryDef] = []
         for category in self.get_ordered_categories():
             if not category.visible:
-                continue
-            if category.toolbar_id == "secondary" and not self.secondary_toolbar_visible:
                 continue
             if (
                 not self.is_edit_mode
@@ -3380,53 +3252,44 @@ class ToolbarManager(QObject):
                 )
             ):
                 continue
-            desired_by_toolbar[category.toolbar_id].append(category)
+            desired.append(category)
 
-        if any(cat.id not in widgets for cats in desired_by_toolbar.values() for cat in cats):
+        if any(cat.id not in widgets for cat in desired):
             return False
 
-        for toolbar in toolbars:
-            while toolbar.flow_layout.count():
-                toolbar.flow_layout.takeAt(0)
-            toolbar.category_widgets.clear()
-            toolbar.category_grips.clear()
-            toolbar.item_widgets_map.clear()
-            toolbar._action_widgets.clear()
-            toolbar._actions_list.clear()
+        while self.toolbar.flow_layout.count():
+            self.toolbar.flow_layout.takeAt(0)
+        self.toolbar.category_widgets.clear()
+        self.toolbar.category_grips.clear()
+        self.toolbar.item_widgets_map.clear()
+        self.toolbar._action_widgets.clear()
+        self.toolbar._actions_list.clear()
 
-        for toolbar in toolbars:
-            for category in desired_by_toolbar[toolbar.toolbar_id]:
-                category_widget = widgets[category.id]
-                category_widget.category_def = category
-                category_widget.setParent(toolbar.container)
-                toolbar.flow_layout.addWidget(category_widget)
-                category_widget.show()
-                toolbar.category_widgets[category.id] = category_widget
-                grip = next(
-                    (
-                        child for child in category_widget.children()
-                        if isinstance(child, CategoryGripWidget)
-                    ),
-                    None,
-                )
-                if grip is not None:
-                    grip.category_def = category
-                    toolbar.category_grips[category.id] = grip
-                for item_id, item_widget in category_widget.item_widgets.items():
-                    toolbar.item_widgets_map[item_id] = item_widget
-                    item = self.items.get(item_id)
-                    if item and item.action:
-                        toolbar._action_widgets[item.action] = item_widget
-                        toolbar._actions_list.append(item.action)
-            toolbar._sync_container()
-            toolbar.updateGeometry()
-
-        if self.secondary_toolbar and isinstance(self.secondary_toolbar, CustomizableToolBar):
-            self.secondary_toolbar.setVisible(
-                self.secondary_toolbar_visible and bool(desired_by_toolbar["secondary"])
+        for category in desired:
+            category_widget = widgets[category.id]
+            category_widget.category_def = category
+            category_widget.setParent(self.toolbar.container)
+            self.toolbar.flow_layout.addWidget(category_widget)
+            category_widget.show()
+            self.toolbar.category_widgets[category.id] = category_widget
+            grip = next(
+                (
+                    child for child in category_widget.children()
+                    if isinstance(child, CategoryGripWidget)
+                ),
+                None,
             )
-        if self.secondary_toolbar and isinstance(self.secondary_toolbar, CustomizableToolBar):
-            self.toolbar.item_widgets_map.update(self.secondary_toolbar.item_widgets_map)
+            if grip is not None:
+                grip.category_def = category
+                self.toolbar.category_grips[category.id] = grip
+            for item_id, item_widget in category_widget.item_widgets.items():
+                self.toolbar.item_widgets_map[item_id] = item_widget
+                item = self.items.get(item_id)
+                if item and item.action:
+                    self.toolbar._action_widgets[item.action] = item_widget
+                    self.toolbar._actions_list.append(item.action)
+        self.toolbar._sync_container()
+        self.toolbar.updateGeometry()
 
         self.layout_changed.emit()
         return True
@@ -3443,14 +3306,13 @@ class ToolbarManager(QObject):
     def on_category_drag_finished(self) -> None:
         was_active = self.dragged_category_id is not None
         self.dragged_category_id = None
-        for toolbar in (self.toolbar, self.secondary_toolbar):
-            if toolbar and hasattr(toolbar, "drop_indicator_x"):
-                toolbar.drop_indicator_x = None
-                toolbar.drop_indicator_y = None
-                toolbar.drop_indicator_h = None
-                toolbar.target_cat_index = None
-                toolbar.is_category_drag = False
-                toolbar.update()
+        if self.toolbar and hasattr(self.toolbar, "drop_indicator_x"):
+            self.toolbar.drop_indicator_x = None
+            self.toolbar.drop_indicator_y = None
+            self.toolbar.drop_indicator_h = None
+            self.toolbar.target_cat_index = None
+            self.toolbar.is_category_drag = False
+            self.toolbar.update()
         if was_active:
             self.drag_finished.emit()
 
@@ -3466,7 +3328,7 @@ class ToolbarManager(QObject):
         self.on_item_drag_finished()
 
     def build_toolbar(self) -> None:
-        """Constructs or reconstructs the toolbar layout from current category & item states."""
+        """Constructs or reconstructs the unified dynamic toolbar layout."""
         self._clear_item_drag_filters()
         # Unparent custom widgets to avoid Qt destroying them when clear() is called
         for item in self.items.values():
@@ -3474,34 +3336,13 @@ class ToolbarManager(QObject):
                 item.widget.setParent(None)
 
         self.toolbar.clear()
-        if self.secondary_toolbar:
-            self.secondary_toolbar.clear()
 
-        # 1. Populate Main Toolbar (unified wrapping flow toolbar)
-        main_categories = [
+        # Populate single unified wrapping flow toolbar with all visible categories
+        all_categories = [
             cat for cat in self.get_ordered_categories()
-            if cat.visible and cat.toolbar_id == "main"
+            if cat.visible
         ]
-        self._populate_single_toolbar(self.toolbar, main_categories)
-
-        # 2. Populate Secondary Toolbar if visible and has items
-        if self.secondary_toolbar:
-            sec_categories = [
-                cat for cat in self.get_ordered_categories()
-                if cat.visible and cat.toolbar_id == "secondary"
-            ]
-            if self.secondary_toolbar_visible and sec_categories:
-                self._populate_single_toolbar(self.secondary_toolbar, sec_categories)
-                self.secondary_toolbar.setVisible(True)
-            else:
-                self.secondary_toolbar.setVisible(False)
-
-        # Keep the unified compatibility map complete across both top bars.
-        for toolbar in (self.toolbar, self.secondary_toolbar):
-            if toolbar and hasattr(toolbar, "item_widgets_map"):
-                for item_id, widget in toolbar.item_widgets_map.items():
-                    self.toolbar.item_widgets_map[item_id] = widget
-
+        self._populate_single_toolbar(self.toolbar, all_categories)
         self.layout_changed.emit()
 
     def _populate_single_toolbar(self, target_toolbar: QToolBar, categories: List[ToolbarCategoryDef]) -> None:
@@ -3547,17 +3388,10 @@ class ToolbarManager(QObject):
             target_toolbar.category_widgets[cat.id] = category_widget
 
             grip = CategoryGripWidget(cat, manager=self, parent=category_widget)
-            grip.setFixedHeight(22)
-            grip.lbl_title.setText(_category_title(cat))
-            grip.setToolTip(_category_tooltip(cat, self.is_edit_mode))
+            grip.setFixedHeight(26)
             grip.setEnabled(True)
             grip.setVisible(True)
-            grip.setCursor(
-                Qt.CursorShape.OpenHandCursor
-                if self.is_edit_mode
-                else Qt.CursorShape.ArrowCursor
-            )
-            grip.setToolTip(_category_tooltip(cat, self.is_edit_mode))
+            grip.set_edit_mode(self.is_edit_mode)
             category_widget.set_grip(grip)
             if hasattr(target_toolbar, "category_grips"):
                 target_toolbar.category_grips[cat.id] = grip
@@ -3567,8 +3401,8 @@ class ToolbarManager(QObject):
                 if item.action:
                     btn = QToolButton(category_widget)
                     btn.setDefaultAction(item.action)
-                    btn.setIconSize(QSize(20, 20))
-                    btn.setFixedSize(30, 30)
+                    btn.setIconSize(QSize(18, 18))
+                    btn.setFixedSize(26, 26)
                     btn.setStyleSheet(TOOLBAR_BUTTON_STYLE)
                     item.button = btn
                     w = btn
@@ -3590,11 +3424,10 @@ class ToolbarManager(QObject):
             target_toolbar.addWidget(category_widget)
 
     def apply_layout(self, layout_data: Dict[str, Any]) -> None:
-        """Applies configuration dictionary with version migration, deduplication, and atomic restoration."""
+        """Applies configuration dictionary with automatic legacy 2-toolbar migration and deduplication."""
         if not isinstance(layout_data, dict):
             return
 
-        self.secondary_toolbar_visible = bool(layout_data.get("secondary_toolbar_visible", True))
         categories_data = layout_data.get("categories", [])
         item_vis = layout_data.get("item_visibility", {})
 
@@ -3613,10 +3446,8 @@ class ToolbarManager(QObject):
             seen_cats.add(cat_id)
             cat_def = self.categories[cat_id]
             cat_def.visible = bool(cat_entry.get("visible", True))
-            tid = cat_entry.get("toolbar_id")
-            if tid not in ("main", "secondary"):
-                tid = cat_def.default_toolbar_id
-            cat_def.toolbar_id = tid
+            # Migrate any legacy "secondary" toolbar_id seamlessly into the single unified "main" toolbar
+            cat_def.toolbar_id = "main"
 
             items_in_cat = cat_entry.get("items", [])
             valid_items = []
@@ -3696,7 +3527,6 @@ class ToolbarManager(QObject):
 
         return {
             "version": TOOLBAR_LAYOUT_VERSION,
-            "secondary_toolbar_visible": self.secondary_toolbar_visible,
             "item_order": list(self.item_order),
             "categories": categories_data,
             "item_visibility": item_vis,
@@ -3727,10 +3557,9 @@ class ToolbarManager(QObject):
     def reset_to_default(self, save: bool = True) -> None:
         self.category_order = list(self.default_category_order)
         self.item_order = list(self.default_item_order)
-        self.secondary_toolbar_visible = False
         for cat_id, cat in self.categories.items():
             cat.item_ids = list(cat.default_item_ids)
-            cat.toolbar_id = cat.default_toolbar_id
+            cat.toolbar_id = "main"
             cat.visible = True
 
         for item_id, item in self.items.items():
@@ -3740,11 +3569,6 @@ class ToolbarManager(QObject):
         self.build_toolbar()
         if save:
             self.save_layout()
-
-    def set_secondary_toolbar_visible(self, visible: bool) -> None:
-        self.secondary_toolbar_visible = visible
-        self.build_toolbar()
-        self.save_layout()
 
     def set_category_visible(self, category_id: str, visible: bool) -> None:
         if category_id in self.categories:
@@ -3831,10 +3655,11 @@ class ToolbarManager(QObject):
         dlg.exec()
 
     def _setup_toolbar_context_menus(self) -> None:
-        for tb in [self.toolbar, self.secondary_toolbar]:
-            if tb:
-                tb.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-                tb.customContextMenuRequested.connect(lambda pos, sender=tb: self._show_context_menu(sender, pos))
+        if self.toolbar:
+            self.toolbar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            self.toolbar.customContextMenuRequested.connect(
+                lambda pos, sender=self.toolbar: self._show_context_menu(sender, pos)
+            )
 
     def _show_context_menu(self, source_toolbar: QToolBar, pos: Any) -> None:
         menu = QMenu(source_toolbar)
@@ -3920,13 +3745,6 @@ class ToolbarManager(QObject):
 
         menu.addSeparator()
 
-        if self.secondary_toolbar:
-            act_sec = menu.addAction(tr("toolbar.show_secondary"))
-            act_sec.setCheckable(True)
-            act_sec.setChecked(self.secondary_toolbar_visible)
-            act_sec.toggled.connect(self.set_secondary_toolbar_visible)
-            menu.addSeparator()
-
         act_customize = menu.addAction(
             IconFactory.get_icon("settings", 16), tr("toolbar.customize_dialog")
         )
@@ -3939,27 +3757,12 @@ class ToolbarManager(QObject):
         )
         menu_main_cats.setStyleSheet(menu.styleSheet())
         for cat in self.get_ordered_categories():
-            if cat.toolbar_id == "main":
-                act = menu_main_cats.addAction(
-                    IconFactory.get_icon(cat.icon_name, 16), _category_title(cat)
-                )
-                act.setCheckable(True)
-                act.setChecked(cat.visible)
-                act.toggled.connect(lambda chk, cid=cat.id: self.set_category_visible(cid, chk))
-
-        if self.secondary_toolbar:
-            menu_sec_cats = menu.addMenu(
-                IconFactory.get_icon("layout", 16), tr("toolbar.categories_secondary")
+            act = menu_main_cats.addAction(
+                IconFactory.get_icon(cat.icon_name, 16), _category_title(cat)
             )
-            menu_sec_cats.setStyleSheet(menu.styleSheet())
-            for cat in self.get_ordered_categories():
-                if cat.toolbar_id == "secondary":
-                    act = menu_sec_cats.addAction(
-                        IconFactory.get_icon(cat.icon_name, 16), _category_title(cat)
-                    )
-                    act.setCheckable(True)
-                    act.setChecked(cat.visible)
-                    act.toggled.connect(lambda chk, cid=cat.id: self.set_category_visible(cid, chk))
+            act.setCheckable(True)
+            act.setChecked(cat.visible)
+            act.toggled.connect(lambda chk, cid=cat.id: self.set_category_visible(cid, chk))
 
         menu.addSeparator()
 

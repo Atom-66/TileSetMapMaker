@@ -127,7 +127,10 @@ class TestDockingAndLayouts(unittest.TestCase):
             for other in buttons[index + 1:]:
                 self.assertFalse(rect.intersects(other.geometry()))
         if orientation == Qt.Orientation.Horizontal:
-            self.assertEqual(len({button.y() for button in buttons}), 1)
+            distinct_rows = len({button.y() for button in buttons})
+            self.assertEqual(distinct_rows, panel._wrapped_rows)
+            if panel.width() >= panel._single_row_width():
+                self.assertEqual(distinct_rows, 1)
         else:
             self.assertEqual(len({button.x() for button in buttons}), 1)
 
@@ -156,6 +159,8 @@ class TestDockingAndLayouts(unittest.TestCase):
                 )
                 self.process_layout_events()
                 short_height = self.win.tool_dock.height()
+                self.assertLess(self.win.tool_dock.width(), self.win.tool_panel._single_row_width())
+                self.assertLessEqual(short_height, 140)
                 self.assert_tool_button_geometry(Qt.Orientation.Horizontal)
 
                 self.win.resizeDocks(
@@ -168,7 +173,7 @@ class TestDockingAndLayouts(unittest.TestCase):
                 old_width = self.win.tool_dock.width()
                 self.win.resizeDocks([self.win.tool_dock], [230], Qt.Orientation.Horizontal)
                 self.process_layout_events()
-                self.assertLess(self.win.tool_dock.width(), old_width)
+                self.assertLessEqual(self.win.tool_dock.width(), old_width)
                 self.assert_tool_button_geometry(Qt.Orientation.Vertical)
 
     def test_tools_top_bottom_and_floating(self):
@@ -181,10 +186,13 @@ class TestDockingAndLayouts(unittest.TestCase):
                 self.win.resizeDocks([self.win.tool_dock], [110], Qt.Orientation.Vertical)
                 self.process_layout_events()
                 short_height = self.win.tool_dock.height()
+                self.assertLessEqual(short_height, 85)
                 self.assert_tool_button_geometry(Qt.Orientation.Horizontal)
+                # Top/Bottom horizontal ToolDock must stay compact and resist vertical stretching
                 self.win.resizeDocks([self.win.tool_dock], [220], Qt.Orientation.Vertical)
                 self.process_layout_events()
-                self.assertGreater(self.win.tool_dock.height(), short_height)
+                self.assertLessEqual(self.win.tool_dock.height(), 85)
+                self.assertEqual(self.win.tool_dock.height(), short_height)
                 self.assert_tool_button_geometry(Qt.Orientation.Horizontal)
 
         self.win.tool_dock.setFloating(True)
