@@ -87,9 +87,10 @@ jobs:
           python build.py --target source
           SRC_TAR="dist/TileSetMapMaker-${{ steps.meta.outputs.version }}-src.tar.gz"
           test -s "$SRC_TAR"
-          tar -tzf "$SRC_TAR" | grep -q "/LICENSE$"
-          tar -tzf "$SRC_TAR" | grep -q "/THIRD_PARTY_NOTICES.md$"
-          tar -tzf "$SRC_TAR" | grep -q "/AUTHORS.md$"
+          TAR_LIST=$(tar -tzf "$SRC_TAR")
+          grep -q "/LICENSE$" <<< "$TAR_LIST"
+          grep -q "/THIRD_PARTY_NOTICES.md$" <<< "$TAR_LIST"
+          grep -q "/AUTHORS.md$" <<< "$TAR_LIST"
           ls -lh "$SRC_TAR"
 
       - name: Upload GPL source artifact
