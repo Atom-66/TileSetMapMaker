@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from typing import Optional
 from tileset_map_maker.version import APP_AUTHOR, APP_COPYRIGHT, APP_LICENSE_SPDX, APP_VERSION
 
 
@@ -98,12 +99,58 @@ def build_source_archive() -> Path:
     return output
 
 
+def _generate_windows_icon(target_ico: Path) -> Optional[Path]:
+    """Generates a crisp multi-resolution Windows .ico from icons/outline/map.svg."""
+    svg_path = ROOT / "icons" / "outline" / "map.svg"
+    if not svg_path.is_file():
+        return None
+    try:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PIL import Image
+        from PyQt6.QtCore import QByteArray, QRectF, Qt
+        from PyQt6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPainterPath
+        from PyQt6.QtSvg import QSvgRenderer
+
+        _app = QGuiApplication.instance() or QGuiApplication([])
+        svg_text = svg_path.read_text(encoding="utf-8").replace("currentColor", "#ffffff")
+        renderer = QSvgRenderer(QByteArray(svg_text.encode("utf-8")))
+        if not renderer.isValid():
+            return None
+
+        img = QImage(256, 256, QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(img)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(8, 8, 240, 240), 44, 44)
+        painter.fillPath(path, QColor("#2563eb"))
+        renderer.render(painter, QRectF(44, 44, 168, 168))
+        painter.end()
+
+        target_ico.parent.mkdir(parents=True, exist_ok=True)
+        png_tmp = target_ico.with_suffix(".png")
+        img.save(str(png_tmp), "PNG")
+        pil_img = Image.open(png_tmp).convert("RGBA")
+        pil_img.save(
+            target_ico,
+            format="ICO",
+            sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+        )
+        png_tmp.unlink(missing_ok=True)
+        return target_ico if target_ico.is_file() else None
+    except Exception as exc:
+        print(f"Ostrzeżenie: nie udało się wygenerować ikony EXE ({exc})", file=sys.stderr)
+        return None
+
+
 def build_executable() -> None:
     if os.name != "nt":
         raise RuntimeError("Plik EXE należy budować w systemie Windows.")
 
     spec_dir = ROOT / "build" / "windows-spec"
     spec_dir.mkdir(parents=True, exist_ok=True)
+    ico_path = _generate_windows_icon(spec_dir / "TileSetMapMaker.ico")
+    icon_args = ["--icon", str(ico_path)] if ico_path else []
     subprocess.run(
         [
             sys.executable,
@@ -121,6 +168,7 @@ def build_executable() -> None:
             str(spec_dir),
             "--version-file",
             str(ROOT / "build-version.txt"),
+            *icon_args,
             "--add-data",
             f"{ROOT / 'icons'}{os.pathsep}icons",
             *_license_add_data_args(),
@@ -221,7 +269,9 @@ def build_appimage() -> None:
         )
         if not temporary_output.is_file() or temporary_output.stat().st_size == 0:
             raise RuntimeError("appimagetool nie utworzył pliku AppImage.")
+        temporary_output.chmod(0o755)
         os.replace(temporary_output, output)
+        output.chmod(0o755)
     print(f"\nGotowe: {output}")
 
 

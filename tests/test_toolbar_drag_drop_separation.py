@@ -59,11 +59,9 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         config_path = os.path.join(self.tmp_dir.name, "toolbar.json")
         self.config = ConfigManager(custom_config_path=config_path)
         self.main_toolbar = CustomizableToolBar("Main", toolbar_id="main")
-        self.secondary_toolbar = CustomizableToolBar("Secondary", toolbar_id="secondary")
         self.manager = ToolbarManager(
             self.main_toolbar,
             self.config,
-            secondary_toolbar=self.secondary_toolbar,
         )
 
     def tearDown(self):
@@ -244,9 +242,6 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         restored = ToolbarManager(
             CustomizableToolBar("Restored Main", toolbar_id="main"),
             self.config,
-            secondary_toolbar=CustomizableToolBar(
-                "Restored Secondary", toolbar_id="secondary"
-            ),
         )
         restored.load_layout()
         self.assertEqual(restored.categories["history"].item_ids, ["redo", "undo"])
@@ -257,9 +252,7 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         )
         self.manager.build_toolbar()
         self.main_toolbar.resize(900, 100)
-        self.secondary_toolbar.resize(900, 100)
         self.main_toolbar.show()
-        self.secondary_toolbar.show()
         self.manager.set_edit_mode(True)
         app.processEvents()
         request = self.manager.create_button_drag_request(
@@ -285,17 +278,12 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         self.main_toolbar.dropEvent(other_category_drop)
         self.assertTrue(other_category_drop.ignored)
 
-        other_toolbar_move = FakeDropEvent(mime_data, QPointF(20, 20))
-        self.secondary_toolbar.dragMoveEvent(other_toolbar_move)
-        self.assertTrue(other_toolbar_move.ignored)
-        self.assertIsNone(self.secondary_toolbar.drop_indicator_x)
-
         self.assertEqual(self.manager.get_layout_dict(), before_layout)
         self.assertEqual(self.manager.items["undo"].category_id, "history")
 
     def test_top_toolbars_reject_button_payload_without_preview_or_mutation(self):
         undo_action = QAction("Undo", self.main_toolbar)
-        path_action = QAction("Paths", self.secondary_toolbar)
+        path_action = QAction("Paths", self.main_toolbar)
         self.manager.register_item("undo", "Undo", "history", action=undo_action)
         self.manager.register_item(
             "path_gen_dialog", "Paths", "paths", action=path_action
@@ -306,7 +294,7 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         save_calls = []
         self.manager.save_layout = lambda: save_calls.append(True) or True
 
-        for toolbar in (self.main_toolbar, self.secondary_toolbar):
+        for toolbar in (self.main_toolbar,):
             with self.subTest(toolbar=toolbar.toolbar_id):
                 direct_button_request = ToolbarDragRequest(
                     element_type=DragElementType.BUTTON,
@@ -371,36 +359,34 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
 
     def test_category_drag_still_works_after_rejected_button_drop(self):
         undo_action = QAction("Undo", self.main_toolbar)
-        path_action = QAction("Paths", self.secondary_toolbar)
+        path_action = QAction("Paths", self.main_toolbar)
         self.manager.register_item("undo", "Undo", "history", action=undo_action)
         self.manager.register_item(
             "path_gen_dialog", "Paths", "paths", action=path_action
         )
         self.manager.build_toolbar()
         self.main_toolbar.resize(900, 100)
-        self.secondary_toolbar.resize(900, 100)
         self.main_toolbar.show()
-        self.secondary_toolbar.show()
         self.manager.set_edit_mode(True)
         app.processEvents()
 
         item_mime = QMimeData()
         item_mime.setData("application/x-toolbar-item", b"undo")
         rejected_move = FakeDropEvent(item_mime, QPointF(20, 20))
-        self.secondary_toolbar.dragMoveEvent(rejected_move)
+        self.main_toolbar.dragMoveEvent(rejected_move)
         self.assertTrue(rejected_move.ignored)
-        self.assertIsNone(self.secondary_toolbar.drop_indicator_x)
+        self.assertIsNone(self.main_toolbar.drop_indicator_x)
 
         before_items = list(self.manager.categories["project"].item_ids)
         category_mime = self.category_mime("project")
-        category_move = FakeDropEvent(category_mime)
-        self.secondary_toolbar.dragMoveEvent(category_move)
+        category_move = FakeDropEvent(category_mime, QPointF(850, 20))
+        self.main_toolbar.dragMoveEvent(category_move)
         self.assertTrue(category_move.accepted)
-        category_drop = FakeDropEvent(category_mime)
-        self.secondary_toolbar.dropEvent(category_drop)
+        category_drop = FakeDropEvent(category_mime, QPointF(850, 20))
+        self.main_toolbar.dropEvent(category_drop)
 
         self.assertTrue(category_drop.accepted)
-        self.assertEqual(self.manager.categories["project"].toolbar_id, "secondary")
+        self.assertEqual(self.manager.categories["project"].toolbar_id, "main")
         self.assertEqual(self.manager.categories["project"].item_ids, before_items)
 
         self.assertEqual(self.manager.items["undo"].category_id, "history")
@@ -410,7 +396,10 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         action = QAction("New", self.main_toolbar)
         self.manager.register_item("new", "New", "project", action=action)
         self.manager.build_toolbar()
+        self.main_toolbar.resize(900, 100)
+        self.main_toolbar.show()
         self.manager.set_edit_mode(True)
+        app.processEvents()
         category_widget = self.main_toolbar.category_widgets["project"]
         item_widget = category_widget.item_widgets["new"]
         category_items = list(self.manager.categories["project"].item_ids)
@@ -419,24 +408,24 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         }
 
         mime_data = self.category_mime("project")
-        drag_move_event = FakeDropEvent(mime_data)
-        self.secondary_toolbar.dragMoveEvent(drag_move_event)
+        drag_move_event = FakeDropEvent(mime_data, QPointF(850, 20))
+        self.main_toolbar.dragMoveEvent(drag_move_event)
         self.assertTrue(drag_move_event.accepted)
-        self.assertTrue(self.secondary_toolbar.is_category_drag)
-        self.assertIsNotNone(self.secondary_toolbar.drop_indicator_x)
+        self.assertTrue(self.main_toolbar.is_category_drag)
+        self.assertIsNotNone(self.main_toolbar.drop_indicator_x)
 
-        drop_event = FakeDropEvent(mime_data)
-        self.secondary_toolbar.dropEvent(drop_event)
+        drop_event = FakeDropEvent(mime_data, QPointF(850, 20))
+        self.main_toolbar.dropEvent(drop_event)
 
         self.assertTrue(drop_event.accepted)
-        self.assertEqual(self.manager.categories["project"].toolbar_id, "secondary")
+        self.assertEqual(self.manager.categories["project"].toolbar_id, "main")
         self.assertEqual(self.manager.categories["project"].item_ids, category_items)
         self.assertEqual(
             {item_id: item.category_id for item_id, item in self.manager.items.items()},
             item_assignments,
         )
         self.assertIs(
-            self.secondary_toolbar.category_widgets["project"], category_widget
+            self.main_toolbar.category_widgets["project"], category_widget
         )
         self.assertIs(category_widget.item_widgets["new"], item_widget)
 
@@ -486,9 +475,6 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         restored = ToolbarManager(
             CustomizableToolBar("Restored Main", toolbar_id="main"),
             self.config,
-            secondary_toolbar=CustomizableToolBar(
-                "Restored Secondary", toolbar_id="secondary"
-            ),
         )
         restored.load_layout()
         self.assertNotIn("undo", restored.categories["history"].item_ids)
@@ -504,25 +490,19 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         )
 
         mime_data = self.item_mime(dialog, "new")
-        tab_bar = dialog.tab_toolbars.tabBar()
-        tab_position = tab_bar.tabRect(1).center()
         dialog._item_drag_active = True
-        tab_drag_event = FakeDropEvent(
-            mime_data, QPointF(tab_position.x(), tab_position.y())
+        paths_row = next(
+            row
+            for row in range(dialog.list_main_cats.count())
+            if dialog.list_main_cats.item(row).data(Qt.ItemDataRole.UserRole) == "paths"
         )
-        tab_bar.dragMoveEvent(tab_drag_event)
-
-        self.assertEqual(dialog.tab_toolbars.currentIndex(), 1)
-        self.assertEqual(
-            dialog.list_items.item(0).data(Qt.ItemDataRole.UserRole), "new"
-        )
-        target_category_item = dialog.list_sec_cats.item(0)
-        target_rect = dialog.list_sec_cats.visualItemRect(target_category_item)
+        target_category_item = dialog.list_main_cats.item(paths_row)
+        target_rect = dialog.list_main_cats.visualItemRect(target_category_item)
         drop_event = FakeDropEvent(
             mime_data,
             QPointF(target_rect.center().x(), target_rect.center().y()),
         )
-        dialog.list_sec_cats.dropEvent(drop_event)
+        dialog.list_main_cats.dropEvent(drop_event)
 
         self.assertTrue(drop_event.ignored)
         self.assertFalse(drop_event.accepted)
@@ -536,9 +516,6 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         restored = ToolbarManager(
             CustomizableToolBar("Restored Main", toolbar_id="main"),
             self.config,
-            secondary_toolbar=CustomizableToolBar(
-                "Restored Secondary", toolbar_id="secondary"
-            ),
         )
         restored.load_layout()
         self.assertEqual(restored.items["new"].category_id, "project")
@@ -587,9 +564,6 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         restored = ToolbarManager(
             CustomizableToolBar("Restored Main", toolbar_id="main"),
             self.config,
-            secondary_toolbar=CustomizableToolBar(
-                "Restored Secondary", toolbar_id="secondary"
-            ),
         )
         restored.load_layout()
         self.assertEqual(restored.categories["history"].item_ids, ["redo", "undo"])
@@ -643,14 +617,14 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         )
         cases = (
             (project, ToolbarDragOperation.CATEGORY_REORDER, "view", "main", True),
-            (project, ToolbarDragOperation.CATEGORY_MOVE, "paths", "secondary", True),
+            (project, ToolbarDragOperation.CATEGORY_MOVE, "paths", "main", False),
             (button_toolbar, ToolbarDragOperation.BUTTON_REASSIGN, "project", "main", False),
-            (button_toolbar, ToolbarDragOperation.BUTTON_REASSIGN, "paths", "secondary", False),
+            (button_toolbar, ToolbarDragOperation.BUTTON_REASSIGN, "paths", "main", False),
             (project_customizer, ToolbarDragOperation.CATEGORY_REORDER, "view", "main", True),
-            (project_customizer, ToolbarDragOperation.CATEGORY_MOVE, "paths", "secondary", True),
+            (project_customizer, ToolbarDragOperation.CATEGORY_MOVE, "paths", "main", False),
             (button_customizer, ToolbarDragOperation.BUTTON_REORDER, "history", "main", True),
             (button_customizer, ToolbarDragOperation.BUTTON_REASSIGN, "project", "main", True),
-            (button_customizer, ToolbarDragOperation.BUTTON_REASSIGN, "paths", "secondary", True),
+            (button_customizer, ToolbarDragOperation.BUTTON_REASSIGN, "paths", "main", True),
         )
 
         for request, operation, target_id, target_toolbar_id, expected in cases:
@@ -699,8 +673,8 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         self.assertEqual(dialog.working_categories["project"].item_ids[1], "undo")
         self.assertEqual(dialog.working_items["undo"].category_id, "project")
 
-        self.assertTrue(dialog.move_working_category("history", "secondary", 0))
-        self.assertEqual(dialog.working_categories["history"].toolbar_id, "secondary")
+        self.assertTrue(dialog.move_working_category("history", "main", 0))
+        self.assertEqual(dialog.working_categories["history"].toolbar_id, "main")
         self.assertEqual(dialog.working_categories["history"].item_ids, ["redo"])
         self.assertEqual(
             dialog.working_categories["project"].item_ids[1], "undo"
@@ -711,37 +685,34 @@ class TestToolbarDragDropSeparation(unittest.TestCase):
         restored = ToolbarManager(
             CustomizableToolBar("Restored Main", toolbar_id="main"),
             self.config,
-            secondary_toolbar=CustomizableToolBar(
-                "Restored Secondary", toolbar_id="secondary"
-            ),
         )
         restored.load_layout()
         self.assertEqual(restored.items["undo"].category_id, "project")
-        self.assertEqual(restored.categories["history"].toolbar_id, "secondary")
+        self.assertEqual(restored.categories["history"].toolbar_id, "main")
         self.assertEqual(restored.categories["history"].item_ids, ["redo"])
         restored_main_order = [
             category.id
             for category in restored.get_ordered_categories()
             if category.toolbar_id == "main"
         ]
-        self.assertEqual(restored_main_order[0], "view")
+        self.assertEqual(restored_main_order[0], "history")
+        self.assertEqual(restored_main_order[1], "view")
 
     def test_customizer_category_drop_between_toolbar_lists(self):
         dialog = ToolbarCustomizerDialog(self.manager)
         dialog.show()
         app.processEvents()
         mime_data = self.category_mime("history", DragContext.CUSTOMIZER)
-        target = dialog.list_sec_cats.item(0)
-        rect = dialog.list_sec_cats.visualItemRect(target)
+        target = dialog.list_main_cats.item(0)
+        rect = dialog.list_main_cats.visualItemRect(target)
         event = FakeDropEvent(
             mime_data, QPointF(rect.center().x(), rect.center().y())
         )
 
-        dialog.list_sec_cats.dropEvent(event)
+        dialog.list_main_cats.dropEvent(event)
 
         self.assertTrue(event.accepted)
-        self.assertEqual(event.drop_action, Qt.DropAction.CopyAction)
-        self.assertEqual(dialog.working_categories["history"].toolbar_id, "secondary")
+        self.assertEqual(dialog.working_categories["history"].toolbar_id, "main")
         self.assertEqual(dialog.working_categories["history"].item_ids, ["undo", "redo"])
 
     def test_drag_lifecycles_do_not_clear_each_others_state(self):

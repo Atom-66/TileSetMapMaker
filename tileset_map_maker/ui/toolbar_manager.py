@@ -669,7 +669,12 @@ class FlowLayout(QLayout):
                 continue
             item_sz = item.sizeHint()
             item_w = min(item_sz.width(), avail_w)
-            item_h = max(item.heightForWidth(item_w) if item.hasHeightForWidth() else item_sz.height(), 26)
+            item_h = max(
+                item.heightForWidth(item_w)
+                if (item.hasHeightForWidth() and item_w < item_sz.width())
+                else item_sz.height(),
+                26,
+            )
             next_x = x + item_w + h_spacing
             if next_x - h_spacing > effective_rect.x() + avail_w and line_height > 0:
                 x = effective_rect.x()

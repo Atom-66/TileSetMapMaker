@@ -151,9 +151,10 @@ class TestToolbarItemVisibility(unittest.TestCase):
         for i_id in self.tm.item_order[8:]:
             self.tm.hide_item(i_id)
 
-        # Now 8 items fit comfortably in 1 row at 600px width (height <= 40px)
+        # Now 8 items fit comfortably in 1 row at 600px width (compact single row height)
         h_few = tb.flow_layout.heightForWidth(600)
-        self.assertGreaterEqual(h_few, 48)
+        self.assertLessEqual(h_few, 48)
+        self.assertLess(h_few, h_all)
 
     def test_07_persistence_after_restart(self):
         """7. Trwałość ukrycia i kolejności po zapisie i ponownym uruchomieniu aplikacji."""

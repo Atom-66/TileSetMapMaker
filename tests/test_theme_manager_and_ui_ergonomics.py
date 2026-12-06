@@ -32,7 +32,12 @@ class TestThemeManagerAndUIErgonomics(unittest.TestCase):
         self.mgr = ThemeManager(storage_path=self._storage)
 
     def tearDown(self):
+        from tileset_map_maker.ui.theme_manager import get_theme_manager
         self.mgr.cancel_preview()
+        global_tm = get_theme_manager()
+        global_tm.set_accent_override("theme_default", None, persist=False)
+        global_tm.set_ui_font_size(10, persist=False)
+        global_tm.set_active_theme("dark", persist=False)
         self._tmp.cleanup()
 
     def test_all_four_builtins_have_complete_tokens_and_valid_qss(self):

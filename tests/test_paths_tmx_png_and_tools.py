@@ -974,17 +974,17 @@ class TestToolsPanelNoAutoExpand(unittest.TestCase):
                 self.assertLess(w1, 100, f"Tool dock auto-expanded on first startup to {w1}px!")
                 self.assertEqual(win1.tool_panel.current_orientation, Qt.Orientation.Vertical)
 
-                # Manual resize works
+                # Compact vertical ToolDock resists unnecessary horizontal stretching
                 win1.resizeDocks([win1.tool_dock], [110], Qt.Orientation.Horizontal)
                 APP.processEvents()
-                self.assertGreaterEqual(win1.tool_dock.width(), 100)
+                self.assertLessEqual(win1.tool_dock.width(), 52)
                 win1.close()
 
-                # Fresh restart restores user's custom width (110px) and does NOT auto-expand to 404px
+                # Fresh restart preserves compact vertical width and does NOT auto-expand
                 win2 = MainWindow(config_manager=cfg)
                 win2.show()
                 APP.processEvents()
-                self.assertLess(win2.tool_dock.width(), 150)
+                self.assertLessEqual(win2.tool_dock.width(), 52)
                 win2.close()
         finally:
             for key in layout_keys:

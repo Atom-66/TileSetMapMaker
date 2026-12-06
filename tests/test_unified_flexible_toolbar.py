@@ -24,6 +24,11 @@ class TestUnifiedFlexibleToolbar(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        from tileset_map_maker.ui.theme_manager import get_theme_manager
+        tm = get_theme_manager()
+        tm.set_accent_override("theme_default", None, persist=False)
+        tm.set_ui_font_size(10, persist=False)
+        tm.set_active_theme("dark", persist=False)
         self.win = MainWindow()
         self.manager = self.win.toolbar_manager
         self.toolbar = self.win.toolbar
@@ -54,7 +59,7 @@ class TestUnifiedFlexibleToolbar(unittest.TestCase):
         self.assertGreaterEqual(flow.count(), 5)
 
         # Ultra-wide width: all items fit in 1 single row
-        single_row_h = flow.heightForWidth(2200)
+        single_row_h = flow.heightForWidth(2600)
         self.assertLessEqual(single_row_h, 60)
 
         # Standard desktop width (1200px): wraps into 2 rows

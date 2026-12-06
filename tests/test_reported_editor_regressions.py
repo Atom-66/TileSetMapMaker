@@ -32,14 +32,16 @@ class TestReportedEditorRegressions(unittest.TestCase):
         panel._apply_orientation(Qt.Orientation.Horizontal)
         layout = panel.layout()
         self.assertIsNotNone(layout)
-        self.assertEqual(layout.count(), 10)
+        # 10 tool buttons + 3 logical group separators all on row 0
+        self.assertEqual(layout.count(), 13)
         self.assertTrue(
-            all(layout.itemAt(index).widget() for index in range(10))
+            all(layout.itemAt(index).widget() for index in range(layout.count()))
         )
         self.assertTrue(
-            all(layout.getItemPosition(index)[0] == 0 for index in range(10))
+            all(layout.getItemPosition(index)[0] == 0 for index in range(layout.count()))
         )
-        self.assertEqual(panel.minimumWidth(), 404)
+        self.assertEqual(panel.minimumWidth(), 44)
+        self.assertEqual(panel.sizeHint().width(), panel._single_row_width())
         panel._apply_orientation(Qt.Orientation.Vertical)
         self.assertEqual(panel.minimumWidth(), 44)
 
@@ -47,23 +49,21 @@ class TestReportedEditorRegressions(unittest.TestCase):
         from tileset_map_maker.ui.main_window import MainWindow
 
         window = MainWindow()
+        window.resize(1200, 800)
         window.show()
         window.addDockWidget(
             Qt.DockWidgetArea.TopDockWidgetArea, window.tool_dock
         )
         window._update_tool_dock_width()
-        APP.processEvents()
-        self.assertGreater(
-            window.tool_dock.maximumHeight(), window.tool_dock.minimumHeight()
-        )
-        self.assertGreater(window.tool_dock.maximumHeight(), 200)
-        window.tool_dock.resize(window.tool_dock.width(), 120)
-        APP.processEvents()
+        for _ in range(10):
+            APP.processEvents()
+        # Top horizontal ToolDock stays compact and never stretches vertically into empty space
         self.assertEqual(
             window.tool_panel.current_orientation,
             Qt.Orientation.Horizontal,
         )
         self.assertGreaterEqual(window.tool_panel.height(), 44)
+        self.assertLessEqual(window.tool_dock.height(), 85)
         window.addDockWidget(
             Qt.DockWidgetArea.LeftDockWidgetArea, window.tool_dock
         )
