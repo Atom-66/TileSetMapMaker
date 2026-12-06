@@ -1,0 +1,57 @@
+name: "Bug Report / Zgłoszenie błędu"
+description: "Report a bug in English or Polish / Zgłoś błąd po angielsku lub po polsku"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **English:** Please describe the bug clearly so we can reproduce and fix it.
+        **Polski:** Opisz dokładnie napotkany błąd, abyśmy mogli go odtworzyć i naprawić.
+
+  - type: input
+    id: version
+    attributes:
+      label: "App version / Wersja aplikacji"
+      placeholder: "e.g. 6.0.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: "Operating System / System operacyjny"
+      options:
+        - "Windows 11 / 10 (EXE)"
+        - "Linux - Fedora (AppImage)"
+        - "Linux - Ubuntu / Debian (AppImage)"
+        - "Linux - Arch / Other (AppImage)"
+        - "Running from source (Python)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Description / Opis błędu"
+      placeholder: "What happened? / Co się stało?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce / Kroki do odtworzenia"
+      placeholder: |
+        1. Open / Otwórz ...
+        2. Click / Kliknij ...
+        3. Observe / Zauważ ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected behavior / Oczekiwane zachowanie"
+      placeholder: "What should happen instead? / Co powinno się wydarzyć?"
+    validations:
+      required: false

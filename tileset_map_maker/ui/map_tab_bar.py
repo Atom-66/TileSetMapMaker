@@ -167,7 +167,7 @@ class MapTabBar(QWidget):
 
         map_id = self.tab_bar.tabData(index)
         m = self.project.maps.get(map_id)
-        name = m.name if m else "tę mapę"
+        name = m.name if m else tr("map.this_map")
 
         res = QMessageBox.question(
             self,

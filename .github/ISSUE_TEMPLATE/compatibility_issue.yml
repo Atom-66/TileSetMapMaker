@@ -1,0 +1,27 @@
+name: "Compatibility Issue / Problem z kompatybilnością"
+description: "Report OS, display scaling (HiDPI), Wayland/X11, or TMX/TSX compatibility issues / Zgłoś problem z systemem, skalowaniem DPI lub formatem TMX/TSX"
+labels: ["compatibility"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: "App version / Wersja aplikacji"
+      placeholder: "e.g. 6.0.0"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: "OS, Desktop Environment, Display Server & DPI / System, środowisko graficzne, Wayland/X11, skalowanie DPI"
+      placeholder: "e.g. Fedora 41, GNOME Wayland, 150% scaling"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: "Compatibility details / Szczegóły problemu"
+      placeholder: "Describe the issue and attach error logs if available / Opisz problem i dołącz logi błędów"
+    validations:
+      required: true

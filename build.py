@@ -54,11 +54,21 @@ def build_source_archive() -> Path:
 
     include_files = [
         "LICENSE",
+        "LICENSE.pl.md",
         "THIRD_PARTY_NOTICES.md",
         "AUTHORS.md",
         "CONTRIBUTING.md",
+        "CONTRIBUTING.pl.md",
+        "CHANGELOG.md",
+        "CHANGELOG.pl.md",
+        "SECURITY.md",
+        "SECURITY.pl.md",
+        "RELEASING.md",
+        "RELEASING.pl.md",
         "LICENSE_AUDIT.md",
         "README.md",
+        "README.pl.md",
+        "AGENTS.md",
         "pyproject.toml",
         "requirements-build.txt",
         "TileSetMapMaker.spec",
@@ -241,7 +251,10 @@ def build_appimage() -> None:
         (app_dir / "tileset-map-maker.desktop").write_text(
             "[Desktop Entry]\n"
             "Name=TileSet Map Maker\n"
+            "GenericName=2D Tile Map Editor\n"
+            "GenericName[pl]=Edytor map kafelkowych 2D\n"
             f"Comment=Open-source 2D tile map editor ({APP_LICENSE_SPDX})\n"
+            f"Comment[pl]=Otwartoźródłowy edytor map kafelkowych 2D ({APP_LICENSE_SPDX})\n"
             "Exec=TileSetMapMaker %F\n"
             "Icon=tileset-map-maker\n"
             "Type=Application\n"

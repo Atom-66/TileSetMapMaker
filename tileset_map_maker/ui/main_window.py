@@ -1210,9 +1210,13 @@ class MainWindow(QMainWindow):
 
     def _on_history_changed(self, can_undo: bool, can_redo: bool, undo_desc: str, redo_desc: str) -> None:
         self.act_undo.setEnabled(can_undo)
-        self.act_undo.setToolTip(f"Cofnij: {undo_desc}" if undo_desc else "Cofnij (Ctrl+Z)")
+        self.act_undo.setToolTip(
+            tr("tooltip.undo_action", desc=undo_desc) if undo_desc else tr("tooltip.undo")
+        )
         self.act_redo.setEnabled(can_redo)
-        self.act_redo.setToolTip(f"Ponów: {redo_desc}" if redo_desc else "Ponów (Ctrl+Y)")
+        self.act_redo.setToolTip(
+            tr("tooltip.redo_action", desc=redo_desc) if redo_desc else tr("tooltip.redo")
+        )
         self._update_title()
         self.canvas.update()
 

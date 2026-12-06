@@ -1,0 +1,30 @@
+name: "Translation Issue / Problem z tłumaczeniem"
+description: "Report missing, untranslated, or awkward English/Polish text / Zgłoś brakujące, nieprzetłumaczone lub niespójne tłumaczenie"
+labels: ["i18n"]
+body:
+  - type: dropdown
+    id: language
+    attributes:
+      label: "Language / Język"
+      options:
+        - "English"
+        - "Polski"
+        - "Both / Oba"
+    validations:
+      required: true
+
+  - type: input
+    id: location
+    attributes:
+      label: "Where does it appear? / Gdzie występuje tekst?"
+      placeholder: "e.g. Preferences -> Appearance, README.pl.md, Status Bar"
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: "Current text & suggested fix / Obecny tekst i proponowana poprawka"
+      placeholder: "Current / Obecnie: ...\nSuggested / Propozycja: ..."
+    validations:
+      required: true

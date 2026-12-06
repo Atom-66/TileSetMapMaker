@@ -1,0 +1,25 @@
+name: "Feature Request / Propozycja nowej funkcji"
+description: "Suggest an idea or improvement / Zaproponuj nową funkcję lub ulepszenie"
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **English:** Share your idea in English or Polish.
+        **Polski:** Opisz swoją propozycję po angielsku lub po polsku.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Problem or use case / Problem lub przypadek użycia"
+      placeholder: "What workflow would this improve? / Jaki proces pracy to ulepszy?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed solution / Proponowane rozwiązanie"
+      placeholder: "Describe the expected behavior or UI / Opisz oczekiwane działanie lub interfejs"
+    validations:
+      required: true

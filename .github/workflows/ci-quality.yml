@@ -14,6 +14,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  i18n-check:
+    name: Bilingual i18n & docs check
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify EN/PL translations, docs pairs & bilingual release notes
+        run: python scripts/check_i18n.py
+
   tests:
     name: Full test suite
     runs-on: ubuntu-22.04

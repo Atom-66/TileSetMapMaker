@@ -1,0 +1,105 @@
+**[English](README.md)** | **[Polski](README.pl.md)**
+
+# TileSet Map Maker
+
+**TileSet Map Maker** to otwartoźródłowy desktopowy edytor map kafelkowych 2D zbudowany w Pythonie 3 z wykorzystaniem PyQt6, przeznaczony do tworzenia map do gier RPG, MMORPG oraz innych gier 2D na podstawie tilesetów i grafik PNG.
+
+Interfejs łączy ergonomiczne rozwiązania inspirowane profesjonalnymi narzędziami graficznymi (swobodne dokowanie paneli, przestrzenie robocze, system motywów, wybór dowolnego koloru akcentu, pojedynczy dynamiczny pasek narzędzi), pozostając niezależnym, wyspecjalizowanym edytorem.
+
+## Szybkie odnośniki
+
+- [Lista zmian (Changelog)](CHANGELOG.pl.md) | [Changelog (EN)](CHANGELOG.md)
+- [Współtworzenie projektu](CONTRIBUTING.pl.md) | [Contributing (EN)](CONTRIBUTING.md)
+- [Wersjonowanie i wydania](RELEASING.pl.md) | [Releasing & Versioning (EN)](RELEASING.md)
+- [Polityka bezpieczeństwa](SECURITY.pl.md) | [Security Policy (EN)](SECURITY.md)
+- [Objaśnienie licencji (PL)](LICENSE.pl.md) | [Licencja GPL-2.0-or-later (EN)](LICENSE)
+- [Informacje o bibliotekach zewnętrznych](THIRD_PARTY_NOTICES.md)
+
+## Pobieranie i instalacja
+
+Gotowe, samodzielne paczki (bez konieczności instalowania Pythona) są publikowane automatycznie w [GitHub Releases](https://github.com/Atom-66/TileSetMapMaker/releases):
+
+- **Windows (x86_64):** Pobierz `TileSetMapMaker-<wersja>-Windows-x86_64.exe` i uruchom plik.
+- **Linux (x86_64 AppImage — Fedora, Ubuntu, Debian, Arch, openSUSE):**
+  ```bash
+  chmod +x TileSetMapMaker-<wersja>-Linux-x86_64.AppImage
+  ./TileSetMapMaker-<wersja>-Linux-x86_64.AppImage
+  ```
+- **Weryfikacja integralności:** Porównaj sumy kontrolne z plikiem `SHA256SUMS.txt` dołączanym do każdego wydania.
+
+Każda paczka zawiera pełne tłumaczenie **English** i **Polski** — język można przełączyć w dowolnym momencie w **Edycja → Preferencje → Wygląd**.
+
+## Uruchamianie ze źródeł
+
+Wymagania:
+- Python 3.10 lub nowszy
+- PyQt6
+- Pillow
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-build.txt
+./run_app.py
+```
+
+Alternatywnie uruchomienie modułowe lub szybki smoke test:
+
+```bash
+python3 -m tileset_map_maker.main
+QT_QPA_PLATFORM=offscreen python3 run_app.py --smoke-test
+```
+
+## Główne możliwości
+
+### Edytor map i narzędzia rysowania
+- Wielomapowe projekty z niezależnymi zakładkami, wymiarami, rozmiarem kafelków, tłem oraz osobnymi stosami Cofnij/Ponów dla każdej mapy.
+- Wektorowy panel narzędzi (`Narzędzia`): Pędzel (`B`), Gumka (`E`), Wypełnienie (`G`), Linia (`L`), Prostokąt (`U`), Zaznaczenie (`S`), Różdżka (`W`), Narzędzie obiektów (`V`), Pipeta (`I`) oraz Stempel (`T`).
+- Transformacje kafelków (obrót co 90°, odbicie poziome/pionowe), rozmiar pędzla, losowe warianty (Randomizer) z trybem bez powtórzeń oraz własne stemple.
+- Zarządzanie warstwami z grupami, widocznością, blokowaniem, kryciem, trybami mieszania oraz warstwami kolizji i obiektów.
+- Generator ścieżek (Paths) oraz generator terenu (Terrain Generator) do szybkiego prototypowania poziomów 2D.
+- Interaktywna Minimapa, inspektor Właściwości ze zwijanymi sekcjami oraz panel Historii operacji.
+- Automatyczne kopie zapasowe sesji i odzyskiwanie po awarii.
+
+### Podgląd i biblioteka tilesetów
+- Dedykowany panel **Podgląd tilesetu** z powiększaniem, dopasowaniem do widoku / 1:1, siatką i wyborem pod-kafelków.
+- **Biblioteka tilesetów** z hierarchią folderów, wyszukiwaniem, filtrowaniem, sortowaniem, ulubionymi, ostatnio używanymi oraz trybami widoku **Lista / Kompaktowy / Siatka**.
+
+### Interfejs, dokowanie i motywy
+- Pełny system swobodnego dokowania paneli (jak w Photoshopie): przenoszenie, zmiana rozmiaru, dokowanie, odłączanie, łączenie w zakładki, ukrywanie/przywracanie oraz zapisywanie własnych układów.
+- Wbudowane **Przestrzenie robocze**: *Standardowa*, *Malowanie* oraz *Zarządzanie zasobami*.
+- Kompaktowy, adaptacyjny panel **Narzędzia** (automatyczna orientacja pionowa po lewej/prawej, pozioma na górze/dole, zawijanie w wąskich kolumnach i dokładne dopasowanie szerokości do przycisków).
+- Jeden dynamiczny, konfigurowalny **Główny pasek narzędzi** z automatycznym zawijaniem do kolejnych rzędów i przestawianiem kategorii metodą przeciągnij i upuść.
+- Centralny **System motywów** z 4 motywami wbudowanymi (*Dark*, *Studio Light*, *High Contrast*, *Forest Adventure*), edytorem własnych motywów, importem/eksportem JSON, wyborem dowolnego koloru akcentu (HEX/RGB + skróty), sprawdzaniem kontrastu WCAG oraz skalowaniem czcionki interfejsu (8–20 pt).
+- Szybka **Paleta poleceń** (`Ctrl+K`) oraz pełna obsługa języków **English / Polski**.
+
+### Import i eksport
+- Natywny format projektu `.tmmap`.
+- Eksport mapy do obrazu PNG w wysokiej rozdzielczości.
+- Import i eksport formatu **TMX / TSX** (Tiled).
+- Eksport gotowego pakietu zasobów (bundle).
+
+## Budowanie lokalne
+
+- **Linux AppImage:** `./build-linux.sh` (lub `python3 build.py --target appimage`)
+- **Windows EXE (na Windowsie):** `build-windows.bat` (lub `python build.py --target exe`)
+- **Windows EXE (z Linuxa przez Wine):** `bash build-windows.sh`
+- **Archiwum źródłowe GPL:** `python3 build.py --target source`
+
+Instrukcja automatycznego budowania i publikowania wydań przez GitHub Actions znajduje się w [RELEASING.pl.md](RELEASING.pl.md).
+
+## Testy i kontrola jakości
+
+```bash
+# Szybka kontrola kompletności tłumaczeń (< 1 s)
+python3 scripts/check_i18n.py
+
+# Pełny zestaw testów jednostkowych
+QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests -p "test_*.py" -q
+
+# Kontrola zgodności licencji i SBOM
+python3 scripts/check_licenses.py
+```
+
+## Licencja
+
+Kod źródłowy TileSet Map Maker jest udostępniany na licencji **GNU General Public License v2.0 or later (`GPL-2.0-or-later`)**. Zobacz [LICENSE](LICENSE) (wiążący tekst angielski), [LICENSE.pl.md](LICENSE.pl.md) (niewiążące polskie objaśnienie) oraz [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
