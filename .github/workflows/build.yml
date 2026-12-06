@@ -91,6 +91,7 @@ jobs:
           grep -q "/LICENSE$" <<< "$TAR_LIST"
           grep -q "/THIRD_PARTY_NOTICES.md$" <<< "$TAR_LIST"
           grep -q "/AUTHORS.md$" <<< "$TAR_LIST"
+          cp LICENSE THIRD_PARTY_NOTICES.md AUTHORS.md dist/
           ls -lh "$SRC_TAR"
 
       - name: Upload GPL source artifact
@@ -100,9 +101,9 @@ jobs:
           name: TileSetMapMaker-Source
           path: |
             dist/TileSetMapMaker-${{ steps.meta.outputs.version }}-src.tar.gz
-            LICENSE
-            THIRD_PARTY_NOTICES.md
-            AUTHORS.md
+            dist/LICENSE
+            dist/THIRD_PARTY_NOTICES.md
+            dist/AUTHORS.md
           if-no-files-found: error
           retention-days: 30
 
