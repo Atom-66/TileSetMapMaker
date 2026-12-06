@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Atom-66
 from typing import Optional
 from PyQt6.QtCore import Qt, QRectF, QPointF
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QApplication
-from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QMouseEvent
+from PyQt6.QtWidgets import QWidget, QApplication
+from PyQt6.QtGui import QPainter, QColor, QPen, QMouseEvent
 
 from ..models.project import Project
 from ..core.render_engine import RenderEngine, RenderOptions

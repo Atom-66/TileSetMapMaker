@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 from typing import Optional, List, Dict, Any
-from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtGui import QColor
 from PyQt6.QtCore import Qt
 
 from ..models.project import Project
@@ -264,7 +264,7 @@ class ProjectIO:
 
             return qimg.save(file_path, "PNG")
         except Exception as e:
-            print(f"Błąd eksportu PNG: {e}")
+            logging.getLogger("tileset_map_maker.project_io").error("PNG export error: %s", e)
             return False
 
     @staticmethod

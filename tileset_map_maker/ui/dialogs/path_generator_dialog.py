@@ -1,48 +1,38 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
-import os
 import logging
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Any, Tuple
 
-from PyQt6.QtCore import Qt, pyqtSignal, QSize, QRect, QPoint
+from PyQt6.QtCore import Qt, pyqtSignal, QRect
 from PyQt6.QtWidgets import (
     QDialog,
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
-    QGridLayout,
     QFormLayout,
     QLabel,
     QLineEdit,
     QPushButton,
-    QToolButton,
     QComboBox,
     QMessageBox,
     QGroupBox,
     QSplitter,
     QScrollArea,
-    QDialogButtonBox,
-    QFrame,
     QTableWidget,
-    QTableWidgetItem,
     QSpinBox,
     QDoubleSpinBox,
 )
-from PyQt6.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QImage, QMouseEvent, QIcon
+from PyQt6.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QMouseEvent, QIcon
 
-from ...models.asset import Asset, AssetType, SelectedSubTile
+from ...models.asset import Asset, AssetType
 from ...core.asset_manager import AssetManager
 from ...core.autotile_engine import AutoTileEngine
 from ...core.rpg_autotile import (
     RPGAutotile,
-    AutotileFormat,
     CustomPathVariant,
-    SelectedAutotile,
     VARIANT_ROLES,
     extract_packed_tileset_image,
-    synthesize_from_single_tile,
     synthesize_from_tileset_context,
-    create_rpg_autotile_from_tile,
 )
 from ...core.paths import ConnectionRuleEngine
 from ..icons import IconFactory
@@ -271,32 +261,6 @@ class TilesetSheetCanvas(QWidget):
                 Qt.AlignmentFlag.AlignCenter,
                 tr("path_gen.sheet_empty"),
             )
-
-
-# ==============================================================================
-# LEGACY COMPATIBILITY PREVIEW WIDGET
-# ==============================================================================
-class PathPreviewWidget(AutoTileSandboxWidget):
-    """
-    Renders live sample layouts and interactive sandbox testing for configured paths.
-    Maintained for unit test backward compatibility.
-    """
-    def __init__(
-        self,
-        ruleset: Optional[Any] = None,
-        asset_manager: Optional[AssetManager] = None,
-        parent: Optional[QWidget] = None,
-    ):
-        super().__init__(
-            asset_manager=asset_manager,
-            cols=10,
-            rows=8,
-            tile_size=32,
-            parent=parent,
-        )
-
-    def _draw_role_or_missing(self, painter: QPainter, role: str, x: int, y: int, size: int) -> None:
-        pass
 
 
 # ==============================================================================
@@ -1263,25 +1227,3 @@ class PathGeneratorDialog(QDialog):
             parent_w = parent_w.parent()
 
         self.accept()
-
-    # --------------------------------------------------------------------------
-    # BACKWARD COMPATIBILITY HELPERS
-    # --------------------------------------------------------------------------
-    def _create_subtile_thumbnail(self, tile: Any, size: int = 32) -> QPixmap:
-        """Helper for legacy unit tests."""
-        if hasattr(tile, "asset_id"):
-            aid = tile.asset_id
-            sx, sy, sw, sh = tile.sub_x, tile.sub_y, tile.sub_w, tile.sub_h
-        elif isinstance(tile, (tuple, list)) and len(tile) >= 5:
-            aid, sx, sy, sw, sh = tile[:5]
-        else:
-            pm = QPixmap(size, size)
-            pm.fill(QColor("#2563eb"))
-            return pm
-
-        pix = self.asset_manager.get_pixmap(aid) if self.asset_manager else None
-        if pix and not pix.isNull():
-            return pix.copy(sx, sy, sw, sh).scaled(size, size)
-        pm = QPixmap(size, size)
-        pm.fill(QColor("#2563eb"))
-        return pm

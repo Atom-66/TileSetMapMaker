@@ -2,7 +2,6 @@
 # Copyright (C) 2026 Atom-66
 import math
 import os
-from typing import Optional
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (

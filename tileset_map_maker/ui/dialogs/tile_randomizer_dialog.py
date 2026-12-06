@@ -15,10 +15,9 @@ from PyQt6.QtWidgets import (
     QDoubleSpinBox,
     QToolButton,
     QMessageBox,
-    QLineEdit,
     QGroupBox,
 )
-from PyQt6.QtGui import QPixmap, QImage, QPainter, QColor
+from PyQt6.QtGui import QPixmap
 
 from ...models.brush_preset import BrushSettings, TileVariant
 from ...models.asset import SelectedSubTile

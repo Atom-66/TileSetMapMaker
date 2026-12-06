@@ -9,7 +9,6 @@ from PyQt6.QtWidgets import (
     QWidget,
     QHBoxLayout,
     QVBoxLayout,
-    QToolBar,
     QDockWidget,
     QTabWidget,
     QStatusBar,
@@ -19,7 +18,7 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QApplication,
 )
-from PyQt6.QtGui import QAction, QKeySequence, QIcon, QKeyEvent, QColor
+from PyQt6.QtGui import QAction, QKeySequence, QKeyEvent, QColor
 
 from ..models.project import Project
 from ..models.asset import Asset, AssetType, SelectedSubTile

@@ -2,7 +2,6 @@
 # Copyright (C) 2026 Atom-66
 import os
 from typing import Optional, Tuple
-from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QDialog,
     QVBoxLayout,
@@ -12,9 +11,8 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QGroupBox,
     QFormLayout,
-    QDialogButtonBox,
 )
-from PyQt6.QtGui import QImage, QColor
+from PyQt6.QtGui import QImage
 from ..icons import IconFactory
 from ...core.localization import tr
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
 import os
-from typing import Optional, List
+from typing import Optional
 from PyQt6.QtWidgets import (
     QDialog,
     QVBoxLayout,

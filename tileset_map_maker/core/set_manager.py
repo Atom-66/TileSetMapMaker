@@ -2,9 +2,12 @@
 # Copyright (C) 2026 Atom-66
 import os
 import json
-from typing import Dict, List, Optional, Any
+import logging
+from typing import Dict, List, Optional
 from PyQt6.QtCore import QObject, pyqtSignal
 from ..models.asset_set import AssetSet
+
+logger = logging.getLogger("tileset_map_maker.set_manager")
 
 
 class SetManager(QObject):
@@ -55,7 +58,7 @@ class SetManager(QObject):
             with open(self.storage_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
         except Exception as e:
-            print(f"Błąd zapisu zestawów: {e}")
+            logger.error("Failed to save asset sets: %s", e)
 
     def load_from_disk(self) -> None:
         if not os.path.exists(self.storage_path):
@@ -71,4 +74,4 @@ class SetManager(QObject):
                 self.active_set_id = next(iter(self.sets.keys()))
             self.sets_changed.emit()
         except Exception as e:
-            print(f"Błąd odczytu zestawów: {e}")
+            logger.error("Failed to load asset sets: %s", e)

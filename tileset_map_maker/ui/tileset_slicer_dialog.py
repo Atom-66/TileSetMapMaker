@@ -9,11 +9,9 @@ from PyQt6.QtWidgets import (
     QLabel,
     QSpinBox,
     QPushButton,
-    QScrollArea,
     QWidget,
     QGroupBox,
     QFormLayout,
-    QSlider,
 )
 from PyQt6.QtGui import (
     QPainter,

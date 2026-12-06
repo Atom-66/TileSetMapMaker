@@ -5,22 +5,24 @@ import uuid
 from enum import Enum
 from typing import Dict, List, Optional, Tuple, Any
 
-from PyQt6.QtCore import Qt, QRect, QRectF
+from PyQt6.QtCore import Qt, QRect
 from PyQt6.QtGui import QImage, QPixmap, QPainter, QColor
 
 from ..models.autotile import (
-    MASK_N, MASK_NE, MASK_E, MASK_SE, MASK_S, MASK_SW, MASK_W, MASK_NW,
-    CARDINAL_MASK, DIAGONAL_MASK,
+    MASK_N,
+    MASK_NE,
+    MASK_E,
+    MASK_SE,
+    MASK_S,
+    MASK_SW,
+    MASK_W,
+    MASK_NW,
     canonicalize_blob_mask,
     deterministic_cell_hash,
 )
 from .paths.models import (
-    EDGE_DIRECTIONS,
-    OPPOSITE_EDGE,
     VARIANT_ROLES,
-    EdgeSignature,
     CustomPathVariant,
-    PathVariant,
 )
 
 
@@ -1054,36 +1056,6 @@ def _pixel_dist_from_rgb(pixel: int, ref_r: int, ref_g: int, ref_b: int) -> floa
     g = (pixel >> 8) & 0xFF
     b = pixel & 0xFF
     return (abs(r - ref_r) + abs(g - ref_g) + abs(b - ref_b)) / (3.0 * 255.0)
-
-
-def _avg_opaque_rgb(img: QImage) -> Tuple[int, int, int]:
-    r_sum = g_sum = b_sum = count = 0
-    for y in range(img.height()):
-        for x in range(img.width()):
-            p = img.pixel(x, y)
-            if ((p >> 24) & 0xFF) > 20:
-                r_sum += (p >> 16) & 0xFF
-                g_sum += (p >> 8) & 0xFF
-                b_sum += p & 0xFF
-                count += 1
-    if count == 0:
-        return (128, 128, 128)
-    return (r_sum // count, g_sum // count, b_sum // count)
-
-
-def _measure_rim_thickness(
-    strip: QImage, cr: int, cg: int, cb: int, axis: str, from_start: bool, thresh: float
-) -> int:
-    """
-    Measures how many pixels from the outer border of an edge tile belong to the
-    outer rim material (before reaching the inner center material).
-    """
-    return _measure_outer_rim(
-        strip,
-        lambda px: _pixel_dist_from_rgb(px, cr, cg, cb) > thresh,
-        axis,
-        from_start,
-    )
 
 
 def _rgba_dist(p1: int, p2: int) -> float:

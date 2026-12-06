@@ -217,10 +217,6 @@ class PropertiesPanel(QWidget):
         self.project = project
         self.refresh()
 
-    def set_asset_manager(self, asset_manager: AssetManager) -> None:
-        self.asset_manager = asset_manager
-        self.refresh()
-
     def set_selected_item(self, item: Any) -> None:
         self.selected_item = item
         self.refresh()

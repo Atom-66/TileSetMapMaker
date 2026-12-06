@@ -6,7 +6,6 @@ from PyQt6.QtWidgets import (
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
-    QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
     QLabel,
@@ -17,7 +16,7 @@ from PyQt6.QtWidgets import (
     QMenu,
     QComboBox,
 )
-from PyQt6.QtGui import QColor, QIcon
+from PyQt6.QtGui import QIcon
 
 from ..models.project import Project
 from ..core.localization import tr, get_localization

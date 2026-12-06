@@ -13,10 +13,9 @@ from ..models.autotile import (
     MASK_SW,
     MASK_W,
     MASK_NW,
-    CARDINAL_MASK,
 )
-from .rpg_autotile import RPGAutotile, SelectedAutotile
-from .paths import TileAnalyzer, ConnectionRuleEngine, PathSolver, PathMapRenderer
+from .rpg_autotile import RPGAutotile
+from .paths import TileAnalyzer, PathSolver, PathMapRenderer
 
 logger = logging.getLogger("AutoTileEngine")
 

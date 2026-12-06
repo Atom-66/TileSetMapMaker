@@ -4,7 +4,7 @@ import sys
 import os
 from typing import Sequence, Optional
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import Qt, QSettings
+from PyQt6.QtCore import QSettings
 
 from .ui.main_window import MainWindow
 from .ui.styles import apply_application_theme

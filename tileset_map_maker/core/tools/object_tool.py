@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
 import math
-from typing import List, Optional, Tuple
+from typing import List, Optional
 from PyQt6.QtCore import QPointF, QRectF
 from .base import BaseTool, ToolContext
-from ...models.layer import MapItem, Layer, ItemType
+from ...models.layer import MapItem, Layer
 from ..history import Command
 
 

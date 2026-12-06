@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
-import copy
 import json
 import logging
 from dataclasses import dataclass, field
@@ -10,7 +9,6 @@ from typing import Dict, List, Optional, Any, Tuple
 from PyQt6.QtCore import Qt, QObject, pyqtSignal, QSize, QPoint, QRect, QEvent, QMimeData
 from PyQt6.QtGui import (
     QAction,
-    QIcon,
     QDrag,
     QPainter,
     QColor,
@@ -199,17 +197,6 @@ class ToolbarCategoryWidget(QWidget):
     def add_item_widget(self, item_id: str, widget: QWidget) -> None:
         self.item_widgets[item_id] = widget
         self.layout_box.addWidget(widget)
-
-    def remove_item_widget(self, item_id: str) -> Optional[QWidget]:
-        w = self.item_widgets.pop(item_id, None)
-        if w:
-            self.layout_box.removeWidget(w)
-        return w
-
-    def clear_widgets(self) -> None:
-        for w in list(self.item_widgets.values()):
-            self.layout_box.removeWidget(w)
-        self.item_widgets.clear()
 
 
 class CategoryGripWidget(QWidget):

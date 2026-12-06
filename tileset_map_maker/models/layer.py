@@ -11,13 +11,6 @@ class ItemType(str, Enum):
     OBJECT = "object"
 
 
-class ObjectPropertyType(str, Enum):
-    STRING = "string"
-    INTEGER = "integer"
-    FLOAT = "float"
-    BOOLEAN = "boolean"
-
-
 class CollisionShape(str, Enum):
     RECTANGLE = "rectangle"
     ELLIPSE = "ellipse"

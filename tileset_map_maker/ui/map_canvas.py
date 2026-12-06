@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
-from typing import Optional, List, Tuple, Any
-from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, QPoint, pyqtSignal
+from typing import Optional, Tuple, Any
+from PyQt6.QtCore import Qt, QRectF, QPointF, QPoint, pyqtSignal
 from PyQt6.QtWidgets import QWidget, QApplication, QMenu
 from PyQt6.QtGui import (
     QPainter,
@@ -20,7 +20,7 @@ from PyQt6.QtGui import (
 )
 
 from ..models.project import Project
-from ..models.layer import MapItem, Layer
+from ..models.layer import Layer
 from ..core.render_engine import RenderEngine, RenderOptions
 from ..core.asset_manager import AssetManager
 from ..core.history import HistoryManager

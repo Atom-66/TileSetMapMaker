@@ -21,7 +21,6 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QApplication,
 )
-from PyQt6.QtGui import QColor
 
 from ...core.config_manager import ConfigManager
 from ...core.shortcuts import DEFAULT_SHORTCUTS

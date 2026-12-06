@@ -11,7 +11,6 @@ import ast
 import os
 import re
 import string
-import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, List, Set, Tuple

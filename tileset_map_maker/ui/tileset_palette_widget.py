@@ -38,24 +38,21 @@ from PyQt6.QtGui import (
     QPainter,
     QColor,
     QPen,
-    QBrush,
     QWheelEvent,
     QMouseEvent,
     QKeyEvent,
     QPaintEvent,
-    QKeySequence,
     QIcon,
     QDragEnterEvent,
     QDropEvent,
     QPixmap,
-    QImage,
     QShowEvent,
     QDrag,
     QTransform,
 )
 
 from ..models.asset import Asset, AssetType, TilesetConfig, SelectedSubTile
-from ..models.category import CategoryTree, CategoryNode
+from ..models.category import CategoryNode
 from ..core.asset_manager import AssetManager
 from ..core.config_manager import ConfigManager
 from ..core.rpg_autotile import RPGAutotile, SelectedAutotile
@@ -1346,14 +1343,6 @@ class TilesetPaletteWidget(QWidget):
             self.splitter.addWidget(QWidget())
             main_layout.addWidget(self.splitter)
             self.hide()
-
-    def get_preview_widget(self) -> QWidget:
-        """Returns the top section widget (interactive canvas & preview controls)."""
-        return self.top_widget
-
-    def get_library_widget(self) -> QWidget:
-        """Returns the bottom section widget (tileset library & tree controls)."""
-        return self.bottom_widget
 
     @staticmethod
     def _button_style() -> str:

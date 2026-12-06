@@ -2,9 +2,12 @@
 # Copyright (C) 2026 Atom-66
 import os
 import json
-from typing import Dict, List, Optional, Any
+import logging
+from typing import Dict, Optional
 from PyQt6.QtCore import QObject, pyqtSignal
 from ..models.stamp import StampPreset
+
+logger = logging.getLogger("tileset_map_maker.stamp_manager")
 
 
 class StampManager(QObject):
@@ -53,7 +56,7 @@ class StampManager(QObject):
             with open(self.storage_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
         except Exception as e:
-            print(f"Błąd zapisu stempli: {e}")
+            logger.error("Failed to save stamps: %s", e)
 
     def load_from_disk(self) -> None:
         if not os.path.exists(self.storage_path):
@@ -69,4 +72,4 @@ class StampManager(QObject):
                 self.active_stamp_id = next(iter(self.stamps.keys()))
             self.stamps_changed.emit()
         except Exception as e:
-            print(f"Błąd odczytu stempli: {e}")
+            logger.error("Failed to load stamps: %s", e)

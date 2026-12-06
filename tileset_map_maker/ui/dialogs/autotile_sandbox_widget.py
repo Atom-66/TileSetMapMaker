@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
 import logging
-from typing import Dict, List, Optional, Set, Tuple, Any
-from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, pyqtSignal
+from typing import Optional, Set, Tuple, Any
+from PyQt6.QtCore import Qt, QRect, pyqtSignal
 from PyQt6.QtWidgets import QWidget
-from PyQt6.QtGui import QPainter, QColor, QFont, QPen, QPixmap
+from PyQt6.QtGui import QPainter, QColor, QFont, QPen
 
 from ...core.autotile_engine import AutoTileEngine
 from ...core.asset_manager import AssetManager
@@ -64,9 +64,6 @@ class AutoTileSandboxWidget(QWidget):
         self.update()
         self.coverage_changed.emit()
 
-    def set_tool_mode(self, mode: str) -> None:
-        self.tool_mode = mode
-
     def clear(self) -> None:
         self.active_cells.clear()
         self.update()
@@ -80,39 +77,6 @@ class AutoTileSandboxWidget(QWidget):
         self.active_cells.add((5, 3))
         for c in range(5, 9):
             self.active_cells.add((c, 4))
-        self.update()
-        self.coverage_changed.emit()
-
-    def load_sample_cross(self) -> None:
-        """Loads a 4-way intersection, T-junctions, and endpoints."""
-        self.active_cells.clear()
-        for r in range(1, 7):
-            self.active_cells.add((5, r))
-        for c in range(2, 9):
-            self.active_cells.add((c, 4))
-        self.active_cells.add((2, 5))
-        self.active_cells.add((8, 3))
-        self.update()
-        self.coverage_changed.emit()
-
-    def load_sample_loop(self) -> None:
-        """Loads a closed loop/circle to verify corner transitions."""
-        self.active_cells.clear()
-        for c in range(3, 8):
-            self.active_cells.add((c, 2))
-            self.active_cells.add((c, 5))
-        for r in range(2, 6):
-            self.active_cells.add((3, r))
-            self.active_cells.add((7, r))
-        self.update()
-        self.coverage_changed.emit()
-
-    def load_sample_island(self) -> None:
-        """Loads a filled rectangular island testing corners, borders, and interior fill."""
-        self.active_cells.clear()
-        for c in range(3, 8):
-            for r in range(2, 6):
-                self.active_cells.add((c, r))
         self.update()
         self.coverage_changed.emit()
 
@@ -228,11 +192,3 @@ class AutoTileSandboxWidget(QWidget):
                 Qt.AlignmentFlag.AlignCenter,
                 tr("path_gen.sandbox_draw_prompt"),
             )
-
-    def get_coverage_summary(self) -> Dict[str, Any]:
-        """Returns coverage statistics for the active path in the sandbox."""
-        return {
-            "configured": 47 if self.active_rpg_autotile else 0,
-            "missing": [],
-            "tested": len(self.active_cells),
-        }

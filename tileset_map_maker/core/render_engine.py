@@ -11,13 +11,12 @@ from PyQt6.QtGui import (
     QPixmap,
     QPen,
     QBrush,
-    QTransform,
     QRegion,
     QPainterPath,
 )
 
 from ..models.project import Project
-from ..models.layer import Layer, MapItem, ItemType
+from ..models.layer import Layer, MapItem
 from .asset_manager import AssetManager
 from .performance_metrics import PerformanceMetrics
 

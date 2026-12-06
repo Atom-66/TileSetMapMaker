@@ -9,13 +9,12 @@ from PyQt6.QtWidgets import (
     QSpinBox,
     QToolButton,
     QLineEdit,
-    QComboBox,
     QMessageBox,
     QFrame,
 )
 from ..models.brush_preset import BrushSettings, can_rotate_selection_90
 from ..models.asset import SelectedSubTile
-from .widgets.switch_toggle import SwitchToggle, ToolbarToggleButton
+from .widgets.switch_toggle import ToolbarToggleButton
 from .icons import IconFactory
 from .dialogs.tile_randomizer_dialog import TileRandomizerDialog
 from .dialogs.path_generator_dialog import PathGeneratorDialog
@@ -348,37 +347,6 @@ class BrushOptionsBar(QWidget):
                 background: #18181b;
                 color: #52525b;
                 border-color: #27272a;
-            }
-        """
-
-    def _combo_style(self) -> str:
-        return """
-            QComboBox {
-                background: #27272a;
-                color: #e4e4e7;
-                border: 1px solid #3f3f46;
-                border-radius: 4px;
-                padding: 2px 6px;
-                font-size: 11px;
-            }
-            QComboBox:hover {
-                border-color: #60a5fa;
-            }
-            QComboBox:disabled {
-                background: #18181b;
-                color: #52525b;
-                border-color: #27272a;
-            }
-            QComboBox::drop-down {
-                border: none;
-                width: 16px;
-            }
-            QComboBox QAbstractItemView {
-                background: #27272a;
-                color: #e4e4e7;
-                selection-background-color: #3b82f6;
-                selection-color: #ffffff;
-                border: 1px solid #3f3f46;
             }
         """
 

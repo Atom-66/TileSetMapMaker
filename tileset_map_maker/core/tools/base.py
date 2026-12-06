@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
-from abc import ABC, abstractmethod
+from abc import ABC
 from typing import List, Optional, Tuple, Dict, Any, Set
 from ...models.layer import MapItem, Layer, ItemType
 from ...models.project import Project

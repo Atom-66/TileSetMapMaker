@@ -9,7 +9,7 @@ from PyQt6.QtGui import QPixmap, QImage
 from PyQt6.QtCore import QObject, pyqtSignal, Qt
 
 from ..models.asset import Asset, AssetType, TilesetConfig, SelectedSubTile
-from ..models.category import CategoryTree, CategoryNode
+from ..models.category import CategoryTree
 
 logger = logging.getLogger("AssetManager")
 

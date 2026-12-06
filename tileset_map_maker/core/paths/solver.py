@@ -15,7 +15,7 @@ from ...models.autotile import (
     deterministic_cell_hash,
 )
 from .connection_rules import ConnectionRuleEngine
-from .models import OPPOSITE_EDGE, PathVariant, Placement
+from .models import PathVariant, Placement
 
 
 class PathSolver:
