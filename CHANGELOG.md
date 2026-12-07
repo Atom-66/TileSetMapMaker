@@ -6,7 +6,10 @@ All notable changes to **TileSet Map Maker** are documented in this file.
 
 ## [Unreleased]
 
+## [6.1.1] - 2026-12-07
+
 ### Bug fixes
+- Fixed an application startup crash caused by an unresolved stamp tool type annotation.
 - Improved 2×2 paths by preserving detailed source contours and textures, including dirt, stone, sand, and transparent grass openings. Straight sections and bends no longer repeat the motif's rim as stripes inside the path. Grass end caps now taper around the center of the path. For 3×3 selections with a missing center, the generator reconstructs the interior from the surrounding terrain and preserves the surrounding bands.
 
 ## [6.1.0] - 2026-12-07

@@ -6,7 +6,10 @@ Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w t
 
 ## [Unreleased]
 
+## [6.1.1] - 2026-12-07
+
 ### Poprawki błędów
+- Naprawiono błąd uruchamiania aplikacji spowodowany nierozpoznaną adnotacją typu narzędzia stempla.
 - Poprawiono ścieżki 2×2: zachowują szczegółowy obrys i fakturę oryginału, także dla ziemi, kamienia, piasku i przezroczystych otworów w trawie. Proste odcinki i zakręty nie powtarzają już obwódki motywu jako pasów wewnątrz ścieżki. Zakończenia trawy zwężają się teraz wokół środka ścieżki. Przy brakującym środku zaznaczenia 3×3 generator odtwarza wnętrze z otaczającego terenu i zachowuje sąsiednie warstwy.
 
 ## [6.1.0] - 2026-12-07

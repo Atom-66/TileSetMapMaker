@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from typing import Optional, get_type_hints
 
 from PIL import Image
 from PyQt6.QtWidgets import QApplication
@@ -22,6 +23,10 @@ ROOT = os.path.dirname(os.path.dirname(__file__))
 
 
 class TestPhase10Release(unittest.TestCase):
+    def test_stamp_paint_item_type_annotation_is_resolvable(self):
+        hints = get_type_hints(MainWindow._get_current_stamp_paint_item)
+        self.assertEqual(hints["return"], Optional[MapItem])
+
     def test_smoke_test_starts_without_network_or_assets(self):
         environment = dict(os.environ)
         environment.update(

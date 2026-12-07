@@ -23,6 +23,7 @@ from PyQt6.QtGui import QAction, QKeySequence, QKeyEvent, QColor
 
 from ..models.project import Project
 from ..models.asset import Asset, AssetType, SelectedSubTile
+from ..models.layer import ItemType, MapItem
 from ..core.asset_manager import AssetManager
 from ..core.config_manager import ConfigManager
 from ..core.render_engine import RenderEngine
@@ -1710,8 +1711,7 @@ class MainWindow(QMainWindow):
             self.canvas.tool_context.selected_object_ids.clear()
             self.canvas.update()
 
-    def _get_current_stamp_paint_item(self) -> Optional[Any]:
-        from ..models.layer import ItemType, MapItem
+    def _get_current_stamp_paint_item(self) -> Optional[MapItem]:
         sel = self.canvas.tool_context.selected_asset
         if isinstance(sel, SelectedSubTile):
             return MapItem(
