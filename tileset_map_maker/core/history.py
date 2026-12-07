@@ -216,6 +216,55 @@ class LayerClearCommand(Command):
         self.project.is_modified = True
 
 
+class StampPlacementCommand(Command):
+    """
+    Atomic multi-layer Undo/Redo command for stamp placement (single or continuous stroke).
+    Handles tile mutations across any number of layers plus any newly created layers
+    as ONE single history operation.
+    """
+
+    def __init__(
+        self,
+        project: Project,
+        layer_changes: Dict[str, Dict[Tuple[int, int], Tuple[Optional[MapItem], Optional[MapItem]]]],
+        created_layers: Optional[List[Tuple[int, Layer]]] = None,
+        description: str = "Użycie stempla",
+    ):
+        super().__init__(description)
+        self.project = project
+        # layer_id -> {(col, row): (old_item, new_item)}
+        self.layer_changes = layer_changes
+        # List of (insert_index, Layer) created during approved stamp placement
+        self.created_layers: List[Tuple[int, Layer]] = list(created_layers) if created_layers else []
+
+    def execute(self) -> None:
+        active_map = self.project.get_active_map()
+        for insert_idx, layer in self.created_layers:
+            if active_map.get_layer(layer.id) is None:
+                idx = max(0, min(insert_idx, len(active_map.layers)))
+                active_map.layers.insert(idx, layer)
+        for layer_id, changes in self.layer_changes.items():
+            layer = self.project.get_layer(layer_id)
+            if not layer:
+                continue
+            for (c, r), (_old_item, new_item) in changes.items():
+                layer.set_tile(c, r, new_item.clone() if new_item else None)
+        self.project.is_modified = True
+
+    def undo(self) -> None:
+        active_map = self.project.get_active_map()
+        for layer_id, changes in self.layer_changes.items():
+            layer = self.project.get_layer(layer_id)
+            if not layer:
+                continue
+            for (c, r), (old_item, _new_item) in changes.items():
+                layer.set_tile(c, r, old_item.clone() if old_item else None)
+        for _insert_idx, layer in reversed(self.created_layers):
+            if active_map.get_layer(layer.id) is not None and len(active_map.layers) > 1:
+                active_map.remove_layer(layer.id)
+        self.project.is_modified = True
+
+
 class HistoryManager(QObject):
     """Manages undo/redo history stacks."""
     history_changed = pyqtSignal(bool, bool, str, str)  # can_undo, can_redo, undo_desc, redo_desc

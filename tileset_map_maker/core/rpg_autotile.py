@@ -125,38 +125,40 @@ def mask_to_quadrant_states(mask: int) -> Tuple[int, int, int, int]:
 # Sub-tile coordinates (hx, hy) in half-tile grid units (H = T // 2):
 
 # RPG Maker VX / VX Ace / MV / MZ (2x3 tiles = 4x6 half-tiles):
+# Official FLOOR_AUTOTILE_TABLE mapping so adjacent edges, inner corners, outer corners,
+# and interior quadrants connect seamlessly with pixel-exact continuity.
 SUBTILES_VX_ACE: Dict[int, Dict[int, Tuple[int, int]]] = {
     # Quadrant 0: TL
     0: {
         QUAD_OUTER_CORNER: (0, 2),
-        QUAD_EDGE_H:       (1, 2),
-        QUAD_EDGE_V:       (0, 3),
+        QUAD_EDGE_H:       (2, 2),
+        QUAD_EDGE_V:       (0, 4),
         QUAD_INNER_CORNER: (2, 0),
-        QUAD_CENTER:       (1, 3),
+        QUAD_CENTER:       (2, 4),
     },
     # Quadrant 1: TR
     1: {
         QUAD_OUTER_CORNER: (3, 2),
-        QUAD_EDGE_H:       (2, 2),
-        QUAD_EDGE_V:       (3, 3),
+        QUAD_EDGE_H:       (1, 2),
+        QUAD_EDGE_V:       (3, 4),
         QUAD_INNER_CORNER: (3, 0),
-        QUAD_CENTER:       (2, 3),
+        QUAD_CENTER:       (1, 4),
     },
     # Quadrant 2: BL
     2: {
         QUAD_OUTER_CORNER: (0, 5),
-        QUAD_EDGE_H:       (1, 5),
-        QUAD_EDGE_V:       (0, 4),
+        QUAD_EDGE_H:       (2, 5),
+        QUAD_EDGE_V:       (0, 3),
         QUAD_INNER_CORNER: (2, 1),
-        QUAD_CENTER:       (1, 4),
+        QUAD_CENTER:       (2, 3),
     },
     # Quadrant 3: BR
     3: {
         QUAD_OUTER_CORNER: (3, 5),
-        QUAD_EDGE_H:       (2, 5),
-        QUAD_EDGE_V:       (3, 4),
+        QUAD_EDGE_H:       (1, 5),
+        QUAD_EDGE_V:       (3, 3),
         QUAD_INNER_CORNER: (3, 1),
-        QUAD_CENTER:       (2, 4),
+        QUAD_CENTER:       (1, 3),
     },
 }
 
@@ -923,6 +925,7 @@ def _synthesize_interior_fill_from_ring(
     st: int = 0,
     sb: int = 0,
     target_rim: Optional[int] = None,
+    prefer_inner_boundary: bool = False,
 ) -> QImage:
     """
     Reconstructs a clean, seamless ts x ts interior tile for a 3x3 ring whose
@@ -994,8 +997,12 @@ def _synthesize_interior_fill_from_ring(
         active = [r for r, a in zip(rows, acts) if a >= max_a * 0.25]
         return active if len(active) >= 4 else rows
 
-    top_f = _filter_textured_rows(top_near) if top_near else _filter_textured_rows(top_clean)
-    bot_f = _filter_textured_rows(bot_near) if bot_near else _filter_textured_rows(bot_clean)
+    if prefer_inner_boundary:
+        top_f = top_clean[-4:]
+        bot_f = bot_clean[:4]
+    else:
+        top_f = _filter_textured_rows(top_near) if top_near else _filter_textured_rows(top_clean)
+        bot_f = _filter_textured_rows(bot_near) if bot_near else _filter_textured_rows(bot_clean)
 
     # Pick the single cleanest coherent band (prevents mosaicing disparate sides!)
     if top_f and bot_f:
@@ -1022,7 +1029,7 @@ def _synthesize_interior_fill_from_ring(
     n_b = len(band)
     for y in range(ts):
         cycle = (y // n_b) if n_b > 0 else 0
-        x_shift = ((cycle * ht) % ts) if is_textured else 0
+        x_shift = ((cycle * ht) % ts) if is_textured and not prefer_inner_boundary else 0
         for x in range(ts):
             chosen: Optional[int] = None
             if n_b > 0:
@@ -1305,6 +1312,7 @@ def synthesize_vx_ace_from_3x3(
     tile_size: int = 32,
     companion_2x2: Optional[QImage] = None,
     rim_balance: float = 0.40,
+    preserve_transparent_center: bool = False,
 ) -> QImage:
     """
     Converts a 3x3 tilesheet block into a full RPG Maker VX Ace (2x3 tiles = 4x6 half-tiles)
@@ -1317,6 +1325,7 @@ def synthesize_vx_ace_from_3x3(
     - Texture-continuity check on the center tile: synthesizes a crisp pixel-art interior from the
       arms both when the 3x3 center is transparent AND when an opaque center tile is flat/featureless
       compared to richly textured incoming arms
+      (unless the transparent center is an intentional opening in a 2x2 motif)
     - Whole-intersection inner-corner composition: matches every inner corner against its TRUE
       physically adjacent arm half-tile seam and validates ALL 4 arms (L, R, T, B) + center
       simultaneously via _evaluate_crossroad_coherence so 3 good sides + 1 pinched side is never accepted!
@@ -1327,7 +1336,25 @@ def synthesize_vx_ace_from_3x3(
     ht = ts // 2
     src = patch_3x3.copy()
     mat = _analyze_patch_materials(src, ts)
-    is_inner = mat["is_pure_interior"]
+    empty_center = (
+        not preserve_transparent_center
+        and ts % 2 == 0
+        and mat["center_opaque_ratio"] == 0
+        and not mat["outer_is_transparent"]
+        and all(src.pixel(x, y) >> 24 == 0
+                for y in range(ts, 2 * ts) for x in range(ts, 2 * ts))
+    )
+    if empty_center and (mat["contrast"] < 0.08 or mat["contrast"] >= 0.35):
+        fill = _synthesize_interior_fill_from_ring(
+            src, ts, mat=mat, st=ht, sb=ht, prefer_inner_boundary=True
+        )
+        painter = QPainter(src)
+        painter.drawImage(ts, ts, fill)
+        painter.end()
+        balance = max(0.18, min(0.65, float(rim_balance)))
+        extent = max(1, round(3 * ts / 2 * (1 - balance) / 0.60))
+        return _sweep_path_cap(_scale_path_cap(src, ts, extent), ts)
+    is_inner = (lambda pixel: pixel >> 24 <= 20) if preserve_transparent_center else mat["is_pure_interior"]
     cr, cg, cb = mat["cr"], mat["cg"], mat["cb"]
 
     # Measure full bank/rim depth (outer + intermediate cliff/curb/outline) up to navigable inner surface
@@ -1362,6 +1389,40 @@ def synthesize_vx_ace_from_3x3(
     q_bl = src.copy(sl, 3 * ts - ht - sb, ht, ht)
     q_br = src.copy(3 * ts - ht - sr, 3 * ts - ht - sb, ht, ht)
 
+    if mat["outer_is_transparent"] and mat["center_opaque_ratio"] >= 0.99:
+        def center_end(
+            first: QImage, second: QImage, vertical: bool = False
+        ) -> Tuple[QImage, QImage]:
+            cap = QImage(ts if vertical else ht, ht if vertical else ts, QImage.Format.Format_ARGB32)
+            cap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(cap)
+            painter.drawImage(0, 0, first)
+            painter.drawImage(ht if vertical else 0, 0 if vertical else ht, second)
+            painter.end()
+            adjusted = QImage(cap.size(), QImage.Format.Format_ARGB32)
+            adjusted.fill(Qt.GlobalColor.transparent)
+            for along in range(ht):
+                visible = [across for across in range(ts)
+                           if (cap.pixel(across, along) if vertical else
+                               cap.pixel(along, across)) >> 24 > 180]
+                offset = round((ts - 1 - min(visible) - max(visible)) / 2) if len(visible) >= 3 else 0
+                if abs(offset) > ht // 2:
+                    offset = 0
+                for across in range(ts):
+                    source = across - offset
+                    if 0 <= source < ts:
+                        if vertical:
+                            adjusted.setPixel(across, along, cap.pixel(source, along))
+                        else:
+                            adjusted.setPixel(along, across, cap.pixel(along, source))
+            second_x, second_y = (ht, 0) if vertical else (0, ht)
+            return adjusted.copy(0, 0, ht, ht), adjusted.copy(second_x, second_y, ht, ht)
+
+        q_tl, q_bl = center_end(q_tl, q_bl)
+        q_tr, q_br = center_end(q_tr, q_br)
+        q_tl, q_tr = center_end(q_tl, q_tr, vertical=True)
+        q_bl, q_br = center_end(q_bl, q_br, vertical=True)
+
     # Align periodic symmetric edge strips so neither seam boundary lands on a deep tuft pinch
     dx_h = _choose_balanced_strip_phase(top_tile, bot_tile, is_inner, "h", st, sb, ts)
     dy_v = _choose_balanced_strip_phase(left_tile, right_tile, is_inner, "v", sl, sr, ts)
@@ -1384,7 +1445,9 @@ def synthesize_vx_ace_from_3x3(
         _tile_texture_activity(q_top_l, cr, cg, cb, 0, min(ht - 1, target_bank), ht, max(1, ht - target_bank)),
         _tile_texture_activity(q_bot_l, cr, cg, cb, 0, 0, ht, max(1, ht - target_bank)),
     )
-    need_synth_center = (c_alpha < 0.999) or (c_act < 0.010 and arm_inner_act > 0.020)
+    need_synth_center = not preserve_transparent_center and (
+        (c_alpha < 0.999) or (c_act < 0.010 and arm_inner_act > 0.020)
+    )
     if need_synth_center:
         filled = _synthesize_interior_fill_from_ring(
             src, ts, mat=mat, st=st, sb=sb, target_rim=target_bank
@@ -1410,25 +1473,25 @@ def synthesize_vx_ace_from_3x3(
     p.drawImage(0, ht, q_bl)
     p.drawImage(ht, ht, q_br)
 
-    # Row 2-5 (cols 0..3): Outer 2x2 perimeter + center
+    # Row 2-5 (cols 0..3): Official RPG Maker VX Ace 2x2 perimeter + center layout
     p.drawImage(0, 2 * ht, q_tl)
-    p.drawImage(ht, 2 * ht, q_top_l)
-    p.drawImage(2 * ht, 2 * ht, q_top_r)
+    p.drawImage(ht, 2 * ht, q_top_r)
+    p.drawImage(2 * ht, 2 * ht, q_top_l)
     p.drawImage(3 * ht, 2 * ht, q_tr)
 
-    p.drawImage(0, 3 * ht, q_left_t)
-    p.drawImage(ht, 3 * ht, center_tile, 0, 0, ht, ht)
-    p.drawImage(2 * ht, 3 * ht, center_tile, ht, 0, ht, ht)
-    p.drawImage(3 * ht, 3 * ht, q_right_t)
+    p.drawImage(0, 3 * ht, q_left_b)
+    p.drawImage(ht, 3 * ht, center_tile, ht, ht, ht, ht)
+    p.drawImage(2 * ht, 3 * ht, center_tile, 0, ht, ht, ht)
+    p.drawImage(3 * ht, 3 * ht, q_right_b)
 
-    p.drawImage(0, 4 * ht, q_left_b)
-    p.drawImage(ht, 4 * ht, center_tile, 0, ht, ht, ht)
-    p.drawImage(2 * ht, 4 * ht, center_tile, ht, ht, ht, ht)
-    p.drawImage(3 * ht, 4 * ht, q_right_b)
+    p.drawImage(0, 4 * ht, q_left_t)
+    p.drawImage(ht, 4 * ht, center_tile, ht, 0, ht, ht)
+    p.drawImage(2 * ht, 4 * ht, center_tile, 0, 0, ht, ht)
+    p.drawImage(3 * ht, 4 * ht, q_right_t)
 
     p.drawImage(0, 5 * ht, q_bl)
-    p.drawImage(ht, 5 * ht, q_bot_l)
-    p.drawImage(2 * ht, 5 * ht, q_bot_r)
+    p.drawImage(ht, 5 * ht, q_bot_r)
+    p.drawImage(2 * ht, 5 * ht, q_bot_l)
     p.drawImage(3 * ht, 5 * ht, q_br)
     p.end()
 
@@ -1615,6 +1678,29 @@ def _is_closed_2x2_patch(patch_2x2: QImage, ts: int) -> Tuple[bool, Tuple[int, i
     Returns (is_closed_tight_patch, (ix0, ix1, iy0, iy1)) of the central interior span.
     """
     ht = ts // 2
+    if all(patch_2x2.pixel(ts + dx, ts + dy) >> 24 <= 20
+           for dy in range(-2, 2) for dx in range(-2, 2)):
+        if all(patch_2x2.pixel(ts + dx, ts + dy) >> 24 <= 20
+               for dx in (-ht, ht - 1) for dy in (-ht, ht - 1)):
+            return False, (ht, 3 * ht - 1, ht, 3 * ht - 1)
+        opaque_border = sum(
+            patch_2x2.pixel(x, y) >> 24 > 180
+            for k in range(2 * ts)
+            for x, y in ((k, 0), (k, 2 * ts - 1), (0, k), (2 * ts - 1, k))
+        )
+        if opaque_border < 4 * ts:
+            return False, (ht, 3 * ht - 1, ht, 3 * ht - 1)
+        ix0 = ix1 = iy0 = iy1 = ts
+        while ix0 > 0 and patch_2x2.pixel(ix0 - 1, ts) >> 24 <= 20:
+            ix0 -= 1
+        while ix1 < 2 * ts - 1 and patch_2x2.pixel(ix1 + 1, ts) >> 24 <= 20:
+            ix1 += 1
+        while iy0 > 0 and patch_2x2.pixel(ts, iy0 - 1) >> 24 <= 20:
+            iy0 -= 1
+        while iy1 < 2 * ts - 1 and patch_2x2.pixel(ts, iy1 + 1) >> 24 <= 20:
+            iy1 += 1
+        is_tight = (ix0 > ht - 2) or (ix1 < 3 * ht + 1) or (iy0 > ht - 2) or (iy1 < 3 * ht + 1)
+        return (is_tight and ix1 - ix0 >= 6 and iy1 - iy0 >= 6), (ix0, ix1, iy0, iy1)
     inner_px = [
         patch_2x2.pixel(ts + dx, ts + dy)
         for dy in range(-3, 3)
@@ -1678,6 +1764,179 @@ def _is_closed_2x2_patch(patch_2x2: QImage, ts: int) -> Tuple[bool, Tuple[int, i
     return (is_tight and has_valid_core), (ix0, ix1, iy0, iy1)
 
 
+def _has_detailed_2x2_contour(patch: QImage, ts: int) -> bool:
+    """Detect pixel-scale irregularities that would be lost by downscaling."""
+    center = [
+        patch.pixel(x, y)
+        for y in range(ts - 3, ts + 3)
+        for x in range(ts - 3, ts + 3)
+        if patch.pixel(x, y) >> 24 > 180
+    ]
+    if not center:
+        return False
+    core = QColor(*_median_rgb(center)).rgba()
+    radius = max(2, 5 * ts // 16)
+    curvature = 0
+    samples = 0
+    for horizontal in (True, False):
+        for direction in (-1, 1):
+            depths = []
+            for along in range(ts - radius, ts + radius):
+                depth = 0
+                for step in range(1, ts):
+                    x = along if horizontal else ts + direction * step
+                    y = ts + direction * step if horizontal else along
+                    if _rgba_dist(patch.pixel(x, y), core) > 0.12:
+                        break
+                    depth = step
+                depths.append(depth)
+            for i in range(1, len(depths) - 1):
+                curvature += abs(depths[i - 1] - 2 * depths[i] + depths[i + 1])
+                samples += 1
+    return samples > 0 and curvature / samples > 2.5 * max(1.0, ts / 32.0)
+
+
+def _sweep_path_cap(cap: QImage, ts: int) -> QImage:
+    """Extend a complete, tile-sized motif into connected path quadrants."""
+    from math import hypot, pi, sin
+
+    half = ts // 2
+    result = QImage(2 * ts, 3 * ts, QImage.Format.Format_ARGB32)
+    result.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(result)
+    painter.drawImage(0, 0, cap)
+    painter.end()
+    # Keep the sampled chord within the central material, including transparent openings.
+    core = cap.pixel(half - 1, half - 1)
+
+    def chord_span(horizontal: bool) -> int:
+        limit = max(2, half // 4)
+        for step in range(1, limit + 1):
+            for sign in (-1, 1):
+                x = half - 1 + sign * step if horizontal else half - 1
+                y = half - 1 if horizontal else half - 1 + sign * step
+                if _rgba_dist(cap.pixel(x, y), core) > 0.22:
+                    return step - 1
+        return limit
+
+    span_x, span_y = chord_span(True), chord_span(False)
+
+    def tangent(i: int, span: int) -> int:
+        position = i if i < half else ts - 1 - i
+        direction = 1 if i < half else -1
+        return half - 1 - direction * round(span * sin(pi * position / (half - 1)))
+
+    for quadrant, mapping in SUBTILES_VX_ACE.items():
+        right, bottom = quadrant % 2, quadrant // 2
+        for state, (hx, hy) in mapping.items():
+            for y in range(half):
+                for x in range(half):
+                    u, v = right * half + x, bottom * half + y
+                    sx, sy = u, v
+                    if state == QUAD_EDGE_H:
+                        sx = tangent(u, span_x)
+                    elif state == QUAD_EDGE_V:
+                        sy = tangent(v, span_y)
+                    elif state == QUAD_CENTER:
+                        sx, sy = tangent(u, span_x), tangent(v, span_y)
+                    elif state == QUAD_INNER_CORNER:
+                        dx = ts - 1 - u if right else u
+                        dy = ts - 1 - v if bottom else v
+                        depth = min(half - 1, round(hypot(dx, dy)))
+                        if dx >= dy:
+                            sx = ts - 1 - depth if right else depth
+                            sy = tangent(v, span_y)
+                        else:
+                            sx = tangent(u, span_x)
+                            sy = ts - 1 - depth if bottom else depth
+                    result.setPixel(hx * half + x, hy * half + y, cap.pixel(sx, sy))
+    return result
+
+
+def _scale_path_cap(patch: QImage, ts: int, extent: int) -> QImage:
+    mid = patch.width() // 2
+    if extent == mid:
+        return patch.scaled(ts, ts)
+    last = patch.width() - 1
+    region = QImage(2 * extent, 2 * extent, QImage.Format.Format_ARGB32)
+    for y in range(2 * extent):
+        sy = max(0, min(last, mid - extent + y))
+        for x in range(2 * extent):
+            sx = max(0, min(last, mid - extent + x))
+            region.setPixel(x, y, patch.pixel(sx, sy))
+    return region.scaled(ts, ts)
+
+
+def _has_compact_pixel_detail(patch: QImage, ts: int) -> bool:
+    step = max(1, ts // 32)
+    center = {patch.pixel(ts + x * step, ts + y * step)
+              for y in range(-3, 3) for x in range(-3, 3)}
+    if len(center) > 4:
+        return False
+    half = ts // 2
+    detailed = total = 0
+    for y in range(ts - half, ts + half - 2 * step, 2 * step):
+        for x in range(ts - half, ts + half - 2 * step, 2 * step):
+            colors = {patch.pixel(x + dx * step, y + dy * step)
+                      for dy in range(3) for dx in range(3)}
+            detailed += len(colors) >= 5
+            total += 1
+    return detailed > 0 and detailed * 25 >= total
+
+
+def _centered_path_source(patch: QImage, ts: int, rim_balance: float) -> Optional[QImage]:
+    """Sweep a centered terrain motif along each arm of a blob tile."""
+    mid = patch.width() // 2
+    if patch.width() != patch.height() or ts % 2:
+        return None
+    # Compare against the actual surround, including its alpha channel.
+    def channels(x: int, y: int) -> Tuple[int, int, int, int]:
+        return patch.pixelColor(x, y).getRgb()
+
+    def median(points):
+        samples = [channels(x, y) for x, y in points]
+        return tuple(sorted(values)[len(samples) // 2] for values in zip(*samples))
+
+    core = median((mid + x, mid + y) for x in range(-2, 2) for y in range(-2, 2))
+    last = patch.width() - 1
+    outside = median((x, y) for k in range(0, last + 1, 2)
+                     for x, y in ((k, 0), (k, last), (0, k), (last, k)))
+
+    def distance(a, b):
+        return sum(abs(u - v) for u, v in zip(a, b))
+
+    if distance(core, outside) < 30:
+        return None
+    radii = []
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        for r in range(2, mid):
+            sample = channels(mid + dx * r, mid + dy * r)
+            if distance(sample, outside) < distance(sample, core):
+                radii.append(r)
+                break
+    if len(radii) != 4 or min(radii) < 4:
+        return None
+    # A missing rectangular center tile belongs to the ring-fill workflow.
+    if core[3] == 0 and all(channels(mid + x, mid + y)[3] == 0
+                            for x in (-ts // 2, ts // 2 - 1)
+                            for y in (-ts // 2, ts // 2 - 1)):
+        return None
+
+    # A full-width block already supplies edge strips and interior texture.
+    # Only compact islands need the tangent sweep.
+    diagonal = max(2, round(min(radii) * 0.85))
+    core_corners = [channels(mid + dx, mid + dy) for dx in (-diagonal, diagonal)
+                    for dy in (-diagonal, diagonal)]
+    rectangular_core = all(distance(sample, core) < distance(sample, outside)
+                           for sample in core_corners)
+    if rectangular_core or max(radii) > ts * 0.65:
+        return None
+    balance = max(0.18, min(0.65, float(rim_balance)))
+    default_extent = min(mid, max(2 * sorted(radii)[1], max(radii) + 2))
+    extent = max(1, round(default_extent * (1 - balance) / 0.60))
+    return _sweep_path_cap(_scale_path_cap(patch, ts, extent), ts)
+
+
 def synthesize_vx_ace_from_2x2(
     patch_2x2: QImage, tile_size: int = 32, rim_balance: float = 0.40
 ) -> QImage:
@@ -1692,6 +1951,14 @@ def synthesize_vx_ace_from_2x2(
     """
     ts = max(8, int(tile_size))
     ht = ts // 2
+    is_tight, (ix0, ix1, iy0, iy1) = _is_closed_2x2_patch(patch_2x2, ts)
+    irregular_contour = is_tight and _has_detailed_2x2_contour(patch_2x2, ts)
+    compact_detail = is_tight and not irregular_contour and _has_compact_pixel_detail(patch_2x2, ts)
+    detailed_contour = irregular_contour or compact_detail
+    if not detailed_contour:
+        centered = _centered_path_source(patch_2x2, ts, rim_balance)
+        if centered is not None:
+            return centered
     virtual_3x3 = QImage(3 * ts, 3 * ts, QImage.Format.Format_ARGB32)
     virtual_3x3.fill(QColor(0, 0, 0, 0))
     p = QPainter(virtual_3x3)
@@ -1701,7 +1968,6 @@ def synthesize_vx_ace_from_2x2(
     p.drawImage(0, 2 * ts, patch_2x2, 0, ts, ts, ts)                 # BL
     p.drawImage(2 * ts, 2 * ts, patch_2x2, ts, ts, ts, ts)           # BR
 
-    is_tight, (ix0, ix1, iy0, iy1) = _is_closed_2x2_patch(patch_2x2, ts)
     if is_tight:
         p.end()
         # Use flat middle tangent chord (~55% of radius) for smooth straight edges (zero wavy scallops!)
@@ -1709,6 +1975,11 @@ def synthesize_vx_ace_from_2x2(
         ry_core = max(2, int((iy1 - iy0) * 0.28))
         cx_mid = (ix0 + ix1) // 2
         cy_mid = (iy0 + iy1) // 2
+        if compact_detail:
+            # Sample inside the actual core, not the rim around an asymmetric motif.
+            cx_mid = cy_mid = ts
+            rx_core = max(2, int(min(ts - ix0, ix1 - ts) * 0.45))
+            ry_core = max(2, int(min(ts - iy0, iy1 - ts) * 0.45))
         sx0, sx1 = max(ix0 + 1, cx_mid - rx_core), min(ix1 - 1, cx_mid + rx_core)
         sy0, sy1 = max(iy0 + 1, cy_mid - ry_core), min(iy1 - 1, cy_mid + ry_core)
         sw_span = max(1, sx1 - sx0 + 1)
@@ -1732,7 +2003,37 @@ def synthesize_vx_ace_from_2x2(
             for x in range(ts):
                 src_x = sx0 + _tri_wave(x, sw_span)
                 virtual_3x3.setPixel(ts + x, ts + y, patch_2x2.pixel(src_x, src_y))
-        return synthesize_vx_ace_from_3x3(virtual_3x3, ts, rim_balance=rim_balance)
+        if detailed_contour:
+            # The 3x3 synthesizer interprets balance as bank width, not surface width.
+            rim_balance = 0.8 - max(0.18, min(0.65, float(rim_balance)))
+        result = synthesize_vx_ace_from_3x3(
+            virtual_3x3, ts, rim_balance=rim_balance,
+            preserve_transparent_center=compact_detail and all(
+                patch_2x2.pixel(ts + dx, ts + dy) >> 24 <= 20
+                for dy in range(-2, 2) for dx in range(-2, 2)
+            ),
+        )
+        if compact_detail:
+            # Anchor the arm and inner-corner seams to their adjoining source quadrants.
+            for i in range(ht):
+                result.setPixel(2 * ht, 2 * ht + i, result.pixel(ht - 1, i))
+                result.setPixel(2 * ht - 1, 2 * ht + i, result.pixel(ht - 1, i))
+                result.setPixel(2 * ht, 5 * ht + i, result.pixel(ht - 1, ht + i))
+                result.setPixel(2 * ht - 1, 5 * ht + i, result.pixel(ht - 1, ht + i))
+                result.setPixel(i, 4 * ht, result.pixel(i, ht - 1))
+                result.setPixel(i, 4 * ht - 1, result.pixel(i, ht - 1))
+                result.setPixel(3 * ht + i, 4 * ht, result.pixel(ht + i, ht - 1))
+                result.setPixel(3 * ht + i, 4 * ht - 1, result.pixel(ht + i, ht - 1))
+            for i in range(ht):
+                result.setPixel(2 * ht + i, 0, result.pixel(i, 4 * ht - 1))
+                result.setPixel(3 * ht + i, 0, result.pixel(3 * ht + i, 4 * ht - 1))
+                result.setPixel(2 * ht + i, 2 * ht - 1, result.pixel(i, 4 * ht))
+                result.setPixel(3 * ht + i, 2 * ht - 1, result.pixel(3 * ht + i, 4 * ht))
+                result.setPixel(2 * ht, i, result.pixel(2 * ht - 1, 2 * ht + i))
+                result.setPixel(4 * ht - 1, i, result.pixel(2 * ht, 2 * ht + i))
+                result.setPixel(2 * ht, ht + i, result.pixel(2 * ht - 1, 5 * ht + i))
+                result.setPixel(4 * ht - 1, ht + i, result.pixel(2 * ht, 5 * ht + i))
+        return result
 
     # Standard full-width 2x2 block
     p.drawImage(ts, 0, patch_2x2, ht, 0, ht, ts)
@@ -1783,7 +2084,12 @@ def analyze_tileset_region(
         t10 = sheet.copy((col + 1) * ts, row * ts, ts, ts)
         t01 = sheet.copy(col * ts, (row + 1) * ts, ts, ts)
         cont = (_border_continuity(t00, t10, "right") + _border_continuity(t00, t01, "bottom")) / 2.0
-        if cont < 0.65:
+        enclosed_opening = (
+            sheet.pixelColor((col + 1) * ts, (row + 1) * ts).alpha() < 20
+            and all(sheet.pixelColor(col * ts + x, row * ts + y).alpha() > 180
+                    for x in (0, 2 * ts - 1) for y in (0, 2 * ts - 1))
+        )
+        if cont < 0.65 and not enclosed_opening:
             representative_col, representative_row = max(
                 (
                     (col + dc, row + dr)
@@ -1886,6 +2192,133 @@ def analyze_tileset_region(
         "continuity": 0.0,
         "summary": "Pojedynczy kafelek (synteza krawędzi i narożników)",
     }
+
+
+def _vx_center_overhangs(source: QImage, ts: int):
+    """Group flat-floor intrusions by the wall they continue from."""
+    half = ts // 2
+    if half < 4 or ts % 2 or (source.width(), source.height()) != (2 * ts, 3 * ts):
+        return {}
+    floor = source.pixel(ts, 2 * ts)
+
+    def is_floor(x, y):
+        pixel = source.pixel(x, y)
+        return pixel == floor or (pixel >> 24 == 0 and floor >> 24 == 0)
+
+    quarter = half // 2
+    if any(not is_floor(x, y) for x in range(ts - quarter, ts + quarter)
+           for y in range(2 * ts - quarter, 2 * ts + quarter)):
+        return {}
+
+    left, top = half, ts + half
+    right, bottom = left + ts - 1, top + ts - 1
+    # Contact length distinguishes a south lip spanning the full width from
+    # a right wall merely touching the end of that lip.
+    contacts = {}
+    for i in range(ts):
+        for x, y, dx, dy, side in (
+            (left + i, top, 0, -1, MASK_N), (left + i, bottom, 0, 1, MASK_S),
+            (left, top + i, -1, 0, MASK_W), (right, top + i, 1, 0, MASK_E),
+        ):
+            if not is_floor(x, y) and not is_floor(x + dx, y + dy):
+                contacts.setdefault((x, y), []).append(side)
+
+    visited = set()
+    groups = {}
+    for seed in contacts:
+        if seed in visited:
+            continue
+        pending = [seed]
+        component = []
+        counts = {}
+        while pending:
+            x, y = pending.pop()
+            if (x, y) in visited or not (left <= x <= right and top <= y <= bottom):
+                continue
+            visited.add((x, y))
+            if is_floor(x, y):
+                continue
+            component.append((x, y))
+            for side in contacts.get((x, y), ()):
+                counts[side] = counts.get(side, 0) + 1
+            pending.extend(((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))
+        # Split connected corner overhangs between their two walls.
+        for x, y in component:
+            distances = {MASK_N: y - top, MASK_S: bottom - y,
+                         MASK_W: x - left, MASK_E: right - x}
+            owner = min(counts, key=lambda side: (distances[side] + 1) / counts[side])
+            groups.setdefault(owner, []).append((x, y))
+    return groups
+
+
+def _clean_vx_pit_inner_corners(source: QImage, ts: int) -> QImage:
+    """Keep the antialiased lip and discard faint marks beyond it on the pit floor."""
+    result = source.copy()
+    half = ts // 2
+    for hx in (2, 3):
+        for hy in (0, 1):
+            xs = range(hx * half, (hx + 1) * half)
+            ys = range(hy * half, (hy + 1) * half)
+            solid = {(x, y) for y in ys for x in xs if source.pixel(x, y) >> 24 >= 128}
+            if not solid:
+                continue
+            # Keep the antialias fringe in any direction around the curved lip.
+            radius = max(1, round(half * 3 / 16))
+            for y in ys:
+                for x in xs:
+                    if (x, y) in solid or source.pixel(x, y) >> 24 == 0:
+                        continue
+                    if not any((xx, yy) in solid
+                               for yy in range(y - radius, y + radius + 1)
+                               for xx in range(x - radius, x + radius + 1)):
+                        result.setPixel(x, y, 0)
+    return result
+
+
+def _join_vx_pit_profiles(source: QImage, ts: int, repeat_x: bool, repeat_y: bool) -> QImage:
+    """Bridge a cut in the translucent inner silhouette, keeping opaque stone intact."""
+    half = ts // 2
+    band = min(3, half // 4)
+    result = source.convertToFormat(QImage.Format.Format_ARGB32)
+    for point, repeat in (
+        (lambda u, d: (u, ts + d), repeat_x),
+        (lambda u, d: (u, 3 * ts - 1 - d), repeat_x),
+        (lambda u, d: (d, ts + u), repeat_y),
+        (lambda u, d: (2 * ts - 1 - d, ts + u), repeat_y),
+    ):
+        # VX places the second half of a repeating strip before the first.
+        # Its cut and the join between map cells are different source pairs.
+        cuts = [(ts - 1, ts)]
+        if repeat:
+            cuts.append((3 * half - 1, half))
+        for left, right in cuts:
+            columns = list(range(left - band + 1, left + 1)) + list(range(right, right + band))
+            start, end = columns[0] - 1, columns[-1] + 1
+            reach = half + band + 1
+            # Work only on the inward-facing lip, past the solid body.
+            peaks = [max((d for d in range(reach) if source.pixel(*point(u, d)) >> 24 >= 128),
+                         default=0) for u in (start, end)]
+            lip = range(max(0, min(peaks) - band), reach)
+            if not any(abs((source.pixel(*point(left, d)) >> 24)
+                           - (source.pixel(*point(right, d)) >> 24)) > 32 for d in lip):
+                continue
+            for d in lip:
+                a, b = (source.pixelColor(*point(u, d)) for u in (start, end))
+                for i, u in enumerate(columns, 1):
+                    pos = point(u, d)
+                    orig = source.pixelColor(*pos)
+                    if orig.alpha() == 255 or a.alpha() == b.alpha() == orig.alpha():
+                        continue
+                    w = len(columns) + 1
+                    wa, wb = (w - i) * a.alpha(), i * b.alpha()
+                    alpha = round((wa + wb) / w)
+                    if not alpha:
+                        result.setPixel(*pos, 0)
+                    else:
+                        rgb = [round((wa * ca + wb * cb) / (wa + wb))
+                               for ca, cb in zip(a.getRgb()[:3], b.getRgb()[:3])]
+                        result.setPixelColor(*pos, QColor(*rgb, alpha))
+    return result
 
 
 def synthesize_from_tileset_context(
@@ -2053,6 +2486,8 @@ class RPGAutotile:
     that is selected with ONE click and automatically adapts to any painted shape.
     """
 
+    ATLAS_SCHEMA_VERSION = 2
+
     def __init__(
         self,
         name: str = "Nowy Autotile",
@@ -2192,6 +2627,8 @@ class RPGAutotile:
         atlas.fill(Qt.GlobalColor.transparent)
         painter = QPainter(atlas)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
 
         # Select sub-tile mapping table
         if self.format == AutotileFormat.VX_ACE_2X3:
@@ -2201,11 +2638,45 @@ class RPGAutotile:
         else:
             sub_map = SUBTILES_SIMPLE_3X3
 
+        selection = (self.source_w_tiles, self.source_h_tiles)
+        native_vx = self.format == AutotileFormat.VX_ACE_2X3 and (
+            self.generation_mode == "block_2x3_vx" or
+            (self.generation_mode == "auto" and (
+                selection == (2, 3) or
+                (selection == (1, 1) and not self.source_asset_id)
+            ))
+        )
+        overhangs = _vx_center_overhangs(src, ts) if native_vx else {}
+        center_sources = {}
+        pit_sources = {}
+        fit_pit_edges = bool(overhangs) and src.pixel(ts, 2 * ts) >> 24 == 0
+        if fit_pit_edges:
+            src = _clean_vx_pit_inner_corners(src, ts)
         # Generate each of the 47 canonical tiles
         for idx, mask in enumerate(CANONICAL_47_MASKS):
             tx = (idx % cols) * ts
             ty = (idx // cols) * ts
             states = mask_to_quadrant_states(mask)
+
+            # Preserve the native edge profile where its wall is exposed.
+            # Suppress the same pixels when a center quadrant tiles open floor.
+            layout = (bool(mask & MASK_W and mask & MASK_E), bool(mask & MASK_N and mask & MASK_S))
+            tile_source = src
+            if fit_pit_edges:
+                if layout not in pit_sources:
+                    fitted = _join_vx_pit_profiles(src, ts, *layout)
+                    pit_sources[layout] = fitted, _vx_center_overhangs(fitted, ts)
+                tile_source, overhangs = pit_sources[layout]
+            hidden = sum(side for side in overhangs if mask & side)
+            key = (layout if fit_pit_edges else None, hidden)
+            if hidden and key not in center_sources:
+                cleaned = tile_source.copy()
+                floor = src.pixel(ts, 2 * ts)
+                for side, points in overhangs.items():
+                    if hidden & side:
+                        for x, y in points:
+                            cleaned.setPixel(x, y, floor)
+                center_sources[key] = cleaned
 
             # Paste 4 quarter-tiles
             quad_offsets = [
@@ -2221,7 +2692,8 @@ class RPGAutotile:
                 src_rect = QRect(hx * ht, hy * ht, ht, ht)
                 dest_x = tx + quad_offsets[q_idx][0]
                 dest_y = ty + quad_offsets[q_idx][1]
-                painter.drawImage(dest_x, dest_y, src, src_rect.x(), src_rect.y(), ht, ht)
+                quarter_source = center_sources.get(key, tile_source) if state == QUAD_CENTER else tile_source
+                painter.drawImage(dest_x, dest_y, quarter_source, src_rect.x(), src_rect.y(), ht, ht)
 
         # Slot 47 (last slot at bottom-right, (7, 5)): Representative / Preview tile!
         # In VX/Ace and XP, top-left 1x1 full tile of source is the designated preview tile!
@@ -2250,7 +2722,7 @@ class RPGAutotile:
         if self._preview_pixmap and not self._preview_pixmap.isNull():
             if size and size != self.tile_size:
                 return self._preview_pixmap.scaled(
-                    size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                    size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation
                 )
             return self._preview_pixmap
 

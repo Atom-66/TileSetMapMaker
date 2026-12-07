@@ -43,21 +43,23 @@ class TestDockingAndLayouts(unittest.TestCase):
 
     def test_02_combine_panels_into_tab_group(self):
         """2. Połączenie dwóch paneli w grupę zakładek (tabifyDockWidget)."""
-        # Combine preview dock and library dock into a tabbed group
-        self.win.tabifyDockWidget(self.win.tileset_preview_dock, self.win.tileset_library_dock)
+        # Stamps dock is tabbed with Tileset Library by default
+        self.assertIn(self.win.stamps_dock, self.win.tabifiedDockWidgets(self.win.tileset_library_dock))
+        # Combine preview dock and minimap dock into a tabbed group
+        self.win.tabifyDockWidget(self.win.tileset_preview_dock, self.win.minimap_dock)
         tabbed_docks = self.win.tabifiedDockWidgets(self.win.tileset_preview_dock)
-        self.assertIn(self.win.tileset_library_dock, tabbed_docks)
+        self.assertIn(self.win.minimap_dock, tabbed_docks)
 
     def test_03_separate_tab_into_individual_panel(self):
         """3. Rozdzielenie zakładki na osobny panel."""
         # First ensure they are tabbed
-        self.win.tabifyDockWidget(self.win.tileset_preview_dock, self.win.tileset_library_dock)
-        self.assertIn(self.win.tileset_library_dock, self.win.tabifiedDockWidgets(self.win.tileset_preview_dock))
+        self.win.tabifyDockWidget(self.win.tileset_preview_dock, self.win.minimap_dock)
+        self.assertIn(self.win.minimap_dock, self.win.tabifiedDockWidgets(self.win.tileset_preview_dock))
 
         # Separate by splitting vertically
-        self.win.splitDockWidget(self.win.tileset_preview_dock, self.win.tileset_library_dock, Qt.Orientation.Vertical)
+        self.win.splitDockWidget(self.win.tileset_preview_dock, self.win.minimap_dock, Qt.Orientation.Vertical)
         tabbed_after = self.win.tabifiedDockWidgets(self.win.tileset_preview_dock)
-        self.assertNotIn(self.win.tileset_library_dock, tabbed_after)
+        self.assertNotIn(self.win.minimap_dock, tabbed_after)
 
     def test_04_reorder_and_raise_tab_groups(self):
         """4. Zmiana kolejności zakładek i uaktywnianie wybranej zakładki."""

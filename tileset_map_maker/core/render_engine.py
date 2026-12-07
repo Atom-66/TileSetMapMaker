@@ -162,6 +162,7 @@ class RenderEngine:
         )
         cache_key = (
             item.asset_id,
+            pixmap.cacheKey(),
             item.source_x,
             item.source_y,
             item.source_w,

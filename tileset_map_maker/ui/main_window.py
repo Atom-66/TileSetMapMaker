@@ -46,8 +46,12 @@ from .map_tab_bar import MapTabBar
 from .properties_panel import PropertiesPanel
 from .history_panel import HistoryPanel
 from .layer_panel import LayerPanel
+from .stamps_panel import StampsLibraryPanel
+from .dialogs.stamp_dialogs import LayerMappingDialog, SaveStampDialog
 from .tool_panel import ToolPanel, CompactToolDockTitleBar
 from .brush_options_bar import BrushOptionsBar
+from .widgets.context_tool_bar import ContextToolBar
+from .widgets.switch_toggle import SwitchToggle
 from .toolbar_manager import ToolbarManager, CustomizableToolBar, ToolbarEditModeBanner
 from .minimap_widget import MinimapWidget
 from .dialogs import MapSettingsDialog, ExportDialog, ShortcutsDialog, PreferencesDialog
@@ -147,6 +151,10 @@ class MainWindow(QMainWindow):
         self.map_tab_bar = MapTabBar(self.project, central_container)
         central_layout.addWidget(self.map_tab_bar)
 
+        # Compact Contextual Tool Options Strip (directly below map tabs, above MapCanvas)
+        self.context_tool_bar = ContextToolBar(central_container)
+        central_layout.addWidget(self.context_tool_bar)
+
         # Middle row: Map Canvas (central area expands to fill all space)
         mid_widget = QWidget()
         mid_layout = QHBoxLayout(mid_widget)
@@ -222,11 +230,39 @@ class MainWindow(QMainWindow):
         self.tileset_library_dock.setWidget(self.tileset_palette.bottom_widget)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tileset_library_dock)
 
-        # Place ToolDock side-by-side on left of preview, and split preview/library vertically
+        # 4b. Stamps Library Dock (tabbed next to Tileset Library by default — zero extra canvas space!)
+        self.stamp_manager.bind_project(self.project)
+        self.stamps_dock = QDockWidget(tr("dock.stamps"), self)
+        self.stamps_dock.setObjectName("StampsDock")
+        self.stamps_dock.setFeatures(dock_features)
+        self.stamps_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
+        self.stamps_panel = StampsLibraryPanel(
+            self.stamp_manager,
+            self.asset_manager,
+            get_paint_item=self._get_current_stamp_paint_item,
+            get_project_tile_size=lambda: self.project.tile_size,
+            parent=self.stamps_dock,
+        )
+        self.stamps_dock.setWidget(self.stamps_panel)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.stamps_dock)
+
+        # Place ToolDock side-by-side on left of preview, split preview/library vertically, tabify Stamps with Library
         self.splitDockWidget(self.tool_dock, self.tileset_preview_dock, Qt.Orientation.Horizontal)
         self.splitDockWidget(self.tileset_preview_dock, self.tileset_library_dock, Qt.Orientation.Vertical)
+        self.tabifyDockWidget(self.tileset_library_dock, self.stamps_dock)
+        self.tileset_library_dock.raise_()
         self.resizeDocks([self.tool_dock], [44], Qt.Orientation.Horizontal)
         self.resizeDocks([self.tileset_preview_dock], [260], Qt.Orientation.Horizontal)
+
+        # Wire StampTool multi-layer mapping resolver & Tileset Preview -> Create Stamp
+        stamp_tool = self.tool_panel.get_tool("stamp")
+        if hasattr(stamp_tool, "layer_mapping_resolver"):
+            stamp_tool.layer_mapping_resolver = self._resolve_stamp_layer_mapping
+        self.stamps_panel.stamp_activated.connect(self._on_stamp_activated_from_library)
+        self.stamps_panel.randomizer_pool_requested.connect(self._on_stamp_randomizer_pool_requested)
+        self.tileset_palette.canvas.create_stamp_from_selection_requested.connect(
+            self.create_stamp_from_tileset_preset
+        )
 
         # 5. Right Docks: Minimap (top), Layers (middle - always accessible), Properties & History (bottom tabbed)
         self.layer_dock = QDockWidget(tr("dock.layers"), self)
@@ -271,11 +307,15 @@ class MainWindow(QMainWindow):
         self.properties_dock.raise_()
         self.layer_dock.raise_()
 
-        # Top Toolbar and Menu Bar
+        # Top Menu Bar & Toolbar (menubar creates shared QActions registered into MainToolBar)
         self._init_toolbar()
         self._init_menubar()
+        self._register_secondary_toolbar_items()
+        self.toolbar_manager.load_layout()
+        self._apply_shortcuts()
+        self._refresh_context_tool_bar("brush")
 
-        # Status Bar (clean essentials + optional diagnostics + quick-restore collapsed panels)
+        # Status Bar (clean essentials on left + compact zoom & quick-restore on right)
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
 
@@ -288,9 +328,34 @@ class MainWindow(QMainWindow):
 
         self.status_bar.addWidget(self.lbl_status_pos)
         self.status_bar.addWidget(self.lbl_status_size)
-        self.status_bar.addWidget(self.lbl_status_zoom)
         self.status_bar.addWidget(self.lbl_status_layer)
         self.status_bar.addWidget(self.lbl_status_asset)
+
+        # Compact Zoom Controls on right side of Status Bar
+        self._zoom_bar = QWidget(self.status_bar)
+        zoom_lay = QHBoxLayout(self._zoom_bar)
+        zoom_lay.setContentsMargins(0, 0, 4, 0)
+        zoom_lay.setSpacing(2)
+        self._btn_zoom_out = QToolButton(self._zoom_bar)
+        self._btn_zoom_out.setText("−")
+        self._btn_zoom_out.setFixedSize(20, 20)
+        self._btn_zoom_out.setToolTip(tr("action.zoom_out"))
+        self._btn_zoom_out.clicked.connect(lambda: self.canvas.set_zoom(self.canvas.zoom / 1.25))
+        self._btn_zoom_reset = QToolButton(self._zoom_bar)
+        self._btn_zoom_reset.setText("200%")
+        self._btn_zoom_reset.setMinimumWidth(44)
+        self._btn_zoom_reset.setFixedHeight(20)
+        self._btn_zoom_reset.setToolTip(tr("action.zoom_reset"))
+        self._btn_zoom_reset.clicked.connect(lambda: self.canvas.set_zoom(1.0))
+        self._btn_zoom_in = QToolButton(self._zoom_bar)
+        self._btn_zoom_in.setText("+")
+        self._btn_zoom_in.setFixedSize(20, 20)
+        self._btn_zoom_in.setToolTip(tr("action.zoom_in"))
+        self._btn_zoom_in.clicked.connect(lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25))
+        zoom_lay.addWidget(self._btn_zoom_out)
+        zoom_lay.addWidget(self._btn_zoom_reset)
+        zoom_lay.addWidget(self._btn_zoom_in)
+        self.status_bar.addPermanentWidget(self._zoom_bar)
 
         # Quick-restore bar for collapsed/hidden dock panels
         self._collapsed_dock_bar = QWidget(self.status_bar)
@@ -325,6 +390,225 @@ class MainWindow(QMainWindow):
                 flip_v=bs.flip_vertical,
                 rotation=bs.rotation,
             )
+        if hasattr(self, "context_tool_bar"):
+            self._refresh_context_tool_bar(getattr(self.brush_options, "active_tool_name", "brush"))
+
+    def _reset_transforms(self) -> None:
+        bs = self.canvas.tool_context.brush_settings
+        bs.rotation = 0
+        bs.flip_horizontal = False
+        bs.flip_vertical = False
+        if hasattr(self, "brush_options"):
+            self.brush_options.sync_transform_buttons()
+        self._on_brush_options_changed()
+
+    def _refresh_context_tool_bar(self, tool_key: str) -> None:
+        """Updates the unified contextual strip below map tabs for the active tool."""
+        if not hasattr(self, "context_tool_bar"):
+            return
+
+        bar = self.context_tool_bar
+        bar.clear_items()
+        bar.setVisible(True)
+        bar.set_tool_header(tool_key, tr(f"tool.{tool_key}"))
+
+        bs = self.canvas.tool_context.brush_settings
+
+        if tool_key in ("brush", "eraser"):
+            from PyQt6.QtWidgets import QSpinBox
+
+            bar.add_separator()
+            lbl_sz = QLabel(tr("brush.size"), bar)
+            bar.add_widget(lbl_sz)
+
+            spin_sz = QSpinBox(bar)
+            spin_sz.setRange(1, 16)
+            current_sz = bs.eraser_size if tool_key == "eraser" else bs.size
+            spin_sz.setValue(max(1, min(16, int(current_sz))))
+            spin_sz.setSuffix("×")
+            spin_sz.setToolTip(tr("brush.size"))
+
+            def _on_size_changed(val: int, is_eraser: bool = (tool_key == "eraser")) -> None:
+                if is_eraser:
+                    bs.eraser_size = val
+                else:
+                    bs.size = val
+                if hasattr(self, "brush_options") and hasattr(self.brush_options, "spin_size"):
+                    self.brush_options.spin_size.blockSignals(True)
+                    self.brush_options.spin_size.setValue(val)
+                    self.brush_options.spin_size.blockSignals(False)
+                self.canvas.update()
+
+            spin_sz.valueChanged.connect(_on_size_changed)
+            bar.add_widget(spin_sz)
+
+        if tool_key in ("select", "wand"):
+            bar.add_separator()
+            for act, icon_name in (
+                (getattr(self, "act_cut", None), "cut"),
+                (getattr(self, "act_copy", None), "copy"),
+                (getattr(self, "act_paste", None), "paste"),
+                (getattr(self, "act_del", None), "trash"),
+            ):
+                if act is not None:
+                    bar.add_button(action=act, icon_name=icon_name)
+
+            act_save_stamp = getattr(self, "act_save_stamp", None)
+            if act_save_stamp is not None:
+                bar.add_separator()
+                bar.add_button(action=act_save_stamp, icon_name="save_stamp")
+
+        if tool_key in ("brush", "fill", "line", "rect"):
+            bar.add_separator()
+            bar.add_button(
+                text=f"{bs.rotation}°",
+                icon_name="rotate",
+                tooltip=tr("dialog.shortcuts.rotate"),
+                on_clicked=lambda: self.rotate_brush(clockwise=True),
+            )
+            bar.add_button(
+                text=tr("brush.flip_h"),
+                icon_name="flip-horizontal",
+                tooltip=tr("brush.flip_h_tooltip"),
+                checkable=True,
+                checked=bool(bs.flip_horizontal),
+                on_toggled=lambda ch: self._set_brush_flip(horizontal=True, enabled=ch),
+            )
+            bar.add_button(
+                text=tr("brush.flip_v"),
+                icon_name="flip-vertical",
+                tooltip=tr("brush.flip_v_tooltip"),
+                checkable=True,
+                checked=bool(bs.flip_vertical),
+                on_toggled=lambda ch: self._set_brush_flip(horizontal=False, enabled=ch),
+            )
+            if bs.rotation or bs.flip_horizontal or bs.flip_vertical:
+                bar.add_separator()
+                bar.add_button(
+                    text=tr("action.reset_transforms"),
+                    icon_name="refresh",
+                    tooltip=tr("action.reset_transforms"),
+                    on_clicked=self._reset_transforms,
+                )
+
+        if tool_key == "stamp":
+            from PyQt6.QtWidgets import QComboBox
+
+            stamp_tool = self.tool_panel.get_tool("stamp")
+            active_stamp = self.stamp_manager.get_active_stamp()
+            all_stamps = self.stamp_manager.query_stamps()
+
+            if all_stamps:
+                cmb_stamp = QComboBox(bar)
+                cmb_stamp.setMinimumWidth(110)
+                cmb_stamp.setMaximumWidth(190)
+                for st in all_stamps:
+                    cmb_stamp.addItem(st.name, st.id)
+                if active_stamp is not None:
+                    idx_st = cmb_stamp.findData(active_stamp.id)
+                    if idx_st >= 0:
+                        cmb_stamp.setCurrentIndex(idx_st)
+
+                def _on_stamp_picked(_i: int, c=cmb_stamp) -> None:
+                    sid = c.currentData()
+                    if sid:
+                        self._on_stamp_activated_from_library(sid)
+
+                cmb_stamp.currentIndexChanged.connect(_on_stamp_picked)
+                bar.add_widget(cmb_stamp)
+            else:
+                lbl_name = QLabel(tr("stamp.none_selected"), bar)
+                bar.add_widget(lbl_name)
+
+            # Placement mode selector (Transparent / Replace / Empty Only)
+            cmb_mode = QComboBox(bar)
+            cmb_mode.addItem(tr("stamp.mode.transparent"), "transparent")
+            cmb_mode.addItem(tr("stamp.mode.replace"), "replace")
+            cmb_mode.addItem(tr("stamp.mode.empty_only"), "empty_only")
+            idx_m = cmb_mode.findData(getattr(stamp_tool, "placement_mode", "transparent"))
+            if idx_m >= 0:
+                cmb_mode.setCurrentIndex(idx_m)
+            cmb_mode.currentIndexChanged.connect(
+                lambda _i, c=cmb_mode, st=stamp_tool: setattr(st, "placement_mode", c.currentData())
+            )
+            bar.add_widget(cmb_mode)
+
+            # Group: Rotation & Flips
+            bar.add_separator()
+            bar.add_button(
+                text=f"{getattr(stamp_tool, 'rotation', 0)}°",
+                icon_name="rotate",
+                tooltip=tr("stamp.action.rotate_90"),
+                on_clicked=self._rotate_stamp_tool,
+            )
+            bar.add_button(
+                text=tr("brush.flip_h"),
+                icon_name="flip-horizontal",
+                tooltip=tr("brush.flip_h_tooltip"),
+                checkable=True,
+                checked=bool(getattr(stamp_tool, "flip_x", False)),
+                on_clicked=self._flip_stamp_h,
+            )
+            bar.add_button(
+                text=tr("brush.flip_v"),
+                icon_name="flip-vertical",
+                tooltip=tr("brush.flip_v_tooltip"),
+                checkable=True,
+                checked=bool(getattr(stamp_tool, "flip_y", False)),
+                on_clicked=self._flip_stamp_v,
+            )
+
+            # Group: Continuous Placement & Randomizer
+            bar.add_separator()
+            bar.add_button(
+                text=tr("stamp.mode.continuous"),
+                icon_name="brush",
+                tooltip=tr("stamp.mode.continuous"),
+                checkable=True,
+                checked=bool(getattr(stamp_tool, "continuous_mode", False)),
+                on_toggled=lambda ch, st=stamp_tool: setattr(st, "continuous_mode", ch),
+            )
+            bar.add_button(
+                text=tr("stamp.randomizer.toggle"),
+                icon_name="randomizer",
+                tooltip=tr("stamp.randomizer.toggle"),
+                checkable=True,
+                checked=bool(getattr(stamp_tool, "randomizer_enabled", False)),
+                on_toggled=self._toggle_stamp_randomizer,
+            )
+            if getattr(stamp_tool, "randomizer_enabled", False):
+                bar.add_button(
+                    text=tr("stamp.randomizer.reroll"),
+                    icon_name="dice",
+                    tooltip=tr("stamp.randomizer.reroll"),
+                    on_clicked=self._reroll_stamp_randomizer,
+                )
+
+            # Group: Allow Partial (themed SwitchToggle pill)
+            bar.add_separator()
+            sw_partial = SwitchToggle(
+                text=tr("stamp.mode.allow_partial"),
+                checked=bool(getattr(stamp_tool, "allow_partial_placement", False)),
+                parent=bar,
+                pill_width=32,
+                pill_height=18,
+            )
+            sw_partial.toggled.connect(
+                lambda ch, st=stamp_tool: setattr(st, "allow_partial_placement", ch)
+            )
+            bar.add_widget(sw_partial)
+
+        bar.finalize_layout()
+
+    def _set_brush_flip(self, horizontal: bool, enabled: bool) -> None:
+        bs = self.canvas.tool_context.brush_settings
+        if horizontal:
+            bs.flip_horizontal = bool(enabled)
+        else:
+            bs.flip_vertical = bool(enabled)
+        if hasattr(self, "brush_options"):
+            self.brush_options.sync_transform_buttons()
+        self._on_brush_options_changed()
 
     def _update_performance_status(self) -> None:
         summary = self.render_engine.metrics.summary()
@@ -467,7 +751,8 @@ class MainWindow(QMainWindow):
         self.toolbar_manager.register_item("new", tr("action.new"), "project", action=self.act_new, icon_name="new")
         self.toolbar_manager.register_item("open", tr("action.open"), "project", action=self.act_open, icon_name="open")
         self.toolbar_manager.register_item("save", tr("action.save"), "project", action=self.act_save, icon_name="save")
-        self.toolbar_manager.register_item("export", tr("action.export_png"), "project", action=self.act_export, icon_name="export")
+        # Register Import & Export items (hidden by default on toolbar; accessible in File menu & customizer)
+        self.toolbar_manager.register_item("export", tr("action.export_png"), "import_export", action=self.act_export, icon_name="export")
 
         # Register History items
         self.toolbar_manager.register_item("undo", tr("action.undo"), "history", action=self.act_undo, icon_name="undo")
@@ -478,10 +763,11 @@ class MainWindow(QMainWindow):
         self.toolbar_manager.register_item("fit", tr("action.fit"), "view", action=self.act_fit, icon_name="fit")
         self.toolbar_manager.register_item("palette", tr("action.palette"), "view", action=self.act_palette, icon_name="palette")
 
-        # Register Brush items
-        self.toolbar_manager.register_item("save_stamp", tr("action.save_stamp"), "brush", action=self.act_save_stamp, icon_name="save_stamp")
+        # Register Stamps & Generators items
+        self.toolbar_manager.register_item("save_stamp", tr("action.save_stamp"), "stamps", action=self.act_save_stamp, icon_name="save_stamp")
+        self.toolbar_manager.register_item("terrain_gen", tr("action.terrain_generator"), "paths", action=self.act_terrain_generator, icon_name="sparkles")
 
-        # Register Brush Options Bar modular items (brush size, autotile, paths, randomizer, transforms)
+        # Register Brush Options Bar modular items (brush size, paths, randomizer, transforms)
         for item_id, item_data in self.brush_options.get_toolbar_items().items():
             self.toolbar_manager.register_item(
                 item_id=item_id,
@@ -492,26 +778,42 @@ class MainWindow(QMainWindow):
                 tooltip=item_data.get("tooltip", ""),
             )
 
-        # Register System items
-        self.toolbar_manager.register_item("settings", tr("action.settings"), "system", action=self.act_settings, icon_name="settings")
+        # Register Map, Workspace & Application items
+        self.toolbar_manager.register_item("settings", tr("action.settings"), "map", action=self.act_settings, icon_name="settings")
         self.toolbar_manager.register_item("shortcuts", tr("action.shortcuts"), "system", action=self.act_shortcuts, icon_name="shortcuts")
-        self.toolbar_manager.register_item("reset_ui", tr("action.reset_ui"), "system", action=self.act_reset_ui, icon_name="reset_ui")
+        self.toolbar_manager.register_item("reset_ui", tr("action.reset_ui"), "workspace", action=self.act_reset_ui, icon_name="reset_ui")
 
-        # Load layout configuration (or safe default)
-        self.toolbar_manager.load_layout()
         self.toolbar_manager.layout_changed.connect(
             lambda: QTimer.singleShot(0, self.toolbar._sync_container)
         )
         self.toolbar_manager.edit_mode_changed.connect(
             lambda _active: QTimer.singleShot(0, self.toolbar._sync_container)
         )
-        self._apply_shortcuts()
 
         # Banner for interactive Drag & Drop customization mode
         self.toolbar_edit_banner = ToolbarEditModeBanner(self.toolbar_manager, parent=self)
         if hasattr(self, "central_layout"):
-            self.central_layout.insertWidget(1, self.toolbar_edit_banner)
+            self.central_layout.insertWidget(2, self.toolbar_edit_banner)
         self.toolbar_manager.set_edit_banner(self.toolbar_edit_banner)
+
+    def _register_secondary_toolbar_items(self) -> None:
+        """Registers shared menu actions into their logical customizable toolbar categories."""
+        self.toolbar_manager.register_item("save_as", tr("action.save_as"), "project", action=self.act_save_as, icon_name="save-as")
+        self.toolbar_manager.register_item("open_last", tr("action.open_last_session"), "project", action=self.act_open_last, icon_name="open")
+        self.toolbar_manager.register_item("cut", tr("selection.cut"), "selection", action=self.act_cut, icon_name="cut")
+        self.toolbar_manager.register_item("copy", tr("selection.copy"), "selection", action=self.act_copy, icon_name="copy")
+        self.toolbar_manager.register_item("paste", tr("selection.paste"), "selection", action=self.act_paste, icon_name="paste")
+        self.toolbar_manager.register_item("delete_sel", tr("selection.delete"), "selection", action=self.act_del, icon_name="trash")
+        self.toolbar_manager.register_item("select_all", tr("selection.all"), "selection", action=self.act_select_all, icon_name="select")
+        self.toolbar_manager.register_item("zoom_in", tr("action.zoom_in"), "view", action=self.act_zoom_in, icon_name="zoom-in")
+        self.toolbar_manager.register_item("zoom_out", tr("action.zoom_out"), "view", action=self.act_zoom_out, icon_name="zoom-out")
+        self.toolbar_manager.register_item("zoom_reset", tr("action.zoom_reset"), "view", action=self.act_zoom_reset, icon_name="fit")
+        self.toolbar_manager.register_item("import_map", tr("action.import_map"), "import_export", action=self.act_import_map, icon_name="import")
+        self.toolbar_manager.register_item("export_tmx", tr("action.export_tmx"), "import_export", action=self.act_export_tmx, icon_name="export")
+        self.toolbar_manager.register_item("export_bundle", tr("action.export_bundle"), "import_export", action=self.act_export_bundle, icon_name="export")
+        self.toolbar_manager.register_item("customize_toolbar", tr("action.customize_toolbar"), "workspace", action=self.act_customize_toolbar, icon_name="settings")
+        self.toolbar_manager.register_item("preferences", tr("action.preferences"), "system", action=self.act_prefs, icon_name="settings")
+        self.toolbar_manager.register_item("command_search", tr("action.command_search"), "system", action=self.act_command_search, icon_name="search")
 
     def _init_menubar(self) -> None:
         mb = self.menuBar()
@@ -562,7 +864,7 @@ class MainWindow(QMainWindow):
         self.act_copy.triggered.connect(self._copy_selection)
         self.canvas.addAction(self.act_copy)
         menu_edit.addAction(self.act_copy)
-        self.act_cut = QAction(tr("selection.cut"), self.canvas)
+        self.act_cut = QAction(IconFactory.get_icon("cut", 16), tr("selection.cut"), self.canvas)
         self.act_cut.setShortcut(QKeySequence.StandardKey.Cut)
         self.act_cut.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.act_cut.triggered.connect(self._cut_selection)
@@ -638,6 +940,7 @@ class MainWindow(QMainWindow):
         self.menu_docks = menu_view.addMenu(IconFactory.get_icon("layout", 16), tr("menu.docks"))
         self.menu_docks.addAction(self.tileset_preview_dock.toggleViewAction())
         self.menu_docks.addAction(self.tileset_library_dock.toggleViewAction())
+        self.menu_docks.addAction(self.stamps_dock.toggleViewAction())
         self.menu_docks.addAction(self.layer_dock.toggleViewAction())
         self.menu_docks.addAction(self.properties_dock.toggleViewAction())
         self.menu_docks.addAction(self.history_dock.toggleViewAction())
@@ -647,6 +950,7 @@ class MainWindow(QMainWindow):
         # Direct shortcuts for toggling individual docks in main View menu
         menu_view.addAction(self.tileset_preview_dock.toggleViewAction())
         menu_view.addAction(self.tileset_library_dock.toggleViewAction())
+        menu_view.addAction(self.stamps_dock.toggleViewAction())
         menu_view.addAction(self.layer_dock.toggleViewAction())
         menu_view.addAction(self.properties_dock.toggleViewAction())
         menu_view.addAction(self.history_dock.toggleViewAction())
@@ -705,15 +1009,24 @@ class MainWindow(QMainWindow):
         self.act_hud.triggered.connect(lambda ch: setattr(self.canvas, "show_hud", ch) or self.canvas.update())
         menu_view.addAction(self.act_hud)
         menu_view.addAction(self.act_fit)
-        menu_view.addSeparator()
-        menu_view.addAction(self.act_reset_ui)
-        self.act_full = QAction(IconFactory.get_icon("fullscreen", 16), tr("action.fullscreen"), self)
-        self.act_full.setShortcut("F11")
-        self.act_full.triggered.connect(self._toggle_fullscreen_workspace)
-        menu_view.addAction(self.act_full)
+        self.act_zoom_in = QAction(IconFactory.get_icon("zoom-in", 16), tr("action.zoom_in"), self)
+        self.act_zoom_in.setShortcut("Ctrl+=")
+        self.act_zoom_in.triggered.connect(lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25))
+        menu_view.addAction(self.act_zoom_in)
 
-        # 4. Workspace menu (Photoshop-style named workspaces)
-        self.menu_workspace = mb.addMenu(tr("menu.workspace"))
+        self.act_zoom_out = QAction(IconFactory.get_icon("zoom-out", 16), tr("action.zoom_out"), self)
+        self.act_zoom_out.setShortcut("Ctrl+-")
+        self.act_zoom_out.triggered.connect(lambda: self.canvas.set_zoom(self.canvas.zoom / 1.25))
+        menu_view.addAction(self.act_zoom_out)
+
+        self.act_zoom_reset = QAction(IconFactory.get_icon("fit", 16), tr("action.zoom_reset"), self)
+        self.act_zoom_reset.setShortcut("Ctrl+0")
+        self.act_zoom_reset.triggered.connect(lambda: self.canvas.set_zoom(1.0))
+        menu_view.addAction(self.act_zoom_reset)
+
+        menu_view.addSeparator()
+        # Workspaces submenu inside View (keeps View as the single workspace/panel hub)
+        self.menu_workspace = menu_view.addMenu(IconFactory.get_icon("layout", 16), tr("menu.workspace"))
         self.act_ws_standard = QAction(IconFactory.get_icon("layout", 16), tr("workspace.standard"), self)
         self.act_ws_standard.triggered.connect(lambda: self.apply_layout_preset("standard"))
         self.menu_workspace.addAction(self.act_ws_standard)
@@ -735,7 +1048,52 @@ class MainWindow(QMainWindow):
         self.act_ws_reset.triggered.connect(self._reset_dock_layout)
         self.menu_workspace.addAction(self.act_ws_reset)
 
-        # 5. Tools
+        menu_view.addSeparator()
+        menu_view.addAction(self.act_reset_ui)
+        self.act_full = QAction(IconFactory.get_icon("fullscreen", 16), tr("action.fullscreen"), self)
+        self.act_full.setShortcut("F11")
+        self.act_full.triggered.connect(self._toggle_fullscreen_workspace)
+        menu_view.addAction(self.act_full)
+
+        # 4. Map menu
+        menu_map = mb.addMenu(tr("menu.map"))
+        self.act_new_map = QAction(IconFactory.get_icon("plus", 16), tr("action.new_map"), self)
+        self.act_new_map.triggered.connect(self._on_new_map_requested)
+        menu_map.addAction(self.act_new_map)
+        menu_map.addAction(self.act_settings)
+
+        # 5. Layer menu
+        menu_layer = mb.addMenu(tr("menu.layer"))
+        self.act_layer_add = QAction(IconFactory.get_icon("plus", 16), tr("action.layer_add"), self)
+        self.act_layer_add.triggered.connect(self.layer_panel._add_layer)
+        menu_layer.addAction(self.act_layer_add)
+        self.act_layer_add_group = QAction(IconFactory.get_icon("folder", 16), tr("action.layer_add_group"), self)
+        self.act_layer_add_group.triggered.connect(self.layer_panel._add_group)
+        menu_layer.addAction(self.act_layer_add_group)
+        self.act_layer_dup = QAction(IconFactory.get_icon("copy", 16), tr("action.layer_duplicate"), self)
+        self.act_layer_dup.triggered.connect(self.layer_panel._duplicate_layer)
+        menu_layer.addAction(self.act_layer_dup)
+        self.act_layer_del = QAction(IconFactory.get_icon("trash", 16), tr("action.layer_delete"), self)
+        self.act_layer_del.triggered.connect(self.layer_panel._delete_layer)
+        menu_layer.addAction(self.act_layer_del)
+
+        # 6. Tileset menu
+        menu_tileset = mb.addMenu(tr("menu.tileset"))
+        self.act_tileset_import = QAction(IconFactory.get_icon("import", 16), tr("action.tileset_import"), self)
+        self.act_tileset_import.triggered.connect(lambda: self.tileset_palette._import_files_action())
+        menu_tileset.addAction(self.act_tileset_import)
+        self.act_tileset_import_folder = QAction(IconFactory.get_icon("folder", 16), tr("action.tileset_import_folder"), self)
+        self.act_tileset_import_folder.triggered.connect(lambda: self.tileset_palette._import_folder_action())
+        menu_tileset.addAction(self.act_tileset_import_folder)
+        self.act_tileset_new_folder = QAction(IconFactory.get_icon("plus", 16), tr("action.tileset_new_folder"), self)
+        self.act_tileset_new_folder.triggered.connect(lambda: self.tileset_palette._create_folder_action())
+        menu_tileset.addAction(self.act_tileset_new_folder)
+        menu_tileset.addSeparator()
+        self.act_tileset_export_zip = QAction(IconFactory.get_icon("export", 16), tr("action.tileset_export_zip"), self)
+        self.act_tileset_export_zip.triggered.connect(lambda: self.tileset_palette._export_tileset_zip_action(selected_only=False))
+        menu_tileset.addAction(self.act_tileset_export_zip)
+
+        # 7. Tools
         menu_tools = mb.addMenu(tr("menu.tools"))
         self._tool_menu_actions = []
         for tool_name in ["brush", "eraser", "fill", "line", "rect", "select", "wand", "object", "eyedropper", "stamp"]:
@@ -755,9 +1113,12 @@ class MainWindow(QMainWindow):
         menu_tools.addAction(self.act_terrain_generator)
         menu_tools.addAction(self.act_save_stamp)
 
-        # 5. Help
+        # 8. Help
         menu_help = mb.addMenu(tr("menu.help"))
         menu_help.addAction(self.act_shortcuts)
+        menu_help.addAction(self.act_onboarding)
+        menu_help.addAction(self.act_diagnostics)
+        menu_help.addSeparator()
         self.act_about = QAction(IconFactory.get_icon("about", 16), tr("action.about"), self)
         self.act_about.triggered.connect(self._show_about_dialog)
         menu_help.addAction(self.act_about)
@@ -894,6 +1255,7 @@ class MainWindow(QMainWindow):
                 break
         if hasattr(self, "brush_options"):
             self.brush_options.set_active_tool(tool_key)
+        self._refresh_context_tool_bar(tool_key)
 
     def _update_tool_dock_width(self, *args) -> None:
         area = self.dockWidgetArea(self.tool_dock)
@@ -1072,6 +1434,18 @@ class MainWindow(QMainWindow):
             ("act_toolbar_show_all", "action.toolbar_show_all"),
             ("act_hud", "action.hud"),
             ("act_full", "action.fullscreen"),
+            ("act_zoom_in", "action.zoom_in"),
+            ("act_zoom_out", "action.zoom_out"),
+            ("act_zoom_reset", "action.zoom_reset"),
+            ("act_new_map", "action.new_map"),
+            ("act_layer_add", "action.layer_add"),
+            ("act_layer_add_group", "action.layer_add_group"),
+            ("act_layer_dup", "action.layer_duplicate"),
+            ("act_layer_del", "action.layer_delete"),
+            ("act_tileset_import", "action.tileset_import"),
+            ("act_tileset_import_folder", "action.tileset_import_folder"),
+            ("act_tileset_new_folder", "action.tileset_new_folder"),
+            ("act_tileset_export_zip", "action.tileset_export_zip"),
             ("act_about", "action.about"),
         ]
         for attr, key in action_keys:
@@ -1107,6 +1481,7 @@ class MainWindow(QMainWindow):
             ("tool_dock", "dock.tools"),
             ("tileset_preview_dock", "dock.tileset_preview"),
             ("tileset_library_dock", "dock.tileset_library"),
+            ("stamps_dock", "dock.stamps"),
             ("layer_dock", "dock.layers"),
             ("properties_dock", "dock.properties"),
             ("history_dock", "dock.history"),
@@ -1123,10 +1498,13 @@ class MainWindow(QMainWindow):
         if menubar is not None:
             actions = menubar.actions()
             menu_keys = (
-                "menu.file", "menu.edit", "menu.view", "menu.workspace", "menu.tools", "menu.help",
+                "menu.file", "menu.edit", "menu.view", "menu.map",
+                "menu.layer", "menu.tileset", "menu.tools", "menu.help",
             )
             for action, key in zip(actions, menu_keys):
                 action.setText(tr(key))
+            if hasattr(self, "menu_workspace"):
+                self.menu_workspace.menuAction().setText(tr("menu.workspace"))
             if hasattr(self, "menu_layout"):
                 self.menu_layout.menuAction().setText(tr("menu.layout"))
                 self.menu_load_layout.menuAction().setText(tr("action.layout_load"))
@@ -1135,6 +1513,13 @@ class MainWindow(QMainWindow):
                 self._rebuild_layout_menu()
             if hasattr(self, "menu_docks"):
                 self.menu_docks.menuAction().setText(tr("menu.docks"))
+
+        if hasattr(self, "_btn_zoom_in"):
+            self._btn_zoom_in.setToolTip(tr("action.zoom_in"))
+            self._btn_zoom_out.setToolTip(tr("action.zoom_out"))
+            self._btn_zoom_reset.setToolTip(tr("action.zoom_reset"))
+        if hasattr(self, "context_tool_bar") and hasattr(self, "brush_options"):
+            self._refresh_context_tool_bar(self.brush_options.active_tool_name)
 
         if hasattr(self, "_collapsed_dock_buttons"):
             self._sync_quick_collapse_bar()
@@ -1180,7 +1565,10 @@ class MainWindow(QMainWindow):
         self.lbl_status_pos.setText(f"{tr('status.cursor')}: ({col}, {row})")
 
     def _on_zoom_changed(self, zoom: float) -> None:
-        self.lbl_status_zoom.setText(f"{tr('status.zoom')}: {int(zoom * 100)}%")
+        pct = f"{int(zoom * 100)}%"
+        self.lbl_status_zoom.setText(f"{tr('status.zoom')}: {pct}")
+        if hasattr(self, "_btn_zoom_reset"):
+            self._btn_zoom_reset.setText(pct)
 
     def _on_asset_selected(self, item) -> None:
         if item:
@@ -1243,6 +1631,7 @@ class MainWindow(QMainWindow):
                         self.map_histories.clear()
                         self._set_active_history_manager(self.get_map_history(self.project.active_map_id))
                         self.canvas.set_project(self.project)
+                        self.stamp_manager.bind_project(self.project)
                         self.layer_panel.set_project(self.project)
                         self.map_tab_bar.set_project(self.project)
                         self.properties_panel.set_project(self.project)
@@ -1321,22 +1710,159 @@ class MainWindow(QMainWindow):
             self.canvas.tool_context.selected_object_ids.clear()
             self.canvas.update()
 
+    def _get_current_stamp_paint_item(self) -> Optional[Any]:
+        from ..models.layer import ItemType, MapItem
+        sel = self.canvas.tool_context.selected_asset
+        if isinstance(sel, SelectedSubTile):
+            return MapItem(
+                asset_id=sel.asset_id,
+                col=0,
+                row=0,
+                item_type=ItemType.TILE,
+                source_x=sel.source_x,
+                source_y=sel.source_y,
+                source_w=sel.source_w,
+                source_h=sel.source_h,
+                dest_w=sel.source_w,
+                dest_h=sel.source_h,
+            )
+        if isinstance(sel, Asset):
+            return MapItem(asset_id=sel.id, col=0, row=0, item_type=ItemType.TILE)
+        return None
+
+    def _resolve_stamp_layer_mapping(self, stamp, context):
+        active_map = context.project.get_active_map()
+        non_groups = [l for l in active_map.layers if l.layer_type != "group"]
+        dlg = LayerMappingDialog(stamp, non_groups, parent=self)
+        if dlg.exec():
+            return dlg.get_mapping()
+        return None
+
+    def _on_stamp_activated_from_library(self, stamp_id: str) -> None:
+        self.stamp_manager.set_active_stamp(stamp_id)
+        self.tool_panel.select_tool_by_key("stamp")
+        self._refresh_context_tool_bar("stamp")
+        self.canvas.update()
+
+    def _on_stamp_randomizer_pool_requested(self, stamp_ids: list) -> None:
+        stamp_tool = self.tool_panel.get_tool("stamp")
+        if hasattr(stamp_tool, "set_randomizer_pool"):
+            stamp_tool.randomizer_enabled = True
+            stamp_tool.set_randomizer_pool(stamp_ids, self.canvas.tool_context)
+            self.tool_panel.select_tool_by_key("stamp")
+            self._refresh_context_tool_bar("stamp")
+            self.canvas.update()
+
+    def _rotate_stamp_tool(self) -> None:
+        stamp_tool = self.tool_panel.get_tool("stamp")
+        if hasattr(stamp_tool, "rotate_clockwise"):
+            stamp_tool.rotate_clockwise(self.canvas.tool_context)
+            self._refresh_context_tool_bar("stamp")
+            self.canvas.update()
+
+    def _flip_stamp_h(self) -> None:
+        stamp_tool = self.tool_panel.get_tool("stamp")
+        if hasattr(stamp_tool, "flip_h"):
+            stamp_tool.flip_h(self.canvas.tool_context)
+            self._refresh_context_tool_bar("stamp")
+            self.canvas.update()
+
+    def _flip_stamp_v(self) -> None:
+        stamp_tool = self.tool_panel.get_tool("stamp")
+        if hasattr(stamp_tool, "flip_v"):
+            stamp_tool.flip_v(self.canvas.tool_context)
+            self._refresh_context_tool_bar("stamp")
+            self.canvas.update()
+
+    def _toggle_stamp_randomizer(self, checked: bool) -> None:
+        stamp_tool = self.tool_panel.get_tool("stamp")
+        if hasattr(stamp_tool, "randomizer_enabled"):
+            stamp_tool.randomizer_enabled = checked
+            if checked:
+                if not stamp_tool.randomizer_pool:
+                    ids = self.stamps_panel.selected_stamp_ids() or list(self.stamp_manager.stamps.keys())
+                    stamp_tool.set_randomizer_pool(ids, self.canvas.tool_context)
+                else:
+                    stamp_tool.reroll_randomizer(self.canvas.tool_context)
+            self._refresh_context_tool_bar("stamp")
+            self.canvas.update()
+
+    def _reroll_stamp_randomizer(self) -> None:
+        stamp_tool = self.tool_panel.get_tool("stamp")
+        if hasattr(stamp_tool, "reroll_randomizer"):
+            stamp_tool.reroll_randomizer(self.canvas.tool_context)
+            self._refresh_context_tool_bar("stamp")
+            self.canvas.update()
+
+    def create_stamp_from_tileset_preset(self, initial_preset) -> None:
+        """Opens SaveStampDialog for a stamp built directly from a Tileset Preview selection."""
+        dlg = SaveStampDialog(
+            stamp_manager=self.stamp_manager,
+            asset_manager=self.asset_manager,
+            initial_preset=initial_preset,
+            allow_project_scope=True,
+            parent=self,
+        )
+        if dlg.exec():
+            preset = dlg.build_preset()
+            if preset is not None:
+                self.stamp_manager.add_stamp(preset, asset_manager=self.asset_manager)
+                self.stamps_dock.show()
+                self.stamps_dock.raise_()
+                self.notification_banner.show_message(
+                    tr("dialog.stamp.saved", name=preset.name), "success"
+                )
+
     def save_selection_as_stamp(self) -> None:
         tool = self.tool_panel.get_tool("select")
         if isinstance(tool, SelectTool) and tool.selection_rect:
-            name, ok = QInputDialog.getText(
-                self,
-                tr("dialog.stamp.save_title"),
-                tr("dialog.stamp.name_prompt"),
-                text=tr("dialog.stamp.default_name"),
+            active_map = self.project.get_active_map()
+            avail_layers = [
+                (l.id, l.name, active_map.get_effective_visible(l))
+                for l in active_map.get_render_order_layers()
+                if l.layer_type != "group"
+            ]
+            initial = tool.extract_stamp_preset(
+                tr("dialog.stamp.default_name"),
+                self.canvas.tool_context,
+                layer_mode="active",
             )
-            if ok and name.strip():
-                preset = tool.save_as_stamp_preset(name.strip(), self.canvas.tool_context)
-                if preset:
-                    QMessageBox.information(
-                        self,
-                        tr("dialog.stamp.saved_title"),
-                        tr("dialog.stamp.saved", name=preset.name),
+            if initial is None:
+                initial = tool.extract_stamp_preset(
+                    tr("dialog.stamp.default_name"),
+                    self.canvas.tool_context,
+                    layer_mode="visible",
+                )
+            if initial is None:
+                QMessageBox.warning(
+                    self,
+                    tr("dialog.stamp.no_selection_title"),
+                    tr("dialog.stamp.no_selection"),
+                )
+                return
+
+            dlg = SaveStampDialog(
+                stamp_manager=self.stamp_manager,
+                asset_manager=self.asset_manager,
+                initial_preset=initial,
+                extract_callback=lambda mode, ids: tool.extract_stamp_preset(
+                    tr("dialog.stamp.default_name"),
+                    self.canvas.tool_context,
+                    layer_mode=mode,
+                    layer_ids=ids,
+                ),
+                available_layers=avail_layers,
+                allow_project_scope=True,
+                parent=self,
+            )
+            if dlg.exec():
+                preset = dlg.build_preset()
+                if preset is not None:
+                    self.stamp_manager.add_stamp(preset, asset_manager=self.asset_manager)
+                    self.stamps_dock.show()
+                    self.stamps_dock.raise_()
+                    self.notification_banner.show_message(
+                        tr("dialog.stamp.saved", name=preset.name), "success"
                     )
         else:
             QMessageBox.warning(
@@ -1410,6 +1936,7 @@ class MainWindow(QMainWindow):
         self._set_active_history_manager(self.get_map_history(self.project.active_map_id))
         self.autosave_manager.set_project(self.project)
         self.canvas.set_project(self.project)
+        self.stamp_manager.bind_project(self.project)
         self.layer_panel.set_project(self.project)
         self.map_tab_bar.set_project(self.project)
         self.properties_panel.set_project(self.project)
@@ -1464,6 +1991,7 @@ class MainWindow(QMainWindow):
             )
             self.autosave_manager.set_project(self.project)
             self.canvas.set_project(self.project)
+            self.stamp_manager.bind_project(self.project)
             self.layer_panel.set_project(self.project)
             self.map_tab_bar.set_project(self.project)
             self.properties_panel.set_project(self.project)
@@ -1518,6 +2046,7 @@ class MainWindow(QMainWindow):
                 )
                 self.autosave_manager.set_project(self.project)
                 self.canvas.set_project(self.project)
+                self.stamp_manager.bind_project(self.project)
                 self.layer_panel.set_project(self.project)
                 self.map_tab_bar.set_project(self.project)
                 self.properties_panel.set_project(self.project)
@@ -1843,6 +2372,7 @@ class MainWindow(QMainWindow):
             self.tool_dock,
             self.tileset_preview_dock,
             self.tileset_library_dock,
+            self.stamps_dock,
             self.layer_dock,
             self.properties_dock,
             self.history_dock,
@@ -1852,12 +2382,15 @@ class MainWindow(QMainWindow):
             dock.setFloating(False)
             dock.show()
 
-        # Left side: Tools, Tileset Preview & Library
+        # Left side: Tools, Tileset Preview & Library (with Stamps tabbed alongside Library)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tool_dock)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tileset_preview_dock)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tileset_library_dock)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.stamps_dock)
         self.splitDockWidget(self.tool_dock, self.tileset_preview_dock, Qt.Orientation.Horizontal)
         self.splitDockWidget(self.tileset_preview_dock, self.tileset_library_dock, Qt.Orientation.Vertical)
+        self.tabifyDockWidget(self.tileset_library_dock, self.stamps_dock)
+        self.tileset_library_dock.raise_()
 
         # Right side: Minimap (top), Layers (middle - always accessible), Properties & History (bottom tabbed)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.minimap_dock)
@@ -2284,6 +2817,9 @@ class MainWindow(QMainWindow):
             self.tileset_palette.canvas.update()
         if hasattr(self, "properties_panel"):
             self.properties_panel.refresh()
+        if hasattr(self, "context_tool_bar"):
+            self.context_tool_bar.refresh_icons()
+            self.context_tool_bar.finalize_layout()
         if hasattr(self, "toolbar"):
             QTimer.singleShot(0, self.toolbar._sync_container)
         QTimer.singleShot(0, self._snap_tool_dock_compact_size)
@@ -2300,6 +2836,9 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if hasattr(self, "context_tool_bar"):
+            self.context_tool_bar.refresh_icons()
+            self.context_tool_bar.finalize_layout()
         if hasattr(self, "toolbar"):
             QTimer.singleShot(0, self.toolbar._sync_container)
         QTimer.singleShot(0, self._snap_tool_dock_compact_size)

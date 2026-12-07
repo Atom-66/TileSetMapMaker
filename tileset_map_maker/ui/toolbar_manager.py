@@ -54,8 +54,9 @@ TOOLBAR_LAYOUT_VERSION: int = 3
 
 
 _LOCALIZED_CATEGORY_IDS = {
-    "project", "history", "view", "brush",
-    "paths", "randomizer", "transforms", "system",
+    "project", "history", "selection", "view", "brush",
+    "stamps", "paths", "randomizer", "transforms",
+    "map", "import_export", "workspace", "system",
 }
 
 
@@ -2757,15 +2758,30 @@ class ToolbarManager(QObject):
     is_edit_mode: bool = False
 
     DEFAULT_CATEGORIES: List[Tuple[str, str, str, str, List[str]]] = [
-        ("project", "Projekt", "folder", "main", ["new", "open", "save", "export"]),
-        ("history", "Historia", "undo", "main", ["undo", "redo"]),
-        ("view", "Widok", "grid", "main", ["grid", "fit", "palette"]),
-        ("paths", "Ścieżki", "path", "main", ["path_gen_dialog"]),
-        ("transforms", "Transformacje", "rotate", "main", ["flip_toggle", "flip_v_toggle", "rot_toggle", "seed_group"]),
+        ("project", "Project", "folder", "main", ["new", "open", "save", "save_as", "open_last"]),
+        ("history", "History", "undo", "main", ["undo", "redo"]),
+        ("selection", "Selection", "select", "main", ["cut", "copy", "paste", "delete_sel", "select_all"]),
+        ("view", "View", "grid", "main", ["grid", "fit", "palette", "zoom_in", "zoom_out", "zoom_reset"]),
+        ("paths", "Generators", "path", "main", ["path_gen_dialog", "terrain_gen"]),
+        ("transforms", "Transform", "rotate", "main", ["rot_toggle", "flip_toggle", "flip_v_toggle", "seed_group"]),
         ("randomizer", "Randomizer", "randomizer", "main", ["variants_toggle", "variants_count", "variants_add", "variants_avoid", "variants_dialog"]),
-        ("brush", "Pędzel", "brush", "main", ["brush_size", "save_stamp"]),
-        ("system", "System", "settings", "main", ["settings", "shortcuts", "reset_ui"]),
+        ("brush", "Brush", "brush", "main", ["brush_size"]),
+        ("stamps", "Stamps", "stamp", "main", ["save_stamp"]),
+        ("map", "Map", "settings", "main", ["settings"]),
+        ("import_export", "Import & Export", "export", "main", ["import_map", "export", "export_tmx", "export_bundle"]),
+        ("workspace", "Workspace", "layout", "main", ["customize_toolbar", "reset_ui"]),
+        ("system", "Application", "shortcuts", "main", ["preferences", "shortcuts", "command_search"]),
     ]
+
+    # Secondary items hidden by default on the main toolbar (always accessible via menus & Customize Toolbar)
+    DEFAULT_HIDDEN_CATEGORIES = {"selection", "import_export"}
+    DEFAULT_HIDDEN_ITEMS = {
+        "save_as", "open_last",
+        "cut", "copy", "paste", "delete_sel", "select_all",
+        "zoom_in", "zoom_out", "zoom_reset",
+        "import_map", "export", "export_tmx", "export_bundle",
+        "customize_toolbar", "preferences", "command_search",
+    }
 
     def __init__(
         self,
@@ -2830,7 +2846,7 @@ class ToolbarManager(QObject):
                 id=cat_id,
                 title=title,
                 icon_name=icon_name,
-                visible=True,
+                visible=cat_id not in self.DEFAULT_HIDDEN_CATEGORIES,
                 order=idx,
                 toolbar_id=tb_id,
                 default_toolbar_id=tb_id,
@@ -2852,6 +2868,7 @@ class ToolbarManager(QObject):
                         category_id=cat_id,
                         default_category_id=cat_id,
                         icon_name="grid",
+                        visible=item_id not in self.DEFAULT_HIDDEN_ITEMS,
                     )
 
     def register_item(
@@ -3565,11 +3582,11 @@ class ToolbarManager(QObject):
         for cat_id, cat in self.categories.items():
             cat.item_ids = list(cat.default_item_ids)
             cat.toolbar_id = "main"
-            cat.visible = True
+            cat.visible = cat_id not in self.DEFAULT_HIDDEN_CATEGORIES
 
         for item_id, item in self.items.items():
             item.category_id = item.default_category_id
-            item.visible = True
+            item.visible = item_id not in self.DEFAULT_HIDDEN_ITEMS
 
         self.build_toolbar()
         if save:

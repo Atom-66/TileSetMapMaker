@@ -60,9 +60,10 @@ QT_QPA_PLATFORM=offscreen python3 run_app.py --smoke-test
 - Interactive Minimap, Properties inspector with collapsible sections, and Operation History panel.
 - Automatic session backup and crash recovery.
 
-### Tileset Preview & Library
-- Dedicated **Tileset Preview** canvas with zoom, 1:1 / Fit-to-View, grid overlay, and sub-tile selection.
+### Tileset Preview, Library & Stamps
+- Dedicated **Tileset Preview** canvas with zoom, 1:1 / Fit-to-View, grid overlay, sub-tile selection, and right-click **Create Stamp from Selection**.
 - **Tileset Library** with folder hierarchy, search, filtering, sorting, favorites, recent items, and **List / Compact / Grid** view modes.
+- Full **Stamps (Prefab) System** docked alongside Tileset Library: multi-layer stamps, layer mapping, cached pixel-art thumbnails, Global & Project scopes, folders, favorites/recents, Grid/List/Compact views, Transparent/Replace/Empty Only placement modes, Single/Continuous drag placement, anchor point editor, non-destructive rotation & flips, Stamp Randomizer, in-place Stamp Editor, and versioned JSON/ZIP import & export.
 
 ### Interface, Docking & Themes
 - Full Photoshop-style dockable workspace: move, resize, dock, float, tabify, hide/restore panels, and save/load custom layouts.

@@ -140,11 +140,12 @@ class ToolPanel(QWidget):
         ("stamp", tr("tool.stamp") + " (T)"),
     ]
 
-    # Insert subtle logical separators after Fill, Rect, and Object
-    _GROUP_BREAKS = {2, 4, 7}
+    # Separate logical groups: Drawing (0-4) | Selection (5-6) | Other tools (7-9)
+    _GROUP_BREAKS = {4, 6}
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
+        self.setObjectName("ToolPanel")
         self.tools: Dict[str, BaseTool] = {
             "brush": BrushTool(),
             "eraser": EraserTool(),
@@ -200,39 +201,14 @@ class ToolPanel(QWidget):
         self.btn_group = QButtonGroup(self)
         self.btn_group.setExclusive(True)
 
-        tool_btn_style = """
-            QToolButton {
-                background-color: #27272a;
-                border: 1px solid #3f3f46;
-                border-radius: 6px;
-                padding: 4px;
-            }
-            QToolButton:hover {
-                background-color: #3f3f46;
-                border-color: #60a5fa;
-            }
-            QToolButton:pressed {
-                background-color: #1d4ed8;
-                border-color: #2563eb;
-            }
-            QToolButton:checked {
-                background-color: #2563eb;
-                border: 2px solid #93c5fd;
-            }
-            QToolButton:checked:hover {
-                background-color: #1d4ed8;
-                border-color: #bfdbfe;
-            }
-        """
-
         for key, tooltip in self.TOOL_DEFS:
             btn = QToolButton(self)
+            btn.setObjectName(f"tool_btn_{key}")
             btn.setIcon(IconFactory.get_icon(key, size=24))
             btn.setIconSize(QSize(22, 22))
             btn.setToolTip(tooltip)
             btn.setCheckable(True)
             btn.setFixedSize(36, 36)
-            btn.setStyleSheet(tool_btn_style)
             self.btn_group.addButton(btn)
             btn.clicked.connect(lambda checked, k=key: self._on_tool_clicked(k))
             self.buttons[key] = btn
@@ -256,7 +232,7 @@ class ToolPanel(QWidget):
         else:
             sep.setFrameShape(QFrame.Shape.HLine)
             sep.setFixedSize(24, 2)
-        sep.setStyleSheet("background-color: #3f3f46; border: none;")
+        sep.setObjectName("ToolPanelSeparator")
         self._separators.append(sep)
         return sep
 

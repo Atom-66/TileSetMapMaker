@@ -85,6 +85,14 @@ def _toolbar_toggle_palette(theme_index=None):
     return _TOOLBAR_TOGGLE_PALETTES.get(theme_index, _TOOLBAR_TOGGLE_PALETTES[0])
 
 
+def _get_theme_tokens() -> dict:
+    try:
+        from ..theme_manager import get_theme_manager
+        return dict(get_theme_manager().get_active_theme().tokens)
+    except Exception:
+        return {}
+
+
 class SwitchToggle(QWidget):
     """
     Modern iOS / Material style Toggle Switch control for ON/OFF options.
@@ -135,9 +143,9 @@ class SwitchToggle(QWidget):
         layout.addWidget(self._pill_widget)
 
         self._label = QLabel(text)
-        self._label.setStyleSheet("color: #e4e4e7; font-size: 12px;")
         self._label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self._label)
+        self.refresh_theme()
 
         if not text:
             self._label.setVisible(False)
@@ -217,15 +225,24 @@ class SwitchToggle(QWidget):
         self._pill_widget.update()
         super().leaveEvent(event)
 
+    def refresh_theme(self) -> None:
+        """Updates label and pill colors from active ThemeManager tokens."""
+        t = _get_theme_tokens()
+        fg = t.get("text_primary", "#e4e4e7") if self.isEnabled() else t.get("text_disabled", "#71717a")
+        self._label.setStyleSheet(f"color: {fg}; background: transparent;")
+        self._pill_widget.update()
+
     def changeEvent(self, event) -> None:
-        if event.type() == event.Type.EnabledChange:
-            self._pill_widget.update()
-            if self.isEnabled():
-                self._label.setStyleSheet("color: #e4e4e7; font-size: 12px;")
-                self.setCursor(Qt.CursorShape.PointingHandCursor)
-            else:
-                self._label.setStyleSheet("color: #71717a; font-size: 12px;")
-                self.setCursor(Qt.CursorShape.ArrowCursor)
+        if event.type() in (
+            event.Type.EnabledChange,
+            event.Type.PaletteChange,
+            event.Type.StyleChange,
+            event.Type.FontChange,
+        ):
+            self.refresh_theme()
+            self.setCursor(
+                Qt.CursorShape.PointingHandCursor if self.isEnabled() else Qt.CursorShape.ArrowCursor
+            )
         super().changeEvent(event)
 
 
@@ -248,18 +265,16 @@ class _PillWidget(QWidget):
         is_enabled = self._owner.isEnabled()
         is_hovered = self._owner._hovered and is_enabled
 
-        # Calculate interpolated background color
-        # OFF color: zinc-700 (#3f3f46), Hover: zinc-600 (#52525b)
-        # ON color: blue-600 (#2563eb) or emerald-600 (#16a34a)
+        t = _get_theme_tokens()
         if not is_enabled:
-            bg_off = QColor("#27272a")
-            bg_on = QColor("#3f3f46")
+            bg_off = QColor(t.get("button_bg", "#27272a"))
+            bg_on = QColor(t.get("border_strong", "#3f3f46"))
         elif is_hovered:
-            bg_off = QColor("#4b4b54")
-            bg_on = QColor("#3b82f6")  # Brighter on hover
+            bg_off = QColor(t.get("button_hover_bg", "#4b4b54"))
+            bg_on = QColor(t.get("accent_hover", "#3b82f6"))
         else:
-            bg_off = QColor("#393a42")
-            bg_on = QColor("#2563eb")
+            bg_off = QColor(t.get("border_strong", "#393a42"))
+            bg_on = QColor(t.get("accent", "#2563eb"))
 
         # Blend colors according to pos (0.0 to 1.0)
         r = int(bg_off.red() + (bg_on.red() - bg_off.red()) * pos)

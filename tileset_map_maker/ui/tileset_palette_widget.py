@@ -104,6 +104,7 @@ class TilesetCanvas(QWidget):
     """
     selection_changed = pyqtSignal(object)  # SelectedSubTile
     zoom_changed = pyqtSignal(float)
+    create_stamp_from_selection_requested = pyqtSignal(object)  # StampPreset
 
     def __init__(self, asset_manager: AssetManager, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -136,6 +137,64 @@ class TilesetCanvas(QWidget):
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def build_stamp_from_selection(self) -> Optional[Any]:
+        """Builds a StampPreset directly from the selected tileset block (any WxH dimensions)."""
+        if not self.current_asset or not self.has_selection:
+            return None
+        from ..models.layer import ItemType, MapItem
+        from ..models.stamp import StampLayerData, StampPreset
+
+        c0 = min(self.sel_start_col, self.sel_end_col)
+        c1 = max(self.sel_start_col, self.sel_end_col)
+        r0 = min(self.sel_start_row, self.sel_end_row)
+        r1 = max(self.sel_start_row, self.sel_end_row)
+        w = max(1, c1 - c0 + 1)
+        h = max(1, r1 - r0 + 1)
+        cfg = getattr(self.current_asset, "tileset_config", None)
+        tile_w = getattr(cfg, "tile_width", 32) if cfg else 32
+        tile_h = getattr(cfg, "tile_height", 32) if cfg else 32
+        margin = getattr(cfg, "margin", 0) if cfg else 0
+        spacing = getattr(cfg, "spacing", 0) if cfg else 0
+
+        items = {}
+        for rr in range(h):
+            for rc in range(w):
+                sx = margin + (c0 + rc) * (tile_w + spacing)
+                sy = margin + (r0 + rr) * (tile_h + spacing)
+                items[(rc, rr)] = MapItem(
+                    asset_id=self.current_asset.id,
+                    col=rc,
+                    row=rr,
+                    item_type=ItemType.TILE,
+                    source_x=sx,
+                    source_y=sy,
+                    source_w=tile_w,
+                    source_h=tile_h,
+                    dest_w=tile_w,
+                    dest_h=tile_h,
+                )
+
+        preset = StampPreset(
+            name=f"{self.current_asset.name} ({w}×{h})",
+            width=w,
+            height=h,
+            tile_size=tile_w,
+            layers=[StampLayerData(name="Layer 1", layer_type="tile", items=items)],
+        )
+        preset.update_asset_refs(self.asset_manager)
+        return preset
+
+    def contextMenuEvent(self, event) -> None:
+        if not self.current_asset or not self.has_selection:
+            return
+        menu = QMenu(self)
+        act_stamp = menu.addAction(tr("stamp.action.create_from_tileset"))
+        chosen = menu.exec(event.globalPos())
+        if chosen is act_stamp:
+            preset = self.build_stamp_from_selection()
+            if preset is not None:
+                self.create_stamp_from_selection_requested.emit(preset)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)

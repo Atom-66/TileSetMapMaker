@@ -4,6 +4,31 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [Unreleased]
+
+### Bug fixes
+- Improved 2×2 paths by preserving detailed source contours and textures, including dirt, stone, sand, and transparent grass openings. Straight sections and bends no longer repeat the motif's rim as stripes inside the path. Grass end caps now taper around the center of the path. For 3×3 selections with a missing center, the generator reconstructs the interior from the surrounding terrain and preserves the surrounding bands.
+
+## [6.1.0] - 2026-12-07
+
+### What's new
+- **Complete Stamps (Prefab) System:** Added a dedicated dockable **Stamps** library panel (tabbed alongside Tileset Library) with multi-layer stamps, layer mapping (`LayerMappingDialog`), cached multi-layer pixel-art thumbnails, Global & Project scopes, folders, favorites/recents, Grid/List/Compact views, Transparent/Replace/Empty Only placement modes, Single & Continuous placement, anchor points, non-destructive transforms, Stamp Randomizer, in-place `StampEditorDialog`, direct **Create Stamp from Tileset Selection**, and safe versioned JSON/ZIP import & export with zip-slip protection.
+- **Contextual Tool Options Strip & Status Bar Zoom Controls:** Added a compact contextual bar directly above the map canvas (auto-adapting to Brush, Eraser, Selection/Wand, Stamp, Fill/Line/Rect, and auto-hiding for Object/Eyedropper) plus right-aligned compact zoom controls (`−`, `%`, `+`) in the status bar.
+- **Logical MainToolBar & 8-Menu Hierarchy:** Reorganized the single adaptive top toolbar into 13 clear functional categories (*Project*, *History*, *Selection*, *View*, *Generators*, *Transform*, *Randomizer*, *Brush*, *Stamps*, *Map*, *Import & Export*, *Workspace*, *Application*) and restructured the top menu bar into 8 focused menus (*File*, *Edit*, *View*, *Map*, *Layer*, *Tileset*, *Tools*, *Help*).
+
+### Improvements
+- **Unified Contextual Tool Bar:** Replaced the unstyled transparent contextual strip with a dedicated `ContextToolBar` widget styled via shared `ThemeManager` tokens matching `MainToolBar` across all built-in and custom themes, accent colors, font scales, and DPI settings. Added `IconFactory` icons to all contextual actions (including Cut, Copy, Paste, Clear Contents, Save Stamp, Rotate, Flip H/V, Continuous Placement, Randomizer, Reroll, Reset), subtle vertical group separators, a theme-aware `SwitchToggle` pill for Allow Partial, inline Brush/Eraser size and Stamp selectors, constant content-derived bar height (zero canvas jump when switching tools), and an adaptive overflow menu on narrow windows.
+- **Theme-Aware Tools Panel:** Updated `ToolPanel` to 3 clean logical groups (*Drawing* | *Selection* | *Other*) and migrated active-tool styling to `ThemeManager` tokens so active tools automatically match every theme and custom accent color.
+- **Non-Destructive Stamp Capture:** Saving a map selection as a stamp now captures multiple layers without modifying the map or overwriting the Copy/Paste clipboard.
+
+### Bug fixes
+- **Paths Generator (2×3 RPG Maker VX):** Aligned `SUBTILES_VX_ACE` to the official RPG Maker VX/Ace/MV/MZ `FLOOR_AUTOTILE_TABLE` (verified across all 256 8-neighbor masks and 47 canonical shapes), enforced pixel-exact nearest-neighbor `CompositionMode_Source` atlas assembly, fixed stale tile-region cache retention in `AssetManager` and `RenderEngine` when regenerating autotiles, and fixed wall details repeating across the open interior of thick-rimmed pits.
+- **Paths Generator Selection Label:** Fixed the selected area label displaying pixel coordinates (`384×0 px`) instead of actual pixel dimensions (`64×96 px`).
+- Fixed `ContextToolBar` widget teardown so previous tool controls never overlap after switching tools.
+- **Smoother generated paths.** Straight sections and bends now follow the same contour for centered 2×2 and 3×3 terrain motifs. Grass openings keep their transparent centers, and water and earth paths no longer repeat a rounded cap along each straight section.
+- **RPG Maker VX 2×3 foliage and stone borders.** Leaves extending into a flat center no longer repeat inside painted areas. At abrupt joins in a translucent stone bevel, the generator adjusts only the inner lip within three pixels of the seam on 32 px tiles. Opaque stone retains its original colors and texture.
+- Fixed a faint shadow inside concave VX pit corners. The native VX corrections now run only for native VX sources. Square 2×2 and 3×3 selections use their own synthesis rules for textured and empty centers.
+
 ## [6.0.1] - 2026-12-07
 
 ### What's new

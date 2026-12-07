@@ -25,6 +25,8 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QSizePolicy,
+    QApplication,
     QFileDialog,
     QMessageBox,
     QApplication,
@@ -50,6 +52,49 @@ from ..theme_manager import (
 from .theme_editor_dialog import ThemeEditorDialog
 
 
+class _ThemeGalleryListWidget(QListWidget):
+    """
+    Theme gallery list that dynamically sizes itself to show at least 4 full items
+    (accounting for thumbnail height, font metrics, and DPI) and forwards wheel events
+    to the outer QScrollArea when it cannot scroll further in that direction.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._preferred_height: int = 248
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.MinimumExpanding)
+
+    def update_visible_row_height(self, min_rows: int = 4) -> int:
+        row_h = self.sizeHintForRow(0) if self.count() > 0 else -1
+        if row_h <= 0:
+            icon_h = self.iconSize().height() if not self.iconSize().isEmpty() else 44
+            fm_h = self.fontMetrics().height()
+            row_h = max(icon_h + 12, fm_h * 2 + 12)
+        step_h = row_h + self.spacing() * 2
+        frame_pad = self.frameWidth() * 2 + 8
+        target_h = max(230, min_rows * step_h + frame_pad)
+        self._preferred_height = target_h
+        self.setMinimumHeight(target_h)
+        self.setMaximumHeight(16777215)
+        self.updateGeometry()
+        return target_h
+
+    def sizeHint(self) -> QSize:
+        base = super().sizeHint()
+        return QSize(base.width(), max(base.height(), self._preferred_height))
+
+    def wheelEvent(self, event) -> None:
+        sb = self.verticalScrollBar()
+        delta = event.angleDelta().y()
+        if sb is None or sb.maximum() <= sb.minimum():
+            event.ignore()
+            return
+        if (delta > 0 and sb.value() <= sb.minimum()) or (delta < 0 and sb.value() >= sb.maximum()):
+            event.ignore()
+            return
+        super().wheelEvent(event)
+
+
 class PreferencesDialog(QDialog):
     """
     Central application preferences dialog (TASK-1301).
@@ -60,7 +105,13 @@ class PreferencesDialog(QDialog):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setWindowTitle(tr("settings.title"))
-        self.resize(650, 550)
+        default_h = 680
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail_h = screen.availableGeometry().height()
+            if avail_h > 0:
+                default_h = max(560, min(680, avail_h - 60))
+        self.resize(680, default_h)
         self.settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
         self.config_manager = ConfigManager()
         self.theme_manager = get_theme_manager()
@@ -187,10 +238,10 @@ class PreferencesDialog(QDialog):
         self.combo_theme.currentIndexChanged.connect(self._on_combo_theme_changed)
         theme_form.addRow(tr("settings.theme"), self.combo_theme)
 
-        self.list_themes = QListWidget()
+        self.list_themes = _ThemeGalleryListWidget()
         self.list_themes.setIconSize(QSize(72, 44))
-        self.list_themes.setMaximumHeight(130)
         self.list_themes.setSpacing(2)
+        self.list_themes.update_visible_row_height(4)
         self.list_themes.itemClicked.connect(self._on_theme_list_clicked)
         self.list_themes.itemDoubleClicked.connect(lambda _it: self._edit_selected_theme())
         theme_form.addRow(tr("theme.manager.gallery"), self.list_themes)
@@ -690,6 +741,7 @@ class PreferencesDialog(QDialog):
         if self.list_themes.count() > 0:
             self.list_themes.setCurrentRow(selected_row)
         self.list_themes.blockSignals(False)
+        self.list_themes.update_visible_row_height(4)
 
         li = self.combo_sys_light.findData(sys_light)
         di = self.combo_sys_dark.findData(sys_dark)

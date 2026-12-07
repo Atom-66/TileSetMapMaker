@@ -294,6 +294,29 @@ class MapCanvas(QWidget):
         clip_rect = QRectF(top_left, bot_right)
 
         self.render_engine.render(painter, self.project, options, clip_rect=clip_rect)
+
+        # Draw crisp stamp footprint outline (valid accent / invalid warning)
+        if (
+            isinstance(effective_tool, StampTool)
+            and self.underMouse()
+            and not self.is_right_erasing
+            and effective_tool.last_preview_rect is not None
+        ):
+            r = effective_tool.last_preview_rect
+            ts = self.project.tile_size
+            rect_px = QRectF(r.left() * ts, r.top() * ts, r.width() * ts, r.height() * ts)
+            if effective_tool.last_validation_ok:
+                pen_color = QColor("#38bdf8")
+                fill_color = QColor(56, 189, 248, 22)
+            else:
+                pen_color = QColor("#ef4444")
+                fill_color = QColor(239, 68, 68, 45)
+            painter.fillRect(rect_px, fill_color)
+            pen = QPen(pen_color)
+            pen.setWidthF(max(1.0, 2.0 / max(0.25, self.zoom)))
+            painter.setPen(pen)
+            painter.drawRect(rect_px)
+
         painter.restore()
 
         # TASK-203: Floating HUD Overlay

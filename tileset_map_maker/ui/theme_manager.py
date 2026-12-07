@@ -1021,6 +1021,158 @@ QDockWidget::close-button:pressed, QDockWidget::float-button:pressed {{
     border-color: {t["accent_pressed"]};
 }}
 
+#ToolPanel QToolButton {{
+    background-color: {t["button_bg"]};
+    border: 1px solid {btn_border};
+    border-radius: 5px;
+    padding: 4px;
+}}
+
+#ToolPanel QToolButton:hover {{
+    background-color: {t["button_hover_bg"]};
+    border-color: {t["accent_hover"]};
+}}
+
+#ToolPanel QToolButton:pressed {{
+    background-color: {t["accent_pressed"]};
+    border-color: {t["accent"]};
+}}
+
+#ToolPanel QToolButton:checked {{
+    background-color: {t["accent"]};
+    border: 2px solid {t["accent_hover"]};
+}}
+
+#ToolPanel QToolButton:checked:hover {{
+    background-color: {t["accent_hover"]};
+    border-color: {t["selection_text"]};
+}}
+
+#ToolPanelSeparator {{
+    background-color: {t["border_strong"]};
+    border: none;
+}}
+
+#ContextToolBar {{
+    background-color: {t["toolbar_bg"]};
+    border-bottom: 1px solid {t["border"]};
+}}
+
+#ContextToolBar QLabel {{
+    background-color: transparent;
+    color: {t["text_secondary"]};
+    font-size: {small_px}px;
+}}
+
+#ContextToolBar #ContextToolTitle {{
+    background-color: transparent;
+    color: {t["text_primary"]};
+    font-size: {small_px}px;
+    font-weight: 600;
+}}
+
+#ContextToolBar #ContextToolSeparator {{
+    background-color: {t["separator"]};
+    border: none;
+}}
+
+#ContextToolBar QToolButton,
+#ContextToolBar QPushButton {{
+    background-color: {t["button_bg"]};
+    color: {t["text_primary"]};
+    border: 1px solid {btn_border};
+    border-radius: 4px;
+    padding: 2px 7px;
+    font-size: {small_px}px;
+    font-weight: 500;
+}}
+
+#ContextToolBar QToolButton:hover,
+#ContextToolBar QPushButton:hover {{
+    background-color: {t["button_hover_bg"]};
+    border: 1px solid {t["accent"]};
+    color: {t["text_primary"]};
+}}
+
+#ContextToolBar QToolButton:pressed,
+#ContextToolBar QPushButton:pressed {{
+    background-color: {t["accent_pressed"]};
+    border: 1px solid {t["accent"]};
+    color: {t["selection_text"]};
+}}
+
+#ContextToolBar QToolButton:checked,
+#ContextToolBar QPushButton:checked {{
+    background-color: {t["accent"]};
+    border: 1px solid {t["accent_hover"]};
+    color: {t["selection_text"]};
+}}
+
+#ContextToolBar QToolButton:checked:hover,
+#ContextToolBar QPushButton:checked:hover {{
+    background-color: {t["accent_hover"]};
+    border: 1px solid {t["selection_text"]};
+    color: {t["selection_text"]};
+}}
+
+#ContextToolBar QToolButton:disabled,
+#ContextToolBar QPushButton:disabled {{
+    background-color: {t["app_bg"]};
+    color: {t["text_disabled"]};
+    border: 1px solid {t["border"]};
+}}
+
+#ContextToolBar #ContextOverflowButton {{
+    padding: 2px 4px;
+}}
+
+#ContextToolBar #ContextOverflowButton::menu-indicator {{
+    image: none;
+    width: 0px;
+}}
+
+#ContextToolBar QComboBox,
+#ContextToolBar QSpinBox {{
+    background-color: {t["input_bg"]};
+    color: {t["text_primary"]};
+    border: 1px solid {btn_border};
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: {small_px}px;
+}}
+
+#ContextToolBar QComboBox:hover,
+#ContextToolBar QSpinBox:hover {{
+    border-color: {t["accent"]};
+}}
+
+#ContextToolBar QComboBox:focus,
+#ContextToolBar QSpinBox:focus {{
+    border-color: {t["accent_hover"]};
+}}
+
+#ContextToolBar QComboBox:disabled,
+#ContextToolBar QSpinBox:disabled {{
+    background-color: {t["app_bg"]};
+    color: {t["text_disabled"]};
+    border-color: {t["border"]};
+}}
+
+#ContextToolBar QSlider::groove:horizontal {{
+    background-color: {t["border_strong"]};
+    height: 4px;
+    border-radius: 2px;
+}}
+
+#ContextToolBar QSlider::handle:horizontal {{
+    background-color: {t["accent"]};
+    border: 1px solid {t["accent_hover"]};
+    width: 12px;
+    height: 12px;
+    margin: -4px 0;
+    border-radius: 6px;
+}}
+
 QDockWidget::close-button {{ right: 4px; }}
 QDockWidget::float-button {{ right: 26px; }}
 

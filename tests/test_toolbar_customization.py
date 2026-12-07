@@ -73,7 +73,11 @@ class TestToolbarCustomization(unittest.TestCase):
         """Verify all 9 standard categories, Randomizer title, and default toolbars."""
         ordered = self.manager.get_ordered_categories()
         cat_ids = [c.id for c in ordered]
-        expected = ["project", "history", "view", "paths", "transforms", "randomizer", "brush", "system"]
+        expected = [
+            "project", "history", "selection", "view", "paths",
+            "transforms", "randomizer", "brush", "stamps",
+            "map", "import_export", "workspace", "system",
+        ]
         self.assertEqual(cat_ids, expected)
 
         # Check Randomizer category title
@@ -168,9 +172,9 @@ class TestToolbarCustomization(unittest.TestCase):
         win = MainWindow()
         dlg = ToolbarCustomizerDialog(win.toolbar_manager, parent=win)
         try:
-            # Single unified category list containing all 8 categories
+            # Single unified category list containing all 13 logical categories
             self.assertFalse(hasattr(dlg, "tab_toolbars"))
-            self.assertEqual(dlg.list_main_cats.count(), 8)
+            self.assertEqual(dlg.list_main_cats.count(), 13)
 
             project_row = next(
                 row

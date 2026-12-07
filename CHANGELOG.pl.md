@@ -4,6 +4,31 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [Unreleased]
+
+### Poprawki błędów
+- Poprawiono ścieżki 2×2: zachowują szczegółowy obrys i fakturę oryginału, także dla ziemi, kamienia, piasku i przezroczystych otworów w trawie. Proste odcinki i zakręty nie powtarzają już obwódki motywu jako pasów wewnątrz ścieżki. Zakończenia trawy zwężają się teraz wokół środka ścieżki. Przy brakującym środku zaznaczenia 3×3 generator odtwarza wnętrze z otaczającego terenu i zachowuje sąsiednie warstwy.
+
+## [6.1.0] - 2026-12-07
+
+### Nowości
+- **Pełnoprawny system Stemple (prefabrykaty):** Dodano dedykowany dokowalny panel **Stemple** (domyślnie jako zakładka obok Biblioteki tilesetów) z obsługą stempli wielowarstwowych, mapowania warstw (`LayerMappingDialog`), cache'owanych miniatur pixel art, bibliotek Globalnej i Projektowej, folderów, ulubionych/ostatnich, widoków Siatka/Lista/Kompaktowy, trybów Przezroczysty/Zastąp/Tylko puste, umieszczania pojedynczego i ciągłego, punktu zaczepienia, niedestrukcyjnych transformacji, Randomizera stempli, wbudowanego edytora `StampEditorDialog`, tworzenia stempli prosto z zaznaczenia tilesetu oraz bezpiecznego importu/eksportu JSON/ZIP z ochroną przed zip-slip.
+- **Kontekstowy pasek opcji narzędzia i kontrolki powiększenia na pasku statusu:** Dodano kompaktowy pasek kontekstowy bezpośrednio nad płótnem mapy (dopasowujący się do aktywnego narzędzia: Pędzel, Gumka, Zaznaczenie/Różdżka, Stempel, Wypełnienie/Linia/Prostokąt, i ukrywający się dla Obiektu/Pipety) oraz kompaktowe kontrolki powiększenia (`−`, `%`, `+`) po prawej stronie paska statusu.
+- **Logiczny podział kategorii paska narzędzi i 8-elementowe górne menu:** Uporządkowano główny pasek narzędzi w 13 czytelnych kategorii (*Projekt*, *Historia*, *Zaznaczenie*, *Widok*, *Generatory*, *Transformacje*, *Losowe warianty*, *Pędzel*, *Stemple*, *Mapa*, *Import i eksport*, *Przestrzeń robocza*, *Aplikacja*) oraz ułożono górne menu w 8 spójnych sekcji (*Plik*, *Edycja*, *Widok*, *Mapa*, *Warstwa*, *Zestawy kafelków*, *Narzędzia*, *Pomoc*).
+
+### Ulepszenia
+- **Ujednolicony kontekstowy pasek narzędzi:** Zastąpiono dotychczasowy przezroczysty pasek kontekstowy dedykowanym komponentem `ContextToolBar` korzystającym ze wspólnych tokenów `ThemeManager` (spójnym z głównym paskiem narzędzi we wszystkich wbudowanych i własnych motywach, kolorach akcentu, skalowaniu czcionki i DPI). Dodano ikony z `IconFactory` do wszystkich akcji (m.in. Wytnij, Kopiuj, Wklej, Wyczyść zawartość, Zapisz stempel, Obrót, Odbicie poziome/pionowe, Ciągłe umieszczanie, Losowe warianty, Losuj ponownie, Resetuj), subtelne pionowe separatory grup, spójny z motywem przełącznik `SwitchToggle` dla opcji Zezwalaj na częściowe, kontrolkę rozmiaru pędzla/gumki i wyboru aktywnego stempla, stałą wysokość paska bez przesuwania obszaru mapy przy zmianie narzędzia oraz adaptacyjne menu nadmiarowe przy wąskim oknie.
+- **Panel Narzędzia spójny z systemem motywów:** Pogrupowano `ToolPanel` w 3 czytelne sekcje (*Rysowanie* | *Zaznaczanie* | *Pozostałe*) i przeniesiono styl przycisków do tokenów `ThemeManager`, dzięki czemu aktywne narzędzie zawsze korzysta z bieżącego motywu i koloru akcentu.
+- **Niedestrukcyjne zapisywanie stempli z mapy:** Zapis zaznaczenia jako stempel obsługuje wiele warstw bez modyfikacji mapy i bez nadpisywania schowka kopiowania/wklejania.
+
+### Poprawki błędów
+- **Generator Ścieżek (2×3 RPG Maker VX):** Dopasowano tablicę `SUBTILES_VX_ACE` do oficjalnej specyfikacji `FLOOR_AUTOTILE_TABLE` RPG Maker VX/Ace/MV/MZ (zweryfikowanej dla wszystkich 256 masek 8-kierunkowych i 47 kształtów kanonicznych), wymuszono kopiowanie 1:1 bez wygładzania (`CompositionMode_Source`, `FastTransformation`) podczas składania atlasu, naprawiono pozostawanie nieaktualnych wycinków w cache `AssetManager` i `RenderEngine` po ponownym wygenerowaniu ścieżki oraz usunięto fragmenty ścian powtarzające się we wnętrzu zagłębień o grubym obrzeżu.
+- **Etykieta zaznaczenia w generatorze Ścieżek:** Naprawiono wyświetlanie współrzędnych początkowych (`384×0 px`) zamiast rzeczywistych wymiarów zaznaczonego obszaru w pikselach (`64×96 px`).
+- Naprawiono czyszczenie poprzednich kontrolek w `ContextToolBar`, eliminując nakładanie się elementów po zmianie narzędzia.
+- **Gładsze ścieżki z generatora.** W wyśrodkowanych motywach terenu 2×2 i 3×3 proste odcinki i zakręty mają teraz spójny obrys. Otwory w trawie zachowują przezroczysty środek, a na prostych odcinkach wody i ziemi nie powtarzają się już zaokrąglone zakończenia.
+- **Roślinne i kamienne obrzeża RPG Maker VX 2×3.** Liście wystające z obwódki nie powtarzają się już wewnątrz zamalowanego obszaru o jednolitym tle. Przy nagłym uskoku półprzezroczystej obwódki generator koryguje tylko jej wewnętrzny brzeg, do trzech pikseli po każdej stronie szwu dla kafelka 32 px. Nieprzezroczysty kamień zachowuje oryginalne kolory i fakturę.
+- Usunięto półprzezroczysty ślad przy wklęsłych narożnikach zagłębień VX. Korekty VX dotyczą teraz wyłącznie źródeł w tym formacie. Zaznaczenia 2×2 i 3×3 korzystają z własnych reguł składania dla środków z teksturą i dla środków pustych.
+
 ## [6.0.1] - 2026-12-07
 
 ### Nowości

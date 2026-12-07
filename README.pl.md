@@ -60,9 +60,10 @@ QT_QPA_PLATFORM=offscreen python3 run_app.py --smoke-test
 - Interaktywna Minimapa, inspektor Właściwości ze zwijanymi sekcjami oraz panel Historii operacji.
 - Automatyczne kopie zapasowe sesji i odzyskiwanie po awarii.
 
-### Podgląd i biblioteka tilesetów
-- Dedykowany panel **Podgląd tilesetu** z powiększaniem, dopasowaniem do widoku / 1:1, siatką i wyborem pod-kafelków.
+### Podgląd tilesetu, Biblioteka i Stemple
+- Dedykowany panel **Podgląd tilesetu** z powiększaniem, dopasowaniem do widoku / 1:1, siatką, wyborem pod-kafelków oraz opcją PPM **Utwórz stempel z zaznaczenia**.
 - **Biblioteka tilesetów** z hierarchią folderów, wyszukiwaniem, filtrowaniem, sortowaniem, ulubionymi, ostatnio używanymi oraz trybami widoku **Lista / Kompaktowy / Siatka**.
+- Pełnoprawny system **Stemple (prefabrykaty)** dokowany jako zakładka obok Biblioteki tilesetów: stemple wielowarstwowe, mapowanie warstw, cache'owane miniatury pixel art, zakres Globalny i Projektowy, foldery, ulubione/ostatnie, widoki Siatka/Lista/Kompaktowy, tryby umieszczania Przezroczysty/Zastąp/Tylko puste, tryb pojedynczy i ciągły, punkt zaczepienia, niedestrukcyjne obroty i odbicia, Randomizer stempli, wbudowany Edytor stempli oraz wersjonowany import/eksport JSON i ZIP.
 
 ### Interfejs, dokowanie i motywy
 - Pełny system swobodnego dokowania paneli (jak w Photoshopie): przenoszenie, zmiana rozmiaru, dokowanie, odłączanie, łączenie w zakładki, ukrywanie/przywracanie oraz zapisywanie własnych układów.

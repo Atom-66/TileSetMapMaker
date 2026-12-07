@@ -1035,8 +1035,8 @@ class PathGeneratorDialog(QDialog):
                 row=self.selected_row,
                 w=self.selected_w_tiles,
                 h=self.selected_h_tiles,
-                px=self.selected_col * ts,
-                py=self.selected_row * ts,
+                px=self.selected_w_tiles * ts,
+                py=self.selected_h_tiles * ts,
             )
         )
 

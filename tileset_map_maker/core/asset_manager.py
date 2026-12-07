@@ -44,16 +44,23 @@ class AssetManager(QObject):
         self._missing_asset_ids: Set[str] = set()
         self.rpg_autotiles: Dict[str, Any] = {}
 
+    def _evict_autotile_caches(self, autotile_id: str) -> None:
+        self._pixmap_cache.pop(autotile_id, None)
+        for key in [k for k in self._tile_region_cache if k[0] == autotile_id]:
+            self._tile_region_cache.pop(key, None)
+        for key in [k for k in self._thumbnail_cache if k[0] == autotile_id]:
+            self._thumbnail_cache.pop(key, None)
+
     def register_rpg_autotile(self, autotile: Any) -> None:
         if not autotile or not getattr(autotile, "id", None):
             return
         self.rpg_autotiles[autotile.id] = autotile
         self._missing_asset_ids.discard(autotile.id)
-        self._pixmap_cache.pop(autotile.id, None)
+        self._evict_autotile_caches(autotile.id)
 
     def unregister_rpg_autotile(self, autotile_id: str) -> None:
         self.rpg_autotiles.pop(autotile_id, None)
-        self._pixmap_cache.pop(autotile_id, None)
+        self._evict_autotile_caches(autotile_id)
 
     def get_asset(self, asset_id: str) -> Optional[Asset]:
         return self.assets.get(asset_id)

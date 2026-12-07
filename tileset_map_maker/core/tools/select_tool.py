@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
-from typing import Dict, Tuple, Optional, List
+import random
+from typing import Any, Callable, Dict, Tuple, Optional, List
 from PyQt6.QtCore import QRect, QPoint, Qt
 from PyQt6.QtGui import QRegion, QTransform
 from .base import BaseTool, ToolContext
-from ...models.layer import MapItem, ItemType
-from ...models.stamp import StampPreset
-from ..history import TileBatchCommand
+from ...models.layer import Layer, MapItem, ItemType
+from ...models.stamp import StampLayerData, StampPreset
+from ..history import StampPlacementCommand, TileBatchCommand
 
 
 class SelectTool(BaseTool):
@@ -283,19 +284,97 @@ class SelectTool(BaseTool):
                 previews.append(preview)
         return previews
 
-    def save_as_stamp_preset(self, name: str, context: ToolContext) -> Optional[StampPreset]:
-        """Saves current selection to the persistent StampManager."""
-        self.copy_selection(context)
-        if not context.clipboard_tiles or not context.stamp_manager or not self.selection_rect:
+    def extract_stamp_preset(
+        self,
+        name: str,
+        context: ToolContext,
+        *,
+        layer_mode: str = "active",  # "active", "visible", "all", "custom"
+        layer_ids: Optional[List[str]] = None,
+        folder: str = "",
+        anchor: Tuple[int, int] = (0, 0),
+        tags: Optional[List[str]] = None,
+        description: str = "",
+        scope: str = "global",
+    ) -> Optional[StampPreset]:
+        """
+        Captures the current map selection into a StampPreset WITHOUT modifying
+        the map and WITHOUT overwriting context.clipboard_tiles.
+        """
+        if not self.selection_rect or not context.project:
+            return None
+        r = self.selection_rect
+        region = self._region()
+        active_map = context.project.get_active_map()
+
+        source_layers: List[Layer] = []
+        if layer_mode == "active":
+            if context.active_layer and context.active_layer.layer_type != "group":
+                source_layers = [context.active_layer]
+        elif layer_mode == "visible":
+            source_layers = [
+                l for l in active_map.get_render_order_layers()
+                if l.layer_type != "group" and active_map.get_effective_visible(l)
+            ]
+        elif layer_mode == "all":
+            source_layers = [
+                l for l in active_map.get_render_order_layers()
+                if l.layer_type != "group"
+            ]
+        elif layer_mode == "custom" and layer_ids:
+            wanted = set(layer_ids)
+            source_layers = [
+                l for l in active_map.get_render_order_layers()
+                if l.id in wanted and l.layer_type != "group"
+            ]
+
+        stamp_layers: List[StampLayerData] = []
+        for layer in source_layers:
+            captured: Dict[Tuple[int, int], MapItem] = {}
+            for (col, row), item in layer.tiles.items():
+                if region.contains(QPoint(col, row)):
+                    rel_c = col - r.left()
+                    rel_r = row - r.top()
+                    clone = item.clone()
+                    clone.col = rel_c
+                    clone.row = rel_r
+                    captured[(rel_c, rel_r)] = clone
+            if captured or layer_mode == "custom":
+                stamp_layers.append(
+                    StampLayerData(
+                        name=layer.name,
+                        layer_type=layer.layer_type,
+                        opacity=layer.opacity,
+                        items=captured,
+                    )
+                )
+
+        if not any(sl.items for sl in stamp_layers):
             return None
 
         preset = StampPreset(
             name=name,
-            items=dict(context.clipboard_tiles),
-            width=self.selection_rect.width(),
-            height=self.selection_rect.height(),
+            width=r.width(),
+            height=r.height(),
+            layers=stamp_layers,
+            folder=folder,
+            tile_size=context.project.tile_size,
+            anchor=anchor,
+            tags=tags,
+            description=description,
+            scope=scope,
         )
-        context.stamp_manager.add_stamp(preset)
+        preset.update_asset_refs(context.asset_manager)
+        return preset
+
+    def save_as_stamp_preset(self, name: str, context: ToolContext) -> Optional[StampPreset]:
+        """Saves current selection to the persistent StampManager without clobbering clipboard."""
+        if not context.stamp_manager:
+            return None
+        preset = self.extract_stamp_preset(name, context, layer_mode="active")
+        if preset is None:
+            return None
+        context.stamp_manager.add_stamp(preset, asset_manager=context.asset_manager)
         return preset
 
     def delete_selection(self, context: ToolContext) -> bool:
@@ -531,9 +610,20 @@ class SelectTool(BaseTool):
 
 class StampTool(BaseTool):
     """
-    Stamps multi-tile patterns or saved presets onto the map.
-    Supports rotation (R) and horizontal/vertical flipping (H/V).
+    Full-featured multi-layer Stamp (prefab) placement tool.
+    Supports:
+    - Non-destructive working transforms (Rotate 90° with R, Flip H/V, Reset)
+    - Anchor point offset calculation
+    - Placement modes: transparent, replace, empty_only
+    - Single & Continuous drag placement with configurable spacing
+    - Strict map bounds (or optional allow_partial_placement)
+    - Weighted Stamp Randomizer with preview-before-placement
+    - Multi-layer placement with layer mapping and atomic single-entry Undo/Redo
     """
+
+    MODE_TRANSPARENT = "transparent"
+    MODE_REPLACE = "replace"
+    MODE_EMPTY_ONLY = "empty_only"
 
     def __init__(self):
         super().__init__("Stempel", shortcut="T")
@@ -541,71 +631,435 @@ class StampTool(BaseTool):
         self.flip_x: bool = False
         self.flip_y: bool = False
 
+        # Placement configuration
+        self.placement_mode: str = self.MODE_TRANSPARENT
+        self.continuous_mode: bool = False
+        self.continuous_spacing: int = 0  # extra gap in tiles between continuous stamps
+        self.allow_partial_placement: bool = False
+
+        # Stamp Randomizer configuration
+        self.randomizer_enabled: bool = False
+        self.randomizer_pool: List[str] = []
+        self.random_rotation: bool = False
+        self.random_flip_x: bool = False
+        self.random_flip_y: bool = False
+        self._rolled_stamp_id: Optional[str] = None
+        self._rolled_rotation: int = 0
+        self._rolled_flip_x: bool = False
+        self._rolled_flip_y: bool = False
+
+        # Optional UI callback: (stamp, context) -> Optional[Dict[int, Dict[str, Any]]]
+        self.layer_mapping_resolver: Optional[Callable[[StampPreset, ToolContext], Optional[Dict[int, Dict[str, Any]]]]] = None
+
+        # Continuous stroke accumulator (so 1 drag = 1 Undo/Redo entry)
+        self._stroke_active: bool = False
+        self._stroke_last_pos: Optional[Tuple[int, int]] = None
+        self._stroke_layer_changes: Dict[str, Dict[Tuple[int, int], Tuple[Optional[MapItem], Optional[MapItem]]]] = {}
+        self._stroke_created_layers: List[Tuple[int, Layer]] = []
+
+        # Live preview validation state for MapCanvas overlay
+        self.last_validation_ok: bool = True
+        self.last_validation_reason: str = ""
+        self.last_preview_rect: Optional[QRect] = None
+
+    # ------------------------------------------------------------------
+    # Non-destructive working transforms (NEVER mutate saved preset!)
+    # ------------------------------------------------------------------
     def rotate_clockwise(self, context: ToolContext) -> None:
         self.rotation = (self.rotation + 90) % 360
-        active_stamp = context.stamp_manager.get_active_stamp() if context.stamp_manager else None
-        if active_stamp:
-            active_stamp.rotate_90()
 
     def flip_h(self, context: ToolContext) -> None:
         self.flip_x = not self.flip_x
-        active_stamp = context.stamp_manager.get_active_stamp() if context.stamp_manager else None
-        if active_stamp:
-            active_stamp.flip_horizontal()
 
     def flip_v(self, context: ToolContext) -> None:
         self.flip_y = not self.flip_y
-        active_stamp = context.stamp_manager.get_active_stamp() if context.stamp_manager else None
-        if active_stamp:
-            active_stamp.flip_vertical()
 
-    def _get_items(self, context: ToolContext) -> Dict[Tuple[int, int], MapItem]:
-        active_stamp = context.stamp_manager.get_active_stamp() if context.stamp_manager else None
-        if active_stamp and active_stamp.items:
-            return active_stamp.items
-        return context.clipboard_tiles
+    def reset_transforms(self) -> None:
+        self.rotation = 0
+        self.flip_x = False
+        self.flip_y = False
 
-    def on_press(self, col: int, row: int, context: ToolContext) -> None:
-        if not context.active_layer or context.active_layer.locked:
+    # ------------------------------------------------------------------
+    # Stamp Randomizer (rolls BEFORE preview, never changes on mouse move)
+    # ------------------------------------------------------------------
+    def set_randomizer_pool(self, stamp_ids: List[str], context: Optional[ToolContext] = None) -> None:
+        self.randomizer_pool = list(dict.fromkeys(stamp_ids))
+        self._rolled_stamp_id = None
+        if self.randomizer_enabled and context is not None:
+            self.reroll_randomizer(context)
+
+    def reroll_randomizer(self, context: ToolContext) -> None:
+        if not context.stamp_manager:
+            self._rolled_stamp_id = None
             return
-        items = self._get_items(context)
-        if not items:
+        candidates = [
+            context.stamp_manager.get_stamp(sid)
+            for sid in self.randomizer_pool
+            if context.stamp_manager.get_stamp(sid) is not None
+        ]
+        if not candidates:
+            active = context.stamp_manager.get_active_stamp()
+            candidates = [active] if active is not None else []
+        if not candidates:
+            self._rolled_stamp_id = None
             return
 
-        layer = context.active_layer
-        changes: Dict[Tuple[int, int], Tuple[Optional[MapItem], Optional[MapItem]]] = {}
-        w = context.project.map_width
-        h = context.project.map_height
+        weights = [max(0.01, c.weight) for c in candidates]
+        chosen = random.choices(candidates, weights=weights, k=1)[0]
+        self._rolled_stamp_id = chosen.id
+        self._rolled_rotation = random.choice((0, 90, 180, 270)) if self.random_rotation else self.rotation
+        self._rolled_flip_x = random.choice((False, True)) if self.random_flip_x else self.flip_x
+        self._rolled_flip_y = random.choice((False, True)) if self.random_flip_y else self.flip_y
 
-        for (rel_c, rel_r), template in items.items():
-            tc = col + rel_c
-            tr = row + rel_r
-            if 0 <= tc < w and 0 <= tr < h:
-                prev = layer.get_tile(tc, tr)
-                prev_clone = prev.clone() if prev else None
-                new_item = template.clone()
-                new_item.col = tc
-                new_item.row = tr
-                layer.set_tile(tc, tr, new_item)
-                changes[(tc, tr)] = (prev_clone, new_item.clone())
+    def _get_effective_stamp(self, context: ToolContext) -> Optional[StampPreset]:
+        """Returns a non-destructive transformed copy of the active (or rolled) stamp."""
+        base_stamp: Optional[StampPreset] = None
+        rot, fx, fy = self.rotation, self.flip_x, self.flip_y
 
-        if changes:
-            cmd = TileBatchCommand(
+        if context.stamp_manager:
+            if self.randomizer_enabled:
+                if not self._rolled_stamp_id or context.stamp_manager.get_stamp(self._rolled_stamp_id) is None:
+                    self.reroll_randomizer(context)
+                if self._rolled_stamp_id:
+                    base_stamp = context.stamp_manager.get_stamp(self._rolled_stamp_id)
+                    rot = self._rolled_rotation
+                    fx = self._rolled_flip_x
+                    fy = self._rolled_flip_y
+            if base_stamp is None:
+                base_stamp = context.stamp_manager.get_active_stamp()
+
+        if base_stamp is not None and base_stamp.total_tile_count > 0:
+            return base_stamp.transformed_copy(rotation=rot, flip_x=fx, flip_y=fy)
+
+        # Fallback to clipboard tiles as a temporary single-layer stamp
+        if context.clipboard_tiles:
+            max_c = max(c for c, _ in context.clipboard_tiles) + 1
+            max_r = max(r for _, r in context.clipboard_tiles) + 1
+            temp = StampPreset(
+                name="Clipboard",
+                items={k: v.clone() for k, v in context.clipboard_tiles.items()},
+                width=max_c,
+                height=max_r,
+                tile_size=context.project.tile_size if context.project else 32,
+            )
+            return temp.transformed_copy(rotation=rot, flip_x=fx, flip_y=fy)
+        return None
+
+    # ------------------------------------------------------------------
+    # Multi-layer mapping resolution
+    # ------------------------------------------------------------------
+    def resolve_layer_targets(
+        self,
+        stamp: StampPreset,
+        context: ToolContext,
+        allow_prompt: bool = False,
+    ) -> Tuple[Optional[Dict[int, Dict[str, Any]]], bool]:
+        """
+        Resolves each stamp layer index to a target action:
+        - Single-layer stamp -> maps directly to context.active_layer.
+        - Multi-layer stamp -> uses cached approved mapping, or unambiguous exact (name + layer_type) match,
+          or invokes layer_mapping_resolver when allow_prompt=True.
+        Returns (mapping_or_none, needs_user_mapping).
+        """
+        if not context.project:
+            return None, False
+
+        active_map = context.project.get_active_map()
+
+        if stamp.layer_count <= 1:
+            if not context.active_layer or context.active_layer.layer_type == "group":
+                return None, False
+            return {0: {"action": "map", "target_layer_id": context.active_layer.id}}, False
+
+        # Check approved cached mapping for (project.id, stamp.id)
+        if context.stamp_manager:
+            cached = context.stamp_manager.get_layer_mapping(context.project.id, stamp.id)
+            if cached is not None:
+                valid = True
+                for idx, entry in cached.items():
+                    if entry.get("action") == "map" and active_map.get_layer(entry.get("target_layer_id", "")) is None:
+                        valid = False
+                        break
+                if valid and len(cached) == stamp.layer_count:
+                    return cached, False
+
+        # Attempt unambiguous exact (name + layer_type) auto-match
+        auto_mapping: Dict[int, Dict[str, Any]] = {}
+        unmatched = False
+        for idx, slayer in enumerate(stamp.layers):
+            matches = [
+                l for l in active_map.layers
+                if l.layer_type == slayer.layer_type and l.name == slayer.name
+            ]
+            if len(matches) == 1:
+                auto_mapping[idx] = {"action": "map", "target_layer_id": matches[0].id}
+            else:
+                unmatched = True
+
+        if not unmatched:
+            return auto_mapping, False
+
+        if allow_prompt and self.layer_mapping_resolver is not None:
+            resolved = self.layer_mapping_resolver(stamp, context)
+            if resolved is not None and context.stamp_manager:
+                context.stamp_manager.set_layer_mapping(context.project.id, stamp.id, resolved)
+            return resolved, False
+
+        return None, True
+
+    # ------------------------------------------------------------------
+    # Placement validation (used by BOTH preview and click)
+    # ------------------------------------------------------------------
+    def validate_placement(
+        self,
+        col: int,
+        row: int,
+        context: ToolContext,
+        stamp: Optional[StampPreset] = None,
+        mapping: Optional[Dict[int, Dict[str, Any]]] = None,
+    ) -> Tuple[bool, str]:
+        if stamp is None:
+            stamp = self._get_effective_stamp(context)
+        if stamp is None or not context.project:
+            return False, "stamp.error.no_stamp"
+
+        # 1. Tile size compatibility check (never silently scale incompatible grid sizes)
+        if stamp.tile_size != context.project.tile_size:
+            return False, "stamp.error.tile_size_mismatch"
+
+        # 2. Missing tileset check
+        if context.asset_manager is not None:
+            for aid in stamp.referenced_asset_ids():
+                if context.asset_manager.get_asset(aid) is None:
+                    return False, "stamp.error.missing_tileset"
+
+        # 3. Map bounds check using anchor offset
+        origin_c = col - stamp.anchor[0]
+        origin_r = row - stamp.anchor[1]
+        map_w = context.project.map_width
+        map_h = context.project.map_height
+        in_bounds_full = (
+            origin_c >= 0
+            and origin_r >= 0
+            and origin_c + stamp.width <= map_w
+            and origin_r + stamp.height <= map_h
+        )
+        if not in_bounds_full:
+            if not self.allow_partial_placement:
+                return False, "stamp.error.out_of_bounds"
+            if (
+                origin_c + stamp.width <= 0
+                or origin_r + stamp.height <= 0
+                or origin_c >= map_w
+                or origin_r >= map_h
+            ):
+                return False, "stamp.error.out_of_bounds"
+
+        # 4. Target layer lock & mapping check
+        if mapping is None:
+            mapping, needs_mapping = self.resolve_layer_targets(stamp, context, allow_prompt=False)
+            if needs_mapping:
+                return False, "stamp.error.needs_layer_mapping"
+        if not mapping:
+            return False, "stamp.error.no_target_layer"
+
+        active_map = context.project.get_active_map()
+        for entry in mapping.values():
+            if entry.get("action") == "map":
+                target_layer = active_map.get_layer(entry.get("target_layer_id", ""))
+                if target_layer is None:
+                    return False, "stamp.error.no_target_layer"
+                if active_map.get_effective_locked(target_layer):
+                    return False, "stamp.error.layer_locked"
+
+        return True, ""
+
+    # ------------------------------------------------------------------
+    # Core single-stamp application into stroke buffers
+    # ------------------------------------------------------------------
+    def _apply_stamp_at(self, col: int, row: int, context: ToolContext, allow_prompt: bool) -> bool:
+        stamp = self._get_effective_stamp(context)
+        if stamp is None or not context.project:
+            return False
+
+        mapping, _needs_mapping = self.resolve_layer_targets(stamp, context, allow_prompt=allow_prompt)
+        if mapping is None:
+            return False
+
+        ok, reason = self.validate_placement(col, row, context, stamp=stamp, mapping=mapping)
+        self.last_validation_ok = ok
+        self.last_validation_reason = reason
+        if not ok:
+            return False
+
+        active_map = context.project.get_active_map()
+        origin_c = col - stamp.anchor[0]
+        origin_r = row - stamp.anchor[1]
+        map_w = context.project.map_width
+        map_h = context.project.map_height
+
+        # Resolve / create target layers if approved by user mapping
+        resolved_layers: Dict[int, Layer] = {}
+        for idx, slayer in enumerate(stamp.layers):
+            entry = mapping.get(idx, {"action": "skip"})
+            action = entry.get("action", "skip")
+            if action == "skip":
+                continue
+            elif action == "map":
+                tl = active_map.get_layer(entry.get("target_layer_id", ""))
+                if tl is not None and not active_map.get_effective_locked(tl):
+                    resolved_layers[idx] = tl
+            elif action == "create":
+                existing = next(
+                    (l for l in active_map.layers if l.name == slayer.name and l.layer_type == slayer.layer_type),
+                    None,
+                )
+                if existing is not None:
+                    resolved_layers[idx] = existing
+                else:
+                    new_layer = Layer(name=slayer.name, layer_type=slayer.layer_type, opacity=slayer.opacity)
+                    insert_idx = len(active_map.layers)
+                    active_map.layers.insert(insert_idx, new_layer)
+                    self._stroke_created_layers.append((insert_idx, new_layer))
+                    resolved_layers[idx] = new_layer
+                    entry["action"] = "map"
+                    entry["target_layer_id"] = new_layer.id
+
+        if context.stamp_manager and stamp.layer_count > 1:
+            context.stamp_manager.set_layer_mapping(context.project.id, stamp.id, mapping)
+
+        placed_any = False
+        for idx, slayer in enumerate(stamp.layers):
+            target_layer = resolved_layers.get(idx)
+            if target_layer is None:
+                continue
+            changes = self._stroke_layer_changes.setdefault(target_layer.id, {})
+
+            if self.placement_mode == self.MODE_REPLACE:
+                coords_to_visit = [
+                    (rc, rr)
+                    for rr in range(stamp.height)
+                    for rc in range(stamp.width)
+                ]
+            else:
+                coords_to_visit = list(slayer.items.keys())
+
+            for rc, rr in coords_to_visit:
+                tc = origin_c + rc
+                tr = origin_r + rr
+                if not (0 <= tc < map_w and 0 <= tr < map_h):
+                    continue
+
+                template = slayer.items.get((rc, rr))
+                existing_tile = target_layer.get_tile(tc, tr)
+
+                if self.placement_mode == self.MODE_EMPTY_ONLY and existing_tile is not None:
+                    continue
+                if self.placement_mode == self.MODE_TRANSPARENT and template is None:
+                    continue
+
+                if (tc, tr) not in changes:
+                    orig_old = existing_tile.clone() if existing_tile else None
+                else:
+                    orig_old = changes[(tc, tr)][0]
+
+                if template is None:
+                    if existing_tile is not None:
+                        target_layer.set_tile(tc, tr, None)
+                        changes[(tc, tr)] = (orig_old, None)
+                        placed_any = True
+                else:
+                    new_item = template.clone()
+                    new_item.col = tc
+                    new_item.row = tr
+                    target_layer.set_tile(tc, tr, new_item)
+                    changes[(tc, tr)] = (orig_old, new_item.clone())
+                    placed_any = True
+
+        if placed_any:
+            context.project.is_modified = True
+            if context.stamp_manager and stamp.id in context.stamp_manager.stamps:
+                context.stamp_manager.mark_used(stamp.id)
+            if self.randomizer_enabled:
+                self.reroll_randomizer(context)
+        return placed_any
+
+    def _commit_stroke(self, context: ToolContext) -> None:
+        non_empty_changes = {lid: ch for lid, ch in self._stroke_layer_changes.items() if ch}
+        if non_empty_changes or self._stroke_created_layers:
+            cmd = StampPlacementCommand(
                 context.project,
-                layer.id,
-                changes,
+                non_empty_changes,
+                created_layers=self._stroke_created_layers,
                 description="Użycie stempla",
             )
             context.history_manager.push(cmd)
+        self._stroke_active = False
+        self._stroke_last_pos = None
+        self._stroke_layer_changes = {}
+        self._stroke_created_layers = []
+
+    def on_press(self, col: int, row: int, context: ToolContext) -> None:
+        self._stroke_active = True
+        self._stroke_last_pos = None
+        self._stroke_layer_changes = {}
+        self._stroke_created_layers = []
+
+        if self._apply_stamp_at(col, row, context, allow_prompt=True):
+            self._stroke_last_pos = (col, row)
+
+        if not self.continuous_mode:
+            self._commit_stroke(context)
+
+    def on_drag(self, col: int, row: int, context: ToolContext) -> None:
+        if not self.continuous_mode or not self._stroke_active:
+            return
+        stamp = self._get_effective_stamp(context)
+        if stamp is None:
+            return
+        if self._stroke_last_pos is not None:
+            last_c, last_r = self._stroke_last_pos
+            step_x = max(1, stamp.width + self.continuous_spacing)
+            step_y = max(1, stamp.height + self.continuous_spacing)
+            if abs(col - last_c) < step_x and abs(row - last_r) < step_y:
+                return
+        if self._apply_stamp_at(col, row, context, allow_prompt=False):
+            self._stroke_last_pos = (col, row)
+
+    def on_release(self, col: int, row: int, context: ToolContext) -> None:
+        if self._stroke_active:
+            self._commit_stroke(context)
 
     def get_preview_items(self, context: ToolContext) -> List[MapItem]:
-        items = self._get_items(context)
-        if not items:
+        stamp = self._get_effective_stamp(context)
+        if stamp is None:
+            self.last_validation_ok = False
+            self.last_validation_reason = "stamp.error.no_stamp"
+            self.last_preview_rect = None
             return []
-        previews = []
-        for (rel_c, rel_r), item in items.items():
-            clone = item.clone()
-            clone.col = context.cursor_col + rel_c
-            clone.row = context.cursor_row + rel_r
-            previews.append(clone)
+
+        col = context.cursor_col
+        row = context.cursor_row
+        origin_c = col - stamp.anchor[0]
+        origin_r = row - stamp.anchor[1]
+        self.last_preview_rect = QRect(origin_c, origin_r, stamp.width, stamp.height)
+
+        ok, reason = self.validate_placement(col, row, context, stamp=stamp)
+        self.last_validation_ok = ok
+        self.last_validation_reason = reason
+
+        map_w = context.project.map_width if context.project else 99999
+        map_h = context.project.map_height if context.project else 99999
+        previews: List[MapItem] = []
+
+        for slayer in stamp.layers:
+            for (rc, rr), item in slayer.items.items():
+                tc = origin_c + rc
+                tr = origin_r + rr
+                if self.allow_partial_placement and not (0 <= tc < map_w and 0 <= tr < map_h):
+                    continue
+                clone = item.clone()
+                clone.col = tc
+                clone.row = tr
+                previews.append(clone)
         return previews

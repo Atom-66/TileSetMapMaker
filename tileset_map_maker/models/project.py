@@ -32,6 +32,8 @@ class Project:
         # Collection of maps
         self.maps: Dict[str, MapModel] = {}
         self.active_map_id: str = ""
+        # Project-scoped stamps (serialized as list of StampPreset dicts in .tmmap)
+        self.project_stamps: List[Dict[str, Any]] = []
 
         # Create initial primary map
         initial_map = MapModel(
@@ -383,6 +385,7 @@ class Project:
             "name": self.name,
             "active_map_id": self.active_map_id,
             "maps": [m.to_dict() for m in self.maps.values()],
+            "project_stamps": list(self.project_stamps),
             # Legacy compatibility fields
             "map_width": active_m.map_width,
             "map_height": active_m.map_height,
@@ -404,6 +407,10 @@ class Project:
             is_bg_transparent=data.get("is_bg_transparent", False),
         )
         proj.id = data.get("id", proj.id)
+        if isinstance(data.get("project_stamps"), list):
+            proj.project_stamps = [
+                d for d in data["project_stamps"] if isinstance(d, dict)
+            ]
 
         # 1. New multi-map format
         if "maps" in data and data["maps"]:

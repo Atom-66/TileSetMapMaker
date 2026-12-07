@@ -124,6 +124,7 @@ class IconFactory:
         "zoom-out": "zoom-out",
         "target": "target",
         "copy": "copy",
+        "cut": "slice",
         "paste": "clipboard",
         "clipboard": "clipboard",
         "check": "check",
