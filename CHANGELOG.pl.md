@@ -6,6 +6,14 @@ Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w t
 
 ## [Unreleased]
 
+## [6.1.2] - 2026-12-07
+
+### Poprawki błędów
+- Dodano przewijanie paneli w małych oknach, umożliwiając zmianę rozmiaru okna bez utraty dostępu do kontrolek.
+- Naprawiono nieaktualne miniatury stempli i mylące ostrzeżenia przy uruchamianiu, gdy powiązany tileset nie został jeszcze przywrócony; brakujące tilesety nadal można ponownie przypisać.
+- Zachowano szczegółowe obwódki ścieżek 2×2, gdy wnętrze i otaczający teren mają podobne kolory, również dla śnieżnego terenu.
+- Zachowano oryginalne szczegóły obrzeży ścieżek 3×3 z brakującym środkiem oraz zewnętrzny teren wokół zwartych, wielowarstwowych ścieżek 2×2.
+
 ## [6.1.1] - 2026-12-07
 
 ### Poprawki błędów

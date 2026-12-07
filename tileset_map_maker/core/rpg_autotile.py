@@ -789,6 +789,38 @@ def _tile_texture_activity(
     return diff_sum / float(max(1, cnt))
 
 
+def _detailed_ring_shifts(
+    patch: QImage, ts: int, cr: int, cg: int, cb: int, rim_balance: float
+) -> Optional[Tuple[int, int, int, int]]:
+    strips = (
+        (patch.copy(ts, 0, ts, ts), "y", True),
+        (patch.copy(ts, 2 * ts, ts, ts), "y", False),
+        (patch.copy(0, ts, ts, ts), "x", True),
+        (patch.copy(2 * ts, ts, ts, ts), "x", False),
+    )
+    depths = []
+    step = max(1, ts // 32)
+    for strip, axis, from_start in strips:
+        detail = 0
+        for y in range(0, ts - 2 * step, 2 * step):
+            for x in range(0, ts - 2 * step, 2 * step):
+                pixels = [strip.pixel(x + dx * step, y + dy * step)
+                          for dy in range(3) for dx in range(3)]
+                detail += (len(set(pixels)) >= 5 and
+                           sum(_pixel_dist_from_rgb(p, cr, cg, cb) > 0.12 for p in pixels) >= 2)
+        if detail < 2:
+            return None
+        depth = _measure_outer_rim(
+            strip, lambda p: _pixel_dist_from_rgb(p, cr, cg, cb) <= 0.12, axis, from_start
+        )
+        if depth < 3:
+            return None
+        depths.append(depth)
+    margin = max(1, round(ts / 16 + (0.4 - rim_balance) * ts / 2))
+    shifts = [max(0, min(ts // 2, depth - margin)) for depth in depths]
+    return shifts[0], shifts[1], shifts[2], shifts[3]
+
+
 def _measure_bank_depth(
     strip: QImage, is_inner_fn: Any, axis: str, from_start: bool
 ) -> int:
@@ -1313,6 +1345,8 @@ def synthesize_vx_ace_from_3x3(
     companion_2x2: Optional[QImage] = None,
     rim_balance: float = 0.40,
     preserve_transparent_center: bool = False,
+    bank_shifts: Optional[Tuple[int, int, int, int]] = None,
+    preserve_outer_rim: bool = False,
 ) -> QImage:
     """
     Converts a 3x3 tilesheet block into a full RPG Maker VX Ace (2x3 tiles = 4x6 half-tiles)
@@ -1344,16 +1378,23 @@ def synthesize_vx_ace_from_3x3(
         and all(src.pixel(x, y) >> 24 == 0
                 for y in range(ts, 2 * ts) for x in range(ts, 2 * ts))
     )
+    detailed_shifts = None
     if empty_center and (mat["contrast"] < 0.08 or mat["contrast"] >= 0.35):
+        balance = max(0.18, min(0.65, float(rim_balance)))
+        if mat["contrast"] < 0.08:
+            detailed_shifts = _detailed_ring_shifts(
+                src, ts, mat["cr"], mat["cg"], mat["cb"], balance
+            )
         fill = _synthesize_interior_fill_from_ring(
             src, ts, mat=mat, st=ht, sb=ht, prefer_inner_boundary=True
         )
         painter = QPainter(src)
         painter.drawImage(ts, ts, fill)
         painter.end()
-        balance = max(0.18, min(0.65, float(rim_balance)))
-        extent = max(1, round(3 * ts / 2 * (1 - balance) / 0.60))
-        return _sweep_path_cap(_scale_path_cap(src, ts, extent), ts)
+        if detailed_shifts is None:
+            extent = max(1, round(3 * ts / 2 * (1 - balance) / 0.60))
+            return _sweep_path_cap(_scale_path_cap(src, ts, extent), ts)
+        bank_shifts = detailed_shifts
     is_inner = (lambda pixel: pixel >> 24 <= 20) if preserve_transparent_center else mat["is_pure_interior"]
     cr, cg, cb = mat["cr"], mat["cg"], mat["cb"]
 
@@ -1382,6 +1423,24 @@ def synthesize_vx_ace_from_3x3(
     sb = _calc_shift(bank_b)
     sl = _calc_shift(bank_l)
     sr = _calc_shift(bank_r)
+    if bank_shifts is not None:
+        st, sb, sl, sr = bank_shifts
+    elif preserve_outer_rim and not mat["outer_is_transparent"]:
+        outer_depths = (
+            _measure_outer_rim(top_tile, mat["is_outer"], "y", True),
+            _measure_outer_rim(bot_tile, mat["is_outer"], "y", False),
+            _measure_outer_rim(left_tile, mat["is_outer"], "x", True),
+            _measure_outer_rim(right_tile, mat["is_outer"], "x", False),
+        )
+        banks = (bank_t, bank_b, bank_l, bank_r)
+        if all(depth >= max(3, ts // 10) and bank >= ts * 0.7
+               and bank - depth >= max(4, ts // 8)
+               for depth, bank in zip(outer_depths, banks)):
+            margin = max(1, round(ts / 16 + (clamped_balance - 0.4) * ht))
+            st, sb, sl, sr = (
+                min(shift, max(0, depth - margin))
+                for shift, depth in zip((st, sb, sl, sr), outer_depths)
+            )
 
     # Extract shifted outer corner half-tiles
     q_tl = src.copy(sl, st, ht, ht)
@@ -1666,6 +1725,8 @@ def synthesize_vx_ace_from_3x3(
         p_inner.drawImage(dest_x, dest_y, quad)
     p_inner.end()
 
+    if detailed_shifts is not None:
+        _anchor_path_seams(res, ts)
     return res
 
 
@@ -1853,6 +1914,28 @@ def _sweep_path_cap(cap: QImage, ts: int) -> QImage:
     return result
 
 
+def _anchor_path_seams(result: QImage, ts: int) -> None:
+    ht = ts // 2
+    for i in range(ht):
+        result.setPixel(2 * ht, 2 * ht + i, result.pixel(ht - 1, i))
+        result.setPixel(2 * ht - 1, 2 * ht + i, result.pixel(ht - 1, i))
+        result.setPixel(2 * ht, 5 * ht + i, result.pixel(ht - 1, ht + i))
+        result.setPixel(2 * ht - 1, 5 * ht + i, result.pixel(ht - 1, ht + i))
+        result.setPixel(i, 4 * ht, result.pixel(i, ht - 1))
+        result.setPixel(i, 4 * ht - 1, result.pixel(i, ht - 1))
+        result.setPixel(3 * ht + i, 4 * ht, result.pixel(ht + i, ht - 1))
+        result.setPixel(3 * ht + i, 4 * ht - 1, result.pixel(ht + i, ht - 1))
+    for i in range(ht):
+        result.setPixel(2 * ht + i, 0, result.pixel(i, 4 * ht - 1))
+        result.setPixel(3 * ht + i, 0, result.pixel(3 * ht + i, 4 * ht - 1))
+        result.setPixel(2 * ht + i, 2 * ht - 1, result.pixel(i, 4 * ht))
+        result.setPixel(3 * ht + i, 2 * ht - 1, result.pixel(3 * ht + i, 4 * ht))
+        result.setPixel(2 * ht, i, result.pixel(2 * ht - 1, 2 * ht + i))
+        result.setPixel(4 * ht - 1, i, result.pixel(2 * ht, 2 * ht + i))
+        result.setPixel(2 * ht, ht + i, result.pixel(2 * ht - 1, 5 * ht + i))
+        result.setPixel(4 * ht - 1, ht + i, result.pixel(2 * ht, 5 * ht + i))
+
+
 def _scale_path_cap(patch: QImage, ts: int, extent: int) -> QImage:
     mid = patch.width() // 2
     if extent == mid:
@@ -1882,6 +1965,73 @@ def _has_compact_pixel_detail(patch: QImage, ts: int) -> bool:
             detailed += len(colors) >= 5
             total += 1
     return detailed > 0 and detailed * 25 >= total
+
+
+def _has_compact_intermediate_rim(patch: QImage, ts: int) -> bool:
+    center = [patch.pixel(x, y) for y in range(ts - 3, ts + 3)
+              for x in range(ts - 3, ts + 3) if patch.pixel(x, y) >> 24 > 180]
+    border = [patch.pixel(x, y) for k in range(2 * ts)
+              for x, y in ((k, 0), (k, 2 * ts - 1), (0, k), (2 * ts - 1, k))
+              if patch.pixel(x, y) >> 24 > 180]
+    if len(center) < 18 or len(border) < 4 * ts:
+        return False
+    core, outer = _median_rgb(center), _median_rgb(border)
+    if sum(abs(a - b) for a, b in zip(core, outer)) < 60:
+        return False
+    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        pixels = [patch.pixel(ts + dx * r, ts + dy * r) for r in range(2, ts)]
+        count = sum(p >> 24 > 180 and _pixel_dist_from_rgb(p, *core) > 0.13
+                    and _pixel_dist_from_rgb(p, *outer) > 0.13 for p in pixels)
+        if count < max(3, ts // 8):
+            return False
+    return True
+
+
+def _outlined_2x2_bounds(patch: QImage, ts: int) -> Optional[Tuple[int, int, int, int]]:
+    """Recognize a compact outline even when its interior matches the background."""
+    if ts % 2:
+        return None
+    center = [patch.pixel(x, y) for y in range(ts - 3, ts + 3)
+              for x in range(ts - 3, ts + 3)]
+    if any(p >> 24 <= 180 for p in center):
+        return None
+    cr, cg, cb = _median_rgb(center)
+    border = [patch.pixel(x, y) for k in range(2 * ts)
+              for x, y in ((k, 0), (k, 2 * ts - 1), (0, k), (2 * ts - 1, k))]
+    if any(p >> 24 <= 180 for p in border):
+        return None
+    outside = _median_rgb(border)
+    if sum(abs(a - b) for a, b in zip((cr, cg, cb), outside)) >= 30:
+        return None
+    if sum(_pixel_dist_from_rgb(p, cr, cg, cb) > 0.12 for p in border) > len(border) // 20:
+        return None
+
+    def contour_radius(dx: int, dy: int) -> Optional[int]:
+        hits = []
+        for offset in range(-2, 3):
+            samples = [
+                _pixel_dist_from_rgb(patch.pixel(ts + dx * r + dy * offset,
+                                                ts + dy * r - dx * offset), cr, cg, cb)
+                for r in range(2, ts - 2)
+            ]
+            edge = next((r + 2 for r, value in enumerate(samples) if value > 0.12), None)
+            if edge is not None and any(value < 0.08 for value in samples[edge:]):
+                hits.append(edge)
+        if len(hits) < 4:
+            return None
+        return sorted(hits)[len(hits) // 2]
+
+    radii = [contour_radius(dx, dy) for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1))]
+    if any(radius is None for radius in radii):
+        return None
+    radii = [radius for radius in radii if radius is not None]
+    if min(radii) < max(3, ts // 4) or max(radii) > ts * 0.65:
+        return None
+    diagonals = [contour_radius(dx, dy) for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1))]
+    if sum(radius is not None and radius >= max(2, ts // 6) for radius in diagonals) < 3:
+        return None
+    left, right, top, bottom = radii
+    return ts - left, ts + right - 1, ts - top, ts + bottom - 1
 
 
 def _centered_path_source(patch: QImage, ts: int, rim_balance: float) -> Optional[QImage]:
@@ -1951,9 +2101,19 @@ def synthesize_vx_ace_from_2x2(
     """
     ts = max(8, int(tile_size))
     ht = ts // 2
+    outlined = _outlined_2x2_bounds(patch_2x2, ts)
     is_tight, (ix0, ix1, iy0, iy1) = _is_closed_2x2_patch(patch_2x2, ts)
+    if outlined is not None:
+        is_tight = True
+        ix0, ix1, iy0, iy1 = outlined
     irregular_contour = is_tight and _has_detailed_2x2_contour(patch_2x2, ts)
-    compact_detail = is_tight and not irregular_contour and _has_compact_pixel_detail(patch_2x2, ts)
+    multilayer = (
+        is_tight and max(ix1 - ix0, iy1 - iy0) <= ts // 2
+        and _has_compact_intermediate_rim(patch_2x2, ts)
+    )
+    compact_detail = is_tight and (outlined is not None or (
+        not irregular_contour and (multilayer or _has_compact_pixel_detail(patch_2x2, ts))
+    ))
     detailed_contour = irregular_contour or compact_detail
     if not detailed_contour:
         centered = _centered_path_source(patch_2x2, ts, rim_balance)
@@ -2006,33 +2166,29 @@ def synthesize_vx_ace_from_2x2(
         if detailed_contour:
             # The 3x3 synthesizer interprets balance as bank width, not surface width.
             rim_balance = 0.8 - max(0.18, min(0.65, float(rim_balance)))
+        bank_shifts = None
+        if outlined is not None:
+            target_bank = max(3, round(ht * max(0.18, min(0.65, rim_balance))))
+
+            def shift(depth: int) -> int:
+                return max(0, min(ht, depth - target_bank))
+
+            bank_shifts = (
+                shift(iy0), shift(2 * ts - 1 - iy1),
+                shift(ix0), shift(2 * ts - 1 - ix1),
+            )
         result = synthesize_vx_ace_from_3x3(
             virtual_3x3, ts, rim_balance=rim_balance,
             preserve_transparent_center=compact_detail and all(
                 patch_2x2.pixel(ts + dx, ts + dy) >> 24 <= 20
                 for dy in range(-2, 2) for dx in range(-2, 2)
             ),
+            bank_shifts=bank_shifts,
+            preserve_outer_rim=compact_detail and outlined is None,
         )
         if compact_detail:
             # Anchor the arm and inner-corner seams to their adjoining source quadrants.
-            for i in range(ht):
-                result.setPixel(2 * ht, 2 * ht + i, result.pixel(ht - 1, i))
-                result.setPixel(2 * ht - 1, 2 * ht + i, result.pixel(ht - 1, i))
-                result.setPixel(2 * ht, 5 * ht + i, result.pixel(ht - 1, ht + i))
-                result.setPixel(2 * ht - 1, 5 * ht + i, result.pixel(ht - 1, ht + i))
-                result.setPixel(i, 4 * ht, result.pixel(i, ht - 1))
-                result.setPixel(i, 4 * ht - 1, result.pixel(i, ht - 1))
-                result.setPixel(3 * ht + i, 4 * ht, result.pixel(ht + i, ht - 1))
-                result.setPixel(3 * ht + i, 4 * ht - 1, result.pixel(ht + i, ht - 1))
-            for i in range(ht):
-                result.setPixel(2 * ht + i, 0, result.pixel(i, 4 * ht - 1))
-                result.setPixel(3 * ht + i, 0, result.pixel(3 * ht + i, 4 * ht - 1))
-                result.setPixel(2 * ht + i, 2 * ht - 1, result.pixel(i, 4 * ht))
-                result.setPixel(3 * ht + i, 2 * ht - 1, result.pixel(3 * ht + i, 4 * ht))
-                result.setPixel(2 * ht, i, result.pixel(2 * ht - 1, 2 * ht + i))
-                result.setPixel(4 * ht - 1, i, result.pixel(2 * ht, 2 * ht + i))
-                result.setPixel(2 * ht, ht + i, result.pixel(2 * ht - 1, 5 * ht + i))
-                result.setPixel(4 * ht - 1, ht + i, result.pixel(2 * ht, 5 * ht + i))
+            _anchor_path_seams(result, ts)
         return result
 
     # Standard full-width 2x2 block

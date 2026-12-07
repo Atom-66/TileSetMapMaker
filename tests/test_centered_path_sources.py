@@ -73,6 +73,188 @@ class CenteredPathSourceTests(unittest.TestCase):
             sum(default_island.pixelColor(x, 16) != QColor("ivory") for x in range(32)),
         )
 
+    def test_ring_with_matching_interior_and_surround_keeps_both_path_edges(self):
+        for background, rim in ((QColor(224, 242, 243), QColor(35, 101, 140)),
+                                (QColor(55, 55, 55), QColor(190, 185, 175))):
+            with self.subTest(background=background.name()):
+                patch = QImage(64, 64, QImage.Format.Format_ARGB32)
+                patch.fill(background)
+                for y in range(64):
+                    for x in range(64):
+                        radius = ((x - 31.5) ** 2 + (y - 31.5) ** 2) ** 0.5
+                        if 11 <= radius < 15:
+                            patch.setPixelColor(x, y, rim)
+
+                for balance in (0.18, 0.4, 0.65):
+                    with self.subTest(balance=balance):
+                        source, _, _ = synthesize_from_tileset_context(
+                            patch, 0, 0, 32, w_tiles=2, h_tiles=2, rim_balance=balance
+                        )
+                        horizontal = self.rendered_tile(source, MASK_E | MASK_W)
+                        vertical = self.rendered_tile(source, MASK_N | MASK_S)
+                        for tile, horizontal_axis in ((horizontal, True), (vertical, False)):
+                            for along in (0, 8, 16, 24, 31):
+                                profile = [tile.pixelColor(along, across) if horizontal_axis
+                                           else tile.pixelColor(across, along)
+                                           for across in range(32)]
+                                self.assertTrue(any(c == rim for c in profile[:14]))
+                                self.assertTrue(any(c == rim for c in profile[18:]))
+                                self.assertTrue(all(c == background for c in profile[14:18]))
+                        for north, east in ((True, True), (True, False),
+                                            (False, True), (False, False)):
+                            bend = self.rendered_tile(source, (MASK_N if north else MASK_S)
+                                                      | (MASK_E if east else MASK_W))
+                            for i in range(32):
+                                self.assertEqual(bend.pixel(i, 0 if north else 31),
+                                                 vertical.pixel(i, 31 if north else 0))
+                                self.assertEqual(bend.pixel(31 if east else 0, i),
+                                                 horizontal.pixel(0 if east else 31, i))
+                        for mask in (MASK_E, MASK_W, MASK_N, MASK_S):
+                            cap = self.rendered_tile(source, mask)
+                            for i in range(32):
+                                if mask == MASK_E:
+                                    self.assertEqual(cap.pixel(31, i), horizontal.pixel(0, i))
+                                elif mask == MASK_W:
+                                    self.assertEqual(cap.pixel(0, i), horizontal.pixel(31, i))
+                                elif mask == MASK_S:
+                                    self.assertEqual(cap.pixel(i, 31), vertical.pixel(i, 0))
+                                else:
+                                    self.assertEqual(cap.pixel(i, 0), vertical.pixel(i, 31))
+
+    def test_matching_background_with_straight_stripes_is_not_a_closed_outline(self):
+        from tileset_map_maker.core.rpg_autotile import _outlined_2x2_bounds
+
+        patch = QImage(64, 64, QImage.Format.Format_ARGB32)
+        patch.fill(QColor("ivory"))
+        for y in range(64):
+            for x in range(64):
+                if 19 <= x <= 21 or 43 <= x <= 45 or 19 <= y <= 21 or 43 <= y <= 45:
+                    patch.setPixelColor(x, y, QColor("navy"))
+        self.assertIsNone(_outlined_2x2_bounds(patch, 32))
+        patch.fill(QColor("ivory"))
+        for y in range(64):
+            for x in range(64):
+                if ((19 <= x <= 21 or 43 <= x <= 45) and 27 <= y <= 37
+                        or (19 <= y <= 21 or 43 <= y <= 45) and 27 <= x <= 37):
+                    patch.setPixelColor(x, y, QColor("navy"))
+        self.assertIsNone(_outlined_2x2_bounds(patch, 32))
+
+    def test_textured_matching_background_ring_preserves_detail_and_width_control(self):
+        patch = QImage(64, 64, QImage.Format.Format_ARGB32)
+        patch.fill(QColor(224, 242, 243))
+        for y in range(64):
+            for x in range(64):
+                radius = ((x - 31.5) ** 2 + (y - 31.5) ** 2) ** 0.5
+                if 11 <= radius < 16:
+                    patch.setPixelColor(
+                        x, y, QColor(25 + (x * 13 + y * 7) % 45,
+                                     75 + (x * 3 + y * 17) % 40,
+                                     120 + (x * 11 + y * 3) % 45)
+                    )
+        original = self.detailed_blocks(patch)
+        widths = []
+        for balance in (0.28, 0.4, 0.52):
+            source, _, _ = synthesize_from_tileset_context(
+                patch, 0, 0, 32, w_tiles=2, h_tiles=2, rim_balance=balance
+            )
+            for mask in (MASK_E | MASK_W, MASK_N | MASK_S):
+                with self.subTest(balance=balance, mask=mask):
+                    tile = self.rendered_tile(source, mask)
+                    self.assertGreaterEqual(len(original & self.detailed_blocks(tile)), 10)
+            tile = self.rendered_tile(source, MASK_E | MASK_W)
+            rim = [y for y in range(32) if tile.pixelColor(16, y).red() < 100]
+            widths.append(min(y for y in rim if y > 16) - max(y for y in rim if y < 16) - 1)
+        self.assertLess(widths[0], widths[1])
+        self.assertLess(widths[1], widths[2])
+
+    def test_empty_3x3_center_preserves_detailed_snow_outline(self):
+        patch = QImage(96, 96, QImage.Format.Format_ARGB32)
+        patch.fill(QColor(224, 242, 243))
+        for y in range(96):
+            for x in range(96):
+                radius = ((x - 47.5) ** 2 + (y - 47.5) ** 2) ** 0.5
+                if 28 <= radius < 34 + (x * 7 + y * 11) % 4:
+                    patch.setPixelColor(
+                        x, y, QColor(35 + (x * 13 + y * 7) % 50,
+                                     85 + (x * 3 + y * 17) % 50,
+                                     140 + (x * 11 + y * 3) % 50)
+                    )
+                if 32 <= x < 64 and 32 <= y < 64:
+                    patch.setPixelColor(x, y, QColor(0, 0, 0, 0))
+        for size in (32, 64):
+            with self.subTest(size=size):
+                image = patch.scaled(3 * size, 3 * size)
+                original = self.detailed_blocks(image)
+                source, _, _ = synthesize_from_tileset_context(
+                    image, 0, 0, size, w_tiles=3, h_tiles=3
+                )
+                autotile = RPGAutotile(tile_size=size)
+                autotile.set_source_qimage(source)
+                autotile.get_atlas_pixmap()
+
+                def tile(mask):
+                    return autotile._atlas_image.copy(*autotile.get_tile_slice_for_mask(mask))
+
+                for mask in (MASK_E | MASK_W, MASK_N | MASK_S):
+                    rendered = tile(mask)
+                    self.assertGreaterEqual(len(original & self.detailed_blocks(rendered)), 10)
+                    for y in range(3 * size // 8, 5 * size // 8):
+                        for x in range(3 * size // 8, 5 * size // 8):
+                            self.assertGreater(rendered.pixelColor(x, y).alpha(), 180)
+                horizontal = tile(MASK_E | MASK_W)
+                vertical = tile(MASK_N | MASK_S)
+                for north, east in ((True, True), (True, False),
+                                    (False, True), (False, False)):
+                    bend = tile((MASK_N if north else MASK_S) | (MASK_E if east else MASK_W))
+                    for i in range(1, size - 1):
+                        self.assertEqual(bend.pixel(i, 0 if north else size - 1),
+                                         vertical.pixel(i, size - 1 if north else 0))
+                        self.assertEqual(bend.pixel(size - 1 if east else 0, i),
+                                         horizontal.pixel(0 if east else size - 1, i))
+
+    def test_multilayer_compact_ring_keeps_outer_terrain_and_rock_rim(self):
+        patch = QImage(64, 64, QImage.Format.Format_ARGB32)
+        outer = QColor(79, 137, 157)
+        rock = QColor(107, 60, 46)
+        interior = QColor(189, 230, 229)
+        patch.fill(outer)
+        for y in range(64):
+            for x in range(64):
+                radius = ((x - 31.5) ** 2 + (y - 31.5) ** 2) ** 0.5
+                if radius < 17:
+                    patch.setPixelColor(x, y, rock)
+                if radius < 7:
+                    patch.setPixelColor(x, y, interior)
+        widths = []
+        for balance in (0.28, 0.4, 0.52):
+            source, _, _ = synthesize_from_tileset_context(
+                patch, 0, 0, 32, w_tiles=2, h_tiles=2, rim_balance=balance
+            )
+            for mask in (MASK_E | MASK_W, MASK_N | MASK_S):
+                with self.subTest(balance=balance, mask=mask):
+                    tile = self.rendered_tile(source, mask)
+                    profile = [tile.pixelColor(16, i) if mask == MASK_E | MASK_W
+                               else tile.pixelColor(i, 16) for i in range(32)]
+                    self.assertIn(outer, profile[:5])
+                    self.assertIn(rock, profile[5:16])
+                    self.assertEqual(profile[16], interior)
+                    self.assertIn(rock, profile[17:27])
+                    self.assertIn(outer, profile[27:])
+                    if mask == MASK_E | MASK_W:
+                        widths.append(profile.count(interior))
+            horizontal = self.rendered_tile(source, MASK_E | MASK_W)
+            vertical = self.rendered_tile(source, MASK_N | MASK_S)
+            for north, east in ((True, True), (True, False), (False, True), (False, False)):
+                bend = self.rendered_tile(source, (MASK_N if north else MASK_S)
+                                          | (MASK_E if east else MASK_W))
+                for i in range(1, 31):
+                    self.assertEqual(bend.pixel(i, 0 if north else 31),
+                                     vertical.pixel(i, 31 if north else 0))
+                    self.assertEqual(bend.pixel(31 if east else 0, i),
+                                     horizontal.pixel(0 if east else 31, i))
+        self.assertLess(widths[0], widths[1])
+        self.assertLess(widths[1], widths[2])
+
     def test_detailed_grass_surface_width_setting(self):
         sheet = QImage(str(Path(__file__).resolve().parents[1] / "sample_assets/terrain_summer.png"))
         for row in (13, 18):

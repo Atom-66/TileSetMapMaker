@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Atom-66
 from typing import Callable, List, Optional, Tuple
 
-from PyQt6.QtCore import Qt, QSize, QEvent
+from PyQt6.QtCore import Qt, QSize, QEvent, QTimer
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QFrame,
@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMenu,
     QSizePolicy,
+    QSpinBox,
     QToolButton,
     QWidget,
     QWidgetAction,
@@ -77,6 +78,17 @@ class ContextToolBar(QWidget):
     # ------------------------------------------------------------------
     # Metrics & Theme Sync
     # ------------------------------------------------------------------
+    def minimumSizeHint(self) -> QSize:
+        margins = self._layout.contentsMargins()
+        width = (
+            margins.left() + margins.right()
+            + self._tool_icon.width()
+            + self._tool_label.sizeHint().width()
+            + self._overflow_btn.sizeHint().width()
+            + 3 * self._layout.spacing()
+        )
+        return QSize(width, super().minimumSizeHint().height())
+
     def _control_height(self) -> int:
         fm_h = self.fontMetrics().height()
         return max(24, fm_h + 10)
@@ -290,9 +302,27 @@ class ContextToolBar(QWidget):
                 proxy.triggered.connect(lambda _ch=False, ctrl=w: ctrl.toggle())
                 self._overflow_menu.addAction(proxy)
                 added_any = True
+            elif isinstance(w, QSpinBox):
+                row = QWidget(self._overflow_menu)
+                layout = QHBoxLayout(row)
+                layout.setContentsMargins(8, 2, 8, 2)
+                index = next(i for i, (item, _) in enumerate(self._items) if item is w)
+                if index and isinstance(self._items[index - 1][0], QLabel):
+                    layout.addWidget(QLabel(self._items[index - 1][0].text(), row))
+                proxy = QSpinBox(row)
+                proxy.setRange(w.minimum(), w.maximum())
+                proxy.setSingleStep(w.singleStep())
+                proxy.setPrefix(w.prefix())
+                proxy.setSuffix(w.suffix())
+                proxy.setValue(w.value())
+                proxy.valueChanged.connect(w.setValue)
+                w.valueChanged.connect(proxy.setValue)
+                layout.addWidget(proxy)
+                action = QWidgetAction(self._overflow_menu)
+                action.setDefaultWidget(row)
+                self._overflow_menu.addAction(action)
+                added_any = True
             else:
-                # Non-button control (e.g. QComboBox / QSpinBox): embed safely via QWidgetAction if needed
-                # Keep original widget hidden inline, show label summary or skip duplicate parenting
                 if hasattr(w, "currentText") and hasattr(w, "count"):
                     sub = self._overflow_menu.addMenu(w.currentText())
                     for i in range(w.count()):
@@ -317,4 +347,4 @@ class ContextToolBar(QWidget):
             QEvent.Type.PaletteChange,
         ):
             self._sync_metrics()
-            self._update_overflow()
+            QTimer.singleShot(0, self._update_overflow)

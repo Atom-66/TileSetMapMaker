@@ -13,6 +13,8 @@ from PyQt6.QtWidgets import (
     QToolButton,
     QTabWidget,
     QStatusBar,
+    QScrollArea,
+    QSizePolicy,
     QLabel,
     QFileDialog,
     QMessageBox,
@@ -42,7 +44,7 @@ from ..core.tools.object_tool import ObjectTool
 from ..core.tools.base import BaseTool
 from .icons import IconFactory
 from .map_canvas import MapCanvas
-from .tileset_palette_widget import TilesetPaletteWidget
+from .tileset_palette_widget import ElidedLabel, TilesetPaletteWidget
 from .map_tab_bar import MapTabBar
 from .properties_panel import PropertiesPanel
 from .history_panel import HistoryPanel
@@ -66,6 +68,14 @@ from ..core.localization import init_localization, tr, retranslate_application
 
 
 LAYOUT_VERSION = 4
+
+
+def _scrollable_dock_content(widget: QWidget) -> QScrollArea:
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+    scroll.setWidget(widget)
+    return scroll
 
 
 class MainWindow(QMainWindow):
@@ -219,7 +229,7 @@ class MainWindow(QMainWindow):
         self.tileset_preview_dock.setObjectName("TilesetPreviewDock")
         self.tileset_preview_dock.setFeatures(dock_features)
         self.tileset_preview_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
-        self.tileset_preview_dock.setWidget(self.tileset_palette.top_widget)
+        self.tileset_preview_dock.setWidget(_scrollable_dock_content(self.tileset_palette.top_widget))
         self.tileset_dock = self.tileset_preview_dock  # Backward compatibility alias
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tileset_preview_dock)
 
@@ -228,7 +238,7 @@ class MainWindow(QMainWindow):
         self.tileset_library_dock.setObjectName("TilesetLibraryDock")
         self.tileset_library_dock.setFeatures(dock_features)
         self.tileset_library_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
-        self.tileset_library_dock.setWidget(self.tileset_palette.bottom_widget)
+        self.tileset_library_dock.setWidget(_scrollable_dock_content(self.tileset_palette.bottom_widget))
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tileset_library_dock)
 
         # 4b. Stamps Library Dock (tabbed next to Tileset Library by default — zero extra canvas space!)
@@ -244,7 +254,7 @@ class MainWindow(QMainWindow):
             get_project_tile_size=lambda: self.project.tile_size,
             parent=self.stamps_dock,
         )
-        self.stamps_dock.setWidget(self.stamps_panel)
+        self.stamps_dock.setWidget(_scrollable_dock_content(self.stamps_panel))
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.stamps_dock)
 
         # Place ToolDock side-by-side on left of preview, split preview/library vertically, tabify Stamps with Library
@@ -271,7 +281,7 @@ class MainWindow(QMainWindow):
         self.layer_dock.setFeatures(dock_features)
         self.layer_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.layer_panel = LayerPanel(self.project, self.history_manager, self.layer_dock)
-        self.layer_dock.setWidget(self.layer_panel)
+        self.layer_dock.setWidget(_scrollable_dock_content(self.layer_panel))
         self.right_dock = self.layer_dock  # Backward compatibility alias
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.layer_dock)
 
@@ -290,7 +300,7 @@ class MainWindow(QMainWindow):
         self.history_dock.setFeatures(dock_features)
         self.history_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.history_panel = HistoryPanel(self.history_manager, self.history_dock)
-        self.history_dock.setWidget(self.history_panel)
+        self.history_dock.setWidget(_scrollable_dock_content(self.history_panel))
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.history_dock)
 
         # 8. Minimap Dock (TASK-505)
@@ -320,17 +330,16 @@ class MainWindow(QMainWindow):
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
 
-        self.lbl_status_pos = QLabel(f"{tr('status.cursor')}: (0, 0)")
-        self.lbl_status_size = QLabel(f"{tr('status.size')}: {self.project.map_width}x{self.project.map_height} ({self.project.tile_size}px)")
+        self.lbl_status_pos = ElidedLabel(f"{tr('status.cursor')}: (0, 0)")
+        self.lbl_status_size = ElidedLabel(f"{tr('status.size')}: {self.project.map_width}x{self.project.map_height} ({self.project.tile_size}px)")
         self.lbl_status_zoom = QLabel(f"{tr('status.zoom')}: 200%")
-        self.lbl_status_layer = QLabel(f"{tr('status.layer')}: {tr('status.none')}")
-        self.lbl_status_asset = QLabel(f"{tr('status.asset')}: {tr('status.none')}")
+        self.lbl_status_layer = ElidedLabel(f"{tr('status.layer')}: {tr('status.none')}")
+        self.lbl_status_asset = ElidedLabel(f"{tr('status.asset')}: {tr('status.none')}")
         self.lbl_status_performance = QLabel(tr("status.perf_idle"))
 
-        self.status_bar.addWidget(self.lbl_status_pos)
-        self.status_bar.addWidget(self.lbl_status_size)
-        self.status_bar.addWidget(self.lbl_status_layer)
-        self.status_bar.addWidget(self.lbl_status_asset)
+        for label in (self.lbl_status_pos, self.lbl_status_size, self.lbl_status_layer, self.lbl_status_asset):
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            self.status_bar.addWidget(label, 1)
 
         # Compact Zoom Controls on right side of Status Bar
         self._zoom_bar = QWidget(self.status_bar)
@@ -1221,9 +1230,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "tool_dock") and hasattr(self.tool_panel, "on_dock_location_changed"):
             self.tool_dock.dockLocationChanged.connect(self._update_tool_dock_width)
             self.tool_dock.topLevelChanged.connect(self._update_tool_dock_width)
-            self.tool_panel.orientation_changed.connect(
-                lambda _orientation: QTimer.singleShot(0, self._snap_tool_dock_compact_size)
-            )
+            self.tool_panel.orientation_changed.connect(self._on_tool_panel_orientation_changed)
             self.tool_panel.compact_size_changed.connect(
                 lambda: QTimer.singleShot(0, self._snap_tool_dock_compact_size)
             )
@@ -1257,6 +1264,22 @@ class MainWindow(QMainWindow):
         if hasattr(self, "brush_options"):
             self.brush_options.set_active_tool(tool_key)
         self._refresh_context_tool_bar(tool_key)
+
+    def _on_tool_panel_orientation_changed(self, orientation: Qt.Orientation) -> None:
+        def adjust() -> None:
+            area = self.dockWidgetArea(self.tool_dock)
+            desired_width = (self.tool_panel._single_row_width() + 1) // 2 + 32
+            if (
+                orientation == Qt.Orientation.Horizontal
+                and self.tool_panel.current_orientation == orientation
+                and area in (Qt.DockWidgetArea.LeftDockWidgetArea, Qt.DockWidgetArea.RightDockWidgetArea)
+                and self.width() >= desired_width * 4
+                and self.tool_dock.width() < desired_width
+            ):
+                self.resizeDocks([self.tool_dock], [desired_width], Qt.Orientation.Horizontal)
+            self._snap_tool_dock_compact_size()
+
+        QTimer.singleShot(0, adjust)
 
     def _update_tool_dock_width(self, *args) -> None:
         area = self.dockWidgetArea(self.tool_dock)
@@ -2796,6 +2819,23 @@ class MainWindow(QMainWindow):
             if hidden:
                 any_hidden = True
         self._collapsed_dock_bar.setVisible(any_hidden)
+        self._update_quick_restore_style()
+
+    def _update_quick_restore_style(self) -> None:
+        visible_buttons = [btn for btn in self._collapsed_dock_buttons.values() if not btn.isHidden()]
+        text_width = sum(
+            btn.fontMetrics().horizontalAdvance(btn.text())
+            + btn.iconSize().width() + 20 + self._collapsed_dock_layout.spacing()
+            for btn in visible_buttons
+        )
+        compact = text_width + self._zoom_bar.sizeHint().width() + 200 > self.width()
+        style = (
+            Qt.ToolButtonStyle.ToolButtonIconOnly
+            if compact else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        for btn in self._collapsed_dock_buttons.values():
+            if btn.toolButtonStyle() != style:
+                btn.setToolButtonStyle(style)
 
     def _toggle_status_diagnostics(self, enabled: bool) -> None:
         QSettings("TileSetMapMaker", "TileSetMapMaker").setValue("status/show_diagnostics", bool(enabled))
@@ -2848,6 +2888,8 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "toolbar"):
             self.toolbar._sync_container()
+        if hasattr(self, "_collapsed_dock_buttons"):
+            self._update_quick_restore_style()
         self._polish_dock_tab_bars()
 
     def closeEvent(self, event) -> None:

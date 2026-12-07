@@ -6,6 +6,14 @@ All notable changes to **TileSet Map Maker** are documented in this file.
 
 ## [Unreleased]
 
+## [6.1.2] - 2026-12-07
+
+### Bug fixes
+- Made dock panels scrollable in small windows, allowing the main window to be resized without losing access to panel controls.
+- Fixed stale stamp thumbnails and misleading startup warnings when a referenced tileset has not yet been restored; missing tilesets can still be remapped.
+- Preserved detailed 2×2 path outlines when the interior and surrounding terrain have similar colors, including snowy terrain.
+- Retained the original detailed borders of 3×3 paths with a missing center and the outer terrain around compact, multilayer 2×2 paths.
+
 ## [6.1.1] - 2026-12-07
 
 ### Bug fixes

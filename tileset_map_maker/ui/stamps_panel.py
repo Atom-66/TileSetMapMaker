@@ -63,7 +63,14 @@ class StampsLibraryPanel(QWidget):
 
         self._init_ui()
         self.stamp_manager.stamps_changed.connect(self.refresh)
+        if self.asset_manager is not None:
+            self.asset_manager.assets_changed.connect(self._on_assets_changed)
+            self.asset_manager.autotiles_changed.connect(self._on_assets_changed)
         get_localization().languageChanged.connect(self._apply_language)
+        self.refresh()
+
+    def _on_assets_changed(self) -> None:
+        self.stamp_manager.invalidate_all_thumbnails()
         self.refresh()
 
     def _init_ui(self) -> None:
@@ -272,8 +279,11 @@ class StampsLibraryPanel(QWidget):
         missing = []
         for aid in sorted(preset.referenced_asset_ids()):
             asset = self.asset_manager.get_asset(aid) if self.asset_manager else None
+            autotile = self.asset_manager.rpg_autotiles.get(aid) if self.asset_manager else None
             if asset is not None:
                 tileset_names.append(asset.name)
+            elif autotile is not None:
+                tileset_names.append(autotile.name)
             else:
                 missing.append(preset.asset_refs.get(aid, {}).get("name", aid))
         if tileset_names:
@@ -371,6 +381,7 @@ class StampsLibraryPanel(QWidget):
                 missing = [
                     aid for aid in preset.referenced_asset_ids()
                     if self.asset_manager and self.asset_manager.get_asset(aid) is None
+                    and aid not in self.asset_manager.rpg_autotiles
                 ]
                 if missing:
                     act_remap = menu.addAction(tr("stamp.action.remap_tilesets"))

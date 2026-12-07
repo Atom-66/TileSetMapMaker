@@ -8,15 +8,19 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QRect, QSettings, Qt
+from PyQt6.QtGui import QColor, QPixmap
 from PyQt6.QtWidgets import QApplication
 
 from tileset_map_maker.core.asset_manager import AssetManager
+from tileset_map_maker.core.config_manager import ConfigManager
 from tileset_map_maker.core.history import HistoryManager
-from tileset_map_maker.core.localization import get_localization
+from tileset_map_maker.core.localization import get_localization, tr
 from tileset_map_maker.core.stamp_manager import StampManager
 from tileset_map_maker.core.tools.base import ToolContext
 from tileset_map_maker.core.tools.select_tool import SelectTool, StampTool
@@ -24,6 +28,7 @@ from tileset_map_maker.models.asset import Asset, AssetType, TilesetConfig
 from tileset_map_maker.models.layer import ItemType, Layer, MapItem
 from tileset_map_maker.models.project import Project
 from tileset_map_maker.models.stamp import StampLayerData, StampPreset
+from tileset_map_maker.ui.stamps_panel import StampsLibraryPanel
 
 
 class TestStampsSystem(unittest.TestCase):
@@ -72,6 +77,72 @@ class TestStampsSystem(unittest.TestCase):
             dest_w=32,
             dest_h=32,
         )
+
+    def test_missing_stamp_thumbnail_refreshes_when_tileset_is_restored(self):
+        asset_id = "restored-tileset"
+        stamp = StampPreset(
+            name="Missing",
+            width=1,
+            height=1,
+            asset_refs={asset_id: {"name": "Restored terrain"}},
+            layers=[StampLayerData(name="Ground", items={(0, 0): self._tile(0, 0, aid=asset_id)})],
+        )
+        self.manager.add_stamp(stamp)
+        with patch("tileset_map_maker.core.asset_manager.logger.warning") as warning:
+            panel = StampsLibraryPanel(self.manager, self.assets)
+            warning.assert_not_called()
+        item = panel.list_stamps.item(0)
+        self.assertIn("Restored terrain", item.toolTip())
+        self.assertIn(tr("stamp.error.missing_tileset"), item.toolTip())
+        placeholder = item.icon().pixmap(56, 56).toImage().pixelColor(28, 28)
+        self.assertNotEqual(placeholder, QColor("lime"))
+
+        with self.assertLogs("AssetManager", level="WARNING"):
+            self.assertIsNone(self.assets.get_pixmap(asset_id))
+        path = os.path.join(self._tmp.name, "restored.png")
+        image = QPixmap(32, 32)
+        image.fill(QColor("lime"))
+        self.assertTrue(image.save(path))
+        asset = Asset(name="Restored terrain", file_path=path, asset_id=asset_id,
+                      asset_type=AssetType.TILESET, width=32, height=32)
+        config = ConfigManager(custom_config_path=os.path.join(self._tmp.name, "config.json"))
+        config.config_data["tileset_library"]["assets"] = [asset.to_dict()]
+        config.restore_tileset_library(self.assets)
+        self.assertIsNotNone(self.assets.get_pixmap(asset_id))
+        item = panel.list_stamps.item(0)
+        self.assertNotIn(tr("stamp.error.missing_tileset"), item.toolTip())
+        self.assertEqual(item.icon().pixmap(56, 56).toImage().pixelColor(28, 28), QColor("lime"))
+
+        del self.assets.assets[asset_id]
+        self.assets.assets_changed.emit()
+        item = panel.list_stamps.item(0)
+        self.assertIn(tr("stamp.error.missing_tileset"), item.toolTip())
+        self.assertNotEqual(item.icon().pixmap(56, 56).toImage().pixelColor(28, 28), QColor("lime"))
+        panel.close()
+
+    def test_stamp_thumbnail_handles_registered_autotile_and_missing_file(self):
+        pixmap = QPixmap(32, 32)
+        pixmap.fill(QColor("blue"))
+        autotile = SimpleNamespace(id="auto", name="Path", get_atlas_pixmap=lambda manager: pixmap)
+        stamp = StampPreset(
+            name="Autotile", width=1, height=1,
+            layers=[StampLayerData(name="Ground", items={(0, 0): self._tile(0, 0, aid="auto")})],
+        )
+        self.manager.add_stamp(stamp)
+        panel = StampsLibraryPanel(self.manager, self.assets)
+        self.assertIn(tr("stamp.error.missing_tileset"), panel.list_stamps.item(0).toolTip())
+        self.assets.register_rpg_autotile(autotile)
+        item = panel.list_stamps.item(0)
+        self.assertNotIn(tr("stamp.error.missing_tileset"), item.toolTip())
+        self.assertEqual(item.icon().pixmap(56, 56).toImage().pixelColor(28, 28), QColor("blue"))
+        self.assets.unregister_rpg_autotile("auto")
+        self.assertIn(tr("stamp.error.missing_tileset"), panel.list_stamps.item(0).toolTip())
+        panel.close()
+
+        stamp.layers[0].items[(0, 0)].asset_id = self.test_asset.id
+        with self.assertLogs("AssetManager", level="WARNING") as logs:
+            self.manager.render_preset_thumbnail(stamp, self.assets)
+        self.assertIn("terrain.png", logs.output[0])
 
     def test_01_create_from_map_preserves_clipboard_and_captures_multilayer(self):
         active_map = self.project.get_active_map()

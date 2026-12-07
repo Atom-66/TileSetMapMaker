@@ -20,6 +20,7 @@ class AssetManager(QObject):
     duplicate detection, search, and thumbnail caching.
     """
     assets_changed = pyqtSignal()
+    autotiles_changed = pyqtSignal()
     categories_changed = pyqtSignal()
     asset_selected = pyqtSignal(object)  # Selected Asset or SelectedSubTile
 
@@ -42,6 +43,7 @@ class AssetManager(QObject):
         self._search_index: Dict[str, str] = {}
         self._search_index_dirty = True
         self._missing_asset_ids: Set[str] = set()
+        self.assets_changed.connect(self._missing_asset_ids.clear)
         self.rpg_autotiles: Dict[str, Any] = {}
 
     def _evict_autotile_caches(self, autotile_id: str) -> None:
@@ -54,13 +56,18 @@ class AssetManager(QObject):
     def register_rpg_autotile(self, autotile: Any) -> None:
         if not autotile or not getattr(autotile, "id", None):
             return
+        changed = self.rpg_autotiles.get(autotile.id) is not autotile
         self.rpg_autotiles[autotile.id] = autotile
         self._missing_asset_ids.discard(autotile.id)
         self._evict_autotile_caches(autotile.id)
+        if changed:
+            self.autotiles_changed.emit()
 
     def unregister_rpg_autotile(self, autotile_id: str) -> None:
-        self.rpg_autotiles.pop(autotile_id, None)
+        removed = self.rpg_autotiles.pop(autotile_id, None)
         self._evict_autotile_caches(autotile_id)
+        if removed is not None:
+            self.autotiles_changed.emit()
 
     def get_asset(self, asset_id: str) -> Optional[Asset]:
         return self.assets.get(asset_id)

@@ -667,6 +667,9 @@ class StampManager(QObject):
         for key in stale:
             del self._thumbnail_cache[key]
 
+    def invalidate_all_thumbnails(self) -> None:
+        self._thumbnail_cache.clear()
+
     def get_thumbnail(
         self,
         stamp_id: str,
@@ -717,7 +720,14 @@ class StampManager(QObject):
                 if not (0 <= c < preset.width and 0 <= r < preset.height):
                     continue
                 pix = None
-                if asset_manager is not None and item.asset_id:
+                if (
+                    asset_manager is not None
+                    and item.asset_id
+                    and (
+                        asset_manager.get_asset(item.asset_id) is not None
+                        or item.asset_id in asset_manager.rpg_autotiles
+                    )
+                ):
                     sheet = asset_manager.get_pixmap(item.asset_id)
                     if sheet is not None and not sheet.isNull():
                         if item.source_w > 0 and item.source_h > 0 and (
