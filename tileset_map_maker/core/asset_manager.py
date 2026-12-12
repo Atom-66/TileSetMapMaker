@@ -45,6 +45,58 @@ class AssetManager(QObject):
         self._missing_asset_ids: Set[str] = set()
         self.assets_changed.connect(self._missing_asset_ids.clear)
         self.rpg_autotiles: Dict[str, Any] = {}
+        self._import_defaults_provider: Optional[Any] = None
+
+    def set_import_defaults_provider(self, provider: Any) -> None:
+        """Bind a ConfigManager or callable returning the current global import_settings dict."""
+        self._import_defaults_provider = provider
+
+    def _resolve_default_tileset_config(
+        self, explicit_config: Optional[TilesetConfig] = None
+    ) -> TilesetConfig:
+        """
+        Resolves TilesetConfig following strict priority:
+        1. Explicit per-import config
+        2. Current saved application default import settings
+        3. Factory 32x32 fallback
+        """
+        if explicit_config is not None:
+            return TilesetConfig(
+                tile_width=explicit_config.tile_width,
+                tile_height=explicit_config.tile_height,
+                margin_x=explicit_config.margin_x,
+                margin_y=explicit_config.margin_y,
+                spacing_x=explicit_config.spacing_x,
+                spacing_y=explicit_config.spacing_y,
+                start_x=explicit_config.start_x,
+                start_y=explicit_config.start_y,
+            )
+        cfg_dict = None
+        if self._import_defaults_provider is not None:
+            if callable(self._import_defaults_provider):
+                cfg_dict = self._import_defaults_provider()
+            elif hasattr(self._import_defaults_provider, "get_import_settings"):
+                cfg_dict = self._import_defaults_provider.get_import_settings()
+        if isinstance(cfg_dict, dict):
+            return TilesetConfig(
+                tile_width=max(4, int(cfg_dict.get("default_tile_width", 32))),
+                tile_height=max(4, int(cfg_dict.get("default_tile_height", 32))),
+                margin_x=max(0, int(cfg_dict.get("default_margin_x", 0))),
+                margin_y=max(0, int(cfg_dict.get("default_margin_y", 0))),
+                spacing_x=max(0, int(cfg_dict.get("default_spacing_x", 0))),
+                spacing_y=max(0, int(cfg_dict.get("default_spacing_y", 0))),
+                start_x=max(0, int(cfg_dict.get("default_start_x", 0))),
+                start_y=max(0, int(cfg_dict.get("default_start_y", 0))),
+            )
+        return TilesetConfig(tile_width=32, tile_height=32)
+
+    def invalidate_asset_caches(self, asset_id: str) -> None:
+        """Evicts cached tile regions, thumbnails, and decoded images when tileset config changes."""
+        self._image_cache.pop(asset_id, None)
+        for key in [k for k in self._tile_region_cache if k[0] == asset_id]:
+            self._tile_region_cache.pop(key, None)
+        for key in [k for k in self._thumbnail_cache if k[0] == asset_id]:
+            self._thumbnail_cache.pop(key, None)
 
     def _evict_autotile_caches(self, autotile_id: str) -> None:
         self._pixmap_cache.pop(autotile_id, None)
@@ -171,8 +223,8 @@ class AssetManager(QObject):
                         im_rgba.height,
                         im_rgba.width * 4,
                         QImage.Format.Format_RGBA8888,
-                    )
-                    pixmap = QPixmap.fromImage(qimg.copy())
+                    ).convertToFormat(QImage.Format.Format_ARGB32)
+                    pixmap = QPixmap.fromImage(qimg)
                     logger.info(f"PIL fallback successfully loaded {asset.file_path} ({im_rgba.width}x{im_rgba.height})")
             except Exception as e:
                 logger.error(f"Failed to load image via PIL fallback for {asset.file_path}: {e}")
@@ -199,14 +251,18 @@ class AssetManager(QObject):
         self, asset_id: str, x: int, y: int, width: int, height: int
     ) -> Optional[QPixmap]:
         """Return a cached source rectangle, avoiding repeated tileset copies."""
-        cache_key = (asset_id, x, y, width, height)
+        source = self.get_pixmap(asset_id)
+        if not source or source.isNull():
+            return None
+        asset = self.get_asset(asset_id)
+        cfg = getattr(asset, "tileset_config", None) if asset else None
+        cfg_w = int(cfg.tile_width) if cfg is not None else 0
+        cfg_h = int(cfg.tile_height) if cfg is not None else 0
+        cache_key = (asset_id, source.cacheKey(), cfg_w, cfg_h, x, y, width, height)
         if cache_key in self._tile_region_cache:
             pixmap = self._tile_region_cache.pop(cache_key)
             self._tile_region_cache[cache_key] = pixmap
             return pixmap
-        source = self.get_pixmap(asset_id)
-        if not source or source.isNull():
-            return None
         tile = source.copy(x, y, width, height)
         if tile.isNull():
             return None
@@ -285,6 +341,7 @@ class AssetManager(QObject):
         target_category_path: str = "Custom",
         skip_duplicates: bool = True,
         force_asset_type: Optional[AssetType] = None,
+        default_tileset_config: Optional[TilesetConfig] = None,
     ) -> Tuple[Optional[Asset], bool, str]:
         """
         Imports a single PNG file.
@@ -316,12 +373,12 @@ class AssetManager(QObject):
         if force_asset_type is not None:
             asset.asset_type = force_asset_type
             if force_asset_type == AssetType.TILESET and not asset.tileset_config:
-                asset.tileset_config = TilesetConfig(tile_width=32, tile_height=32)
+                asset.tileset_config = self._resolve_default_tileset_config(default_tileset_config)
         else:
             # Default to TILESET if image dimensions suggest an image sheet or multi-tile asset
             if (asset.width >= 64 or asset.height >= 64 or (asset.width > 32 and asset.height > 32)):
                 asset.asset_type = AssetType.TILESET
-                asset.tileset_config = TilesetConfig(tile_width=32, tile_height=32)
+                asset.tileset_config = self._resolve_default_tileset_config(default_tileset_config)
             else:
                 asset.asset_type = AssetType.SINGLE_IMAGE
 
@@ -339,6 +396,7 @@ class AssetManager(QObject):
         file_paths: List[str],
         target_category_path: str = "Custom",
         skip_duplicates: bool = True,
+        default_tileset_config: Optional[TilesetConfig] = None,
     ) -> Dict[str, Any]:
         """Imports a list of files."""
         imported = []
@@ -347,7 +405,10 @@ class AssetManager(QObject):
 
         for p in file_paths:
             asset, is_dup, err = self.import_single_file(
-                p, target_category_path=target_category_path, skip_duplicates=skip_duplicates
+                p,
+                target_category_path=target_category_path,
+                skip_duplicates=skip_duplicates,
+                default_tileset_config=default_tileset_config,
             )
             if asset and not is_dup:
                 imported.append(asset)
@@ -427,19 +488,11 @@ class AssetManager(QObject):
                         target_category_path=cat_path,
                         skip_duplicates=skip_duplicates,
                         force_asset_type=force_asset_type,
+                        default_tileset_config=default_tileset_config,
                     )
                     if asset and not is_dup:
-                        if default_tileset_config:
-                            asset.tileset_config = TilesetConfig(
-                                tile_width=default_tileset_config.tile_width,
-                                tile_height=default_tileset_config.tile_height,
-                                margin_x=default_tileset_config.margin_x,
-                                margin_y=default_tileset_config.margin_y,
-                                spacing_x=default_tileset_config.spacing_x,
-                                spacing_y=default_tileset_config.spacing_y,
-                                start_x=default_tileset_config.start_x,
-                                start_y=default_tileset_config.start_y,
-                            )
+                        if default_tileset_config is not None:
+                            asset.tileset_config = self._resolve_default_tileset_config(default_tileset_config)
                         imported.append(asset)
                     elif is_dup:
                         duplicates.append(full_path)

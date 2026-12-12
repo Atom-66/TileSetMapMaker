@@ -28,9 +28,13 @@ class TilesetImportDialog(QDialog):
         file_path: str,
         default_tile_size: int = 32,
         parent: Optional[QDialog] = None,
+        default_tile_width: Optional[int] = None,
+        default_tile_height: Optional[int] = None,
     ):
         super().__init__(parent)
         self.file_path = file_path
+        self._default_tile_w = max(4, int(default_tile_width if default_tile_width is not None else default_tile_size))
+        self._default_tile_h = max(4, int(default_tile_height if default_tile_height is not None else default_tile_size))
         self.img_w = 0
         self.img_h = 0
         self.has_alpha = False
@@ -175,13 +179,13 @@ class TilesetImportDialog(QDialog):
         lbl_w = QLabel(tr("dialog.tileset_import.width"))
         self.spin_w = QSpinBox()
         self.spin_w.setRange(4, max(512, self.img_w or 512))
-        self.spin_w.setValue(default_tile_size)
+        self.spin_w.setValue(self._default_tile_w)
         self.spin_w.valueChanged.connect(self._update_calculation)
 
         lbl_h = QLabel(tr("dialog.tileset_import.height"))
         self.spin_h = QSpinBox()
         self.spin_h.setRange(4, max(512, self.img_h or 512))
-        self.spin_h.setValue(default_tile_size)
+        self.spin_h.setValue(self._default_tile_h)
         self.spin_h.valueChanged.connect(self._update_calculation)
 
         spin_row.addWidget(lbl_w)

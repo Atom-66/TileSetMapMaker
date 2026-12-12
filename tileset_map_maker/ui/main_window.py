@@ -93,6 +93,7 @@ class MainWindow(QMainWindow):
 
         # Core systems
         self.asset_manager = AssetManager()
+        self.asset_manager.set_import_defaults_provider(self.config_manager)
         self.project = Project(map_width=30, map_height=20, tile_size=32)
         if self.localization.get_language() == "en":
             active_m = self.project.get_active_map()
@@ -1645,7 +1646,7 @@ class MainWindow(QMainWindow):
             if not os.path.exists(p):
                 continue
             if os.path.isdir(p):
-                self.asset_manager.import_folder(p)
+                self.tileset_palette.import_folder_from_path(p, show_message=False)
             elif os.path.isfile(p):
                 ext = os.path.splitext(p)[1].lower()
                 if ext == ".tmmap":
@@ -1664,17 +1665,41 @@ class MainWindow(QMainWindow):
                         self._update_title()
                         self._update_status_bar()
                 elif ext in [".png", ".jpg", ".jpeg", ".bmp", ".webp"]:
-                    dlg = TilesetImportDialog(p, default_tile_size=self.project.tile_size, parent=self)
-                    if dlg.exec():
-                        tile_w, tile_h = dlg.get_tile_dimensions()
+                    from ..models.asset import TilesetConfig
+                    imp_cfg = self.config_manager.get_import_settings()
+                    def_w = max(4, int(imp_cfg.get("default_tile_width", 32)))
+                    def_h = max(4, int(imp_cfg.get("default_tile_height", 32)))
+                    if imp_cfg.get("skip_dialog_on_single", False):
+                        tile_w, tile_h = def_w, def_h
+                        accepted = True
+                    else:
+                        dlg = TilesetImportDialog(
+                            p,
+                            default_tile_width=def_w,
+                            default_tile_height=def_h,
+                            parent=self,
+                        )
+                        accepted = bool(dlg.exec())
+                        tile_w, tile_h = dlg.get_tile_dimensions() if accepted else (def_w, def_h)
+                    if accepted:
+                        ts_cfg = TilesetConfig(
+                            tile_width=tile_w,
+                            tile_height=tile_h,
+                            margin_x=int(imp_cfg.get("default_margin_x", 0)),
+                            margin_y=int(imp_cfg.get("default_margin_y", 0)),
+                            spacing_x=int(imp_cfg.get("default_spacing_x", 0)),
+                            spacing_y=int(imp_cfg.get("default_spacing_y", 0)),
+                            start_x=int(imp_cfg.get("default_start_x", 0)),
+                            start_y=int(imp_cfg.get("default_start_y", 0)),
+                        )
                         asset, is_dup, err = self.asset_manager.import_single_file(
                             p,
                             target_category_path="Terrain",
                             force_asset_type=AssetType.TILESET,
+                            default_tileset_config=ts_cfg,
                         )
                         if asset:
-                            from ..models.asset import TilesetConfig
-                            asset.tileset_config = TilesetConfig(tile_width=tile_w, tile_height=tile_h)
+                            asset.tileset_config = ts_cfg
                             self.tileset_palette.set_active_asset(asset)
                             self.tool_panel.select_tool_by_key("brush")
                             self.statusBar().showMessage(tr("status.imported_tileset", name=asset.name), 3000)

@@ -261,6 +261,8 @@ class TilesetSlicerDialog(QDialog):
         if not self.asset.tileset_config:
             self.asset.tileset_config = TilesetConfig(tile_width=32, tile_height=32)
             self.asset.asset_type = AssetType.TILESET
+        if hasattr(self.asset_manager, "invalidate_asset_caches"):
+            self.asset_manager.invalidate_asset_caches(self.asset.id)
 
         self.cfg = self.asset.tileset_config
         self._init_ui()
@@ -517,6 +519,8 @@ class TilesetSlicerDialog(QDialog):
 
     def _on_apply(self) -> None:
         self.asset.asset_type = AssetType.TILESET
+        if hasattr(self.asset_manager, "invalidate_asset_caches"):
+            self.asset_manager.invalidate_asset_caches(self.asset.id)
         c = self.canvas.selected_col
         r = self.canvas.selected_row
         sx, sy, sw, sh = self.asset.get_tile_rect(c, r)

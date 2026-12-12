@@ -102,7 +102,7 @@ class PreferencesDialog(QDialog):
     Persists configuration in QSettings.
     """
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: Optional[QWidget] = None, config_manager: Optional[ConfigManager] = None):
         super().__init__(parent)
         self.setWindowTitle(tr("settings.title"))
         default_h = 680
@@ -113,7 +113,7 @@ class PreferencesDialog(QDialog):
                 default_h = max(560, min(680, avail_h - 60))
         self.resize(680, default_h)
         self.settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
-        self.config_manager = ConfigManager()
+        self.config_manager = config_manager or getattr(parent, "config_manager", None) or ConfigManager()
         self.theme_manager = get_theme_manager()
         self._initial_appearance_state = self.theme_manager.snapshot_state()
         self._init_ui()

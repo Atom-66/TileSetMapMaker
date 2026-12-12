@@ -231,22 +231,28 @@ SUBTILES_SIMPLE_3X3: Dict[int, Dict[int, Tuple[int, int]]] = {
 }
 
 
-def detect_autotile_format(width: int, height: int, tile_size: int = 32) -> AutotileFormat:
+def detect_autotile_format(
+    width: int, height: int, tile_size: int = 32, tile_height: Optional[int] = None
+) -> AutotileFormat:
     """
-    Automatically detects the Autotile format based on image dimensions and tile size.
+    Automatically detects the Autotile format based on image dimensions and tile dimensions
+    (supporting both square and non-square tiles such as 32x48, 48x64, 64x32).
     """
-    ts = max(8, tile_size)
-    if width == 2 * ts and height == 3 * ts:
+    tw = max(8, int(tile_size))
+    th = max(8, int(tile_height)) if tile_height is not None else tw
+    if width == 2 * tw and height == 3 * th:
         return AutotileFormat.VX_ACE_2X3
-    if width == 3 * ts and height == 4 * ts:
+    if width == 3 * tw and height == 4 * th:
         return AutotileFormat.XP_3X4
-    if width == 3 * ts and height == 3 * ts:
+    if width == 3 * tw and height == 3 * th:
         return AutotileFormat.SIMPLE_3X3
-    if width >= 8 * ts and height >= 6 * ts:
+    if width >= 8 * tw and height >= 6 * th:
         return AutotileFormat.WANG_47
 
-    # Ratio heuristics
-    ratio = float(width) / float(height) if height > 0 else 1.0
+    # Ratio heuristics (normalized by tile aspect ratio)
+    norm_w = float(width) / float(tw)
+    norm_h = float(height) / float(th)
+    ratio = norm_w / norm_h if norm_h > 0 else 1.0
     if abs(ratio - (2.0 / 3.0)) < 0.1:
         return AutotileFormat.VX_ACE_2X3
     if abs(ratio - (3.0 / 4.0)) < 0.1:
@@ -345,10 +351,11 @@ def synthesize_from_single_tile(
     tile: QImage,
     tile_size: int = 32,
     edge_style: str = "organic",
+    tile_height: Optional[int] = None,
 ) -> QImage:
     """
     Synthesizes a complete RPG Maker VX Ace (2x3 tiles = 4x6 half-tiles)
-    source image from a single material/texture tile.
+    source image from a single material/texture tile of any size (tw x th).
     
     Generates all 5 canonical quadrant states:
     - Center (interior)
@@ -357,16 +364,19 @@ def synthesize_from_single_tile(
     - Inner corners (diagonal cutouts)
     - 1x1 Island (single isolated tile)
     """
-    ts = max(8, int(tile_size))
-    ht = ts // 2
+    tw = max(8, int(tile_size))
+    th = max(8, int(tile_height)) if tile_height is not None else tw
+    hw = tw // 2
+    hh = th // 2
+    ts_min = min(tw, th)
     tile = _fill_enclosed_transparency(tile)
-    res = QImage(2 * ts, 3 * ts, QImage.Format.Format_ARGB32)
+    res = QImage(2 * tw, 3 * th, QImage.Format.Format_ARGB32)
     res.fill(QColor(0, 0, 0, 0))
 
     # Calculate average color
     r_sum, g_sum, b_sum, count = 0, 0, 0, 0
-    for y in range(min(ts, tile.height())):
-        for x in range(min(ts, tile.width())):
+    for y in range(min(th, tile.height())):
+        for x in range(min(tw, tile.width())):
             c = tile.pixel(x, y)
             a = (c >> 24) & 0xFF
             if a > 20:
@@ -389,12 +399,12 @@ def synthesize_from_single_tile(
     p = QPainter(res)
     for cy in range(3):
         for cx in range(2):
-            p.drawImage(cx * ts, cy * ts, tile, 0, 0, ts, ts)
+            p.drawImage(cx * tw, cy * th, tile, 0, 0, tw, th)
     p.end()
 
-    depth = max(2, ts // 9)
+    depth = max(2, ts_min // 9)
 
-    organic_depth = max(1, min(3, ts // 16))
+    organic_depth = max(1, min(3, ts_min // 16))
 
     def mask_edge(img: QImage, ox: int, oy: int, w: int, h: int,
                   top: bool = False, bottom: bool = False,
@@ -471,37 +481,37 @@ def synthesize_from_single_tile(
                         img.setPixel(px, py, (fade_a << 24) | (orig & 0x00FFFFFF))
 
     # 1. 1x1 Island at (0, 0) (half-tiles (0,0), (1,0), (0,1), (1,1))
-    mask_edge(res, 0, 0, ht, ht, top=True, left=True)
-    mask_edge(res, ht, 0, ht, ht, top=True, right=True)
-    mask_edge(res, 0, ht, ht, ht, bottom=True, left=True)
-    mask_edge(res, ht, ht, ht, ht, bottom=True, right=True)
+    mask_edge(res, 0, 0, hw, hh, top=True, left=True)
+    mask_edge(res, hw, 0, hw, hh, top=True, right=True)
+    mask_edge(res, 0, hh, hw, hh, bottom=True, left=True)
+    mask_edge(res, hw, hh, hw, hh, bottom=True, right=True)
 
     # 2. 4 Inner corners at (2, 0) to (3, 1)
-    mask_edge(res, 2 * ht, 0, ht, ht, inner_corner_dir="tl")
-    mask_edge(res, 3 * ht, 0, ht, ht, inner_corner_dir="tr")
-    mask_edge(res, 2 * ht, ht, ht, ht, inner_corner_dir="bl")
-    mask_edge(res, 3 * ht, ht, ht, ht, inner_corner_dir="br")
+    mask_edge(res, 2 * hw, 0, hw, hh, inner_corner_dir="tl")
+    mask_edge(res, 3 * hw, 0, hw, hh, inner_corner_dir="tr")
+    mask_edge(res, 2 * hw, hh, hw, hh, inner_corner_dir="bl")
+    mask_edge(res, 3 * hw, hh, hw, hh, inner_corner_dir="br")
 
-    # 3. Outer perimeter of the 2x2 block from (0, 2*ht) to (4*ht, 6*ht)
+    # 3. Outer perimeter of the 2x2 block from (0, 2*hh) to (4*hw, 6*hh)
     # Row 2: Top edge
-    mask_edge(res, 0, 2 * ht, ht, ht, top=True, left=True)
-    mask_edge(res, ht, 2 * ht, ht, ht, top=True)
-    mask_edge(res, 2 * ht, 2 * ht, ht, ht, top=True)
-    mask_edge(res, 3 * ht, 2 * ht, ht, ht, top=True, right=True)
+    mask_edge(res, 0, 2 * hh, hw, hh, top=True, left=True)
+    mask_edge(res, hw, 2 * hh, hw, hh, top=True)
+    mask_edge(res, 2 * hw, 2 * hh, hw, hh, top=True)
+    mask_edge(res, 3 * hw, 2 * hh, hw, hh, top=True, right=True)
 
     # Row 3: Left and Right edges (center untouched)
-    mask_edge(res, 0, 3 * ht, ht, ht, left=True)
-    mask_edge(res, 3 * ht, 3 * ht, ht, ht, right=True)
+    mask_edge(res, 0, 3 * hh, hw, hh, left=True)
+    mask_edge(res, 3 * hw, 3 * hh, hw, hh, right=True)
 
     # Row 4: Left and Right edges (center untouched)
-    mask_edge(res, 0, 4 * ht, ht, ht, left=True)
-    mask_edge(res, 3 * ht, 4 * ht, ht, ht, right=True)
+    mask_edge(res, 0, 4 * hh, hw, hh, left=True)
+    mask_edge(res, 3 * hw, 4 * hh, hw, hh, right=True)
 
     # Row 5: Bottom edge
-    mask_edge(res, 0, 5 * ht, ht, ht, bottom=True, left=True)
-    mask_edge(res, ht, 5 * ht, ht, ht, bottom=True)
-    mask_edge(res, 2 * ht, 5 * ht, ht, ht, bottom=True)
-    mask_edge(res, 3 * ht, 5 * ht, ht, ht, bottom=True, right=True)
+    mask_edge(res, 0, 5 * hh, hw, hh, bottom=True, left=True)
+    mask_edge(res, hw, 5 * hh, hw, hh, bottom=True)
+    mask_edge(res, 2 * hw, 5 * hh, hw, hh, bottom=True)
+    mask_edge(res, 3 * hw, 5 * hh, hw, hh, bottom=True, right=True)
 
     return res
 
@@ -583,7 +593,12 @@ def extract_packed_tileset_image(
     returns the original sheet directly with zero copy overhead.
     """
     if tileset_config is None:
-        return sheet, 32, 32
+        return (
+            sheet if sheet.format() == QImage.Format.Format_ARGB32
+            else sheet.convertToFormat(QImage.Format.Format_ARGB32),
+            32,
+            32,
+        )
     tw = max(8, int(getattr(tileset_config, "tile_width", 32)))
     th = max(8, int(getattr(tileset_config, "tile_height", tw)))
     mx = max(0, int(getattr(tileset_config, "margin_x", 0)))
@@ -593,7 +608,11 @@ def extract_packed_tileset_image(
     ox = max(0, int(getattr(tileset_config, "start_x", 0)))
     oy = max(0, int(getattr(tileset_config, "start_y", 0)))
     if mx == 0 and my == 0 and sx == 0 and sy == 0 and ox == 0 and oy == 0:
-        return sheet, tw, th
+        norm = (
+            sheet if sheet.format() == QImage.Format.Format_ARGB32
+            else sheet.convertToFormat(QImage.Format.Format_ARGB32)
+        )
+        return norm, tw, th
 
     grid = tileset_config.compute_grid(sheet.width(), sheet.height())
     cols = max(0, int(grid.get("cols", 0)))
@@ -2101,6 +2120,8 @@ def synthesize_vx_ace_from_2x2(
     """
     ts = max(8, int(tile_size))
     ht = ts // 2
+    if patch_2x2.format() != QImage.Format.Format_ARGB32:
+        patch_2x2 = patch_2x2.convertToFormat(QImage.Format.Format_ARGB32)
     outlined = _outlined_2x2_bounds(patch_2x2, ts)
     is_tight, (ix0, ix1, iy0, iy1) = _is_closed_2x2_patch(patch_2x2, ts)
     if outlined is not None:
@@ -2487,6 +2508,7 @@ def synthesize_from_tileset_context(
     w_tiles: int = 1,
     h_tiles: int = 1,
     rim_balance: float = 0.40,
+    tile_height: Optional[int] = None,
 ) -> Tuple[QImage, AutotileFormat, str]:
     """
     Extracts a tile or WxH region from a tileset sheet and synthesizes an
@@ -2494,7 +2516,10 @@ def synthesize_from_tileset_context(
     composition) with proper multi-layer inner corners, texture continuity,
     and transparent-center handling.
     """
+    if sheet.format() != QImage.Format.Format_ARGB32:
+        sheet = sheet.convertToFormat(QImage.Format.Format_ARGB32)
     ts = max(8, int(tile_size))
+    th = max(8, int(tile_height)) if tile_height is not None else ts
     w_t = max(1, int(w_tiles))
     h_t = max(1, int(h_tiles))
 
@@ -2502,15 +2527,21 @@ def synthesize_from_tileset_context(
         col < 0
         or row < 0
         or col * ts + w_t * ts > sheet.width()
-        or row * ts + h_t * ts > sheet.height()
+        or row * th + h_t * th > sheet.height()
     ):
-        blank = QImage(ts, ts, QImage.Format.Format_ARGB32)
+        blank = QImage(ts, th, QImage.Format.Format_ARGB32)
         blank.fill(QColor("#3b82f6"))
         return (
             synthesize_from_single_tile(blank, ts, edge_style),
             AutotileFormat.VX_ACE_2X3,
             "Zaznaczenie poza zakresem arkusza",
         )
+
+    # Fast path for native 2x3 RPG Maker VX/MV/MZ layout (supports both square e.g. 48x48 and non-square e.g. 32x48!)
+    has_2x3_rect = (col + 2) * ts <= sheet.width() and (row + 3) * th <= sheet.height()
+    if has_2x3_rect and (mode == "block_2x3_vx" or (mode == "auto" and w_t == 2 and h_t == 3)):
+        patch_2x3 = sheet.copy(col * ts, row * th, 2 * ts, 3 * th)
+        return patch_2x3, AutotileFormat.VX_ACE_2X3, "Układ 2×3 RPG Maker VX z arkusza"
 
     effective_mode = mode
     analysis = analyze_tileset_region(sheet, col, row, w_t, h_t, ts)
@@ -2605,8 +2636,8 @@ def synthesize_from_tileset_context(
     if mode == "auto" and effective_mode == "single_tile":
         source_col = int(analysis.get("representative_col", col))
         source_row = int(analysis.get("representative_row", row))
-    target_tile = sheet.copy(source_col * ts, source_row * ts, ts, ts)
-    img = synthesize_from_single_tile(target_tile, ts, edge_style)
+    target_tile = sheet.copy(source_col * ts, source_row * th, ts, th)
+    img = synthesize_from_single_tile(target_tile, ts, edge_style, tile_height=th)
     description = (
         analysis["summary"]
         if mode == "auto" and effective_mode == "single_tile"
@@ -2650,6 +2681,7 @@ class RPGAutotile:
         terrain_type: str = "Ground",
         autotile_format: AutotileFormat = AutotileFormat.VX_ACE_2X3,
         tile_size: int = 32,
+        tile_height: Optional[int] = None,
         autotile_id: Optional[str] = None,
         source_image_path: Optional[str] = None,
         source_asset_id: Optional[str] = None,
@@ -2679,6 +2711,7 @@ class RPGAutotile:
             else AutotileFormat(autotile_format)
         )
         self.tile_size = max(8, int(tile_size))
+        self.tile_height = max(8, int(tile_height)) if tile_height is not None else self.tile_size
         self.source_image_path = source_image_path
         self.source_asset_id = source_asset_id or tileset_id
         self.source_rect = source_rect
@@ -2729,6 +2762,8 @@ class RPGAutotile:
         if self.source_image_path and os.path.exists(self.source_image_path):
             img = QImage(self.source_image_path)
             if not img.isNull():
+                if img.format() != QImage.Format.Format_ARGB32:
+                    img = img.convertToFormat(QImage.Format.Format_ARGB32)
                 if self.source_rect:
                     rx, ry, rw, rh = self.source_rect
                     img = img.copy(rx, ry, rw, rh)
@@ -2743,6 +2778,8 @@ class RPGAutotile:
                 ts_cfg = getattr(asset_obj, "tileset_config", None) if asset_obj else None
                 if ts_cfg is not None:
                     sheet, _, _ = extract_packed_tileset_image(sheet, ts_cfg)
+                elif sheet.format() != QImage.Format.Format_ARGB32:
+                    sheet = sheet.convertToFormat(QImage.Format.Format_ARGB32)
                 src_img, fmt, _ = synthesize_from_tileset_context(
                     sheet, self.source_col, self.source_row, self.tile_size,
                     mode=self.generation_mode,
@@ -2750,6 +2787,7 @@ class RPGAutotile:
                     w_tiles=self.source_w_tiles,
                     h_tiles=self.source_h_tiles,
                     rim_balance=self.rim_balance,
+                    tile_height=self.tile_height,
                 )
                 self.format = fmt
                 self._source_qimage = src_img
@@ -2772,14 +2810,18 @@ class RPGAutotile:
         src = self.load_source_image(asset_manager)
         if not src or src.isNull():
             return False
+        if src.format() != QImage.Format.Format_ARGB32:
+            src = src.convertToFormat(QImage.Format.Format_ARGB32)
 
         ts = self.tile_size
+        th = self.tile_height
         ht = self.get_half_tile_size()
+        hh = th // 2
 
         # Atlas grid: 8 columns x 6 rows of full tiles (48 tiles total)
         cols = 8
         rows = 6
-        atlas = QImage(cols * ts, rows * ts, QImage.Format.Format_ARGB32)
+        atlas = QImage(cols * ts, rows * th, QImage.Format.Format_ARGB32)
         atlas.fill(Qt.GlobalColor.transparent)
         painter = QPainter(atlas)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -2795,7 +2837,7 @@ class RPGAutotile:
             sub_map = SUBTILES_SIMPLE_3X3
 
         selection = (self.source_w_tiles, self.source_h_tiles)
-        native_vx = self.format == AutotileFormat.VX_ACE_2X3 and (
+        native_vx = ts == th and self.format == AutotileFormat.VX_ACE_2X3 and (
             self.generation_mode == "block_2x3_vx" or
             (self.generation_mode == "auto" and (
                 selection == (2, 3) or
@@ -2811,7 +2853,7 @@ class RPGAutotile:
         # Generate each of the 47 canonical tiles
         for idx, mask in enumerate(CANONICAL_47_MASKS):
             tx = (idx % cols) * ts
-            ty = (idx // cols) * ts
+            ty = (idx // cols) * th
             states = mask_to_quadrant_states(mask)
 
             # Preserve the native edge profile where its wall is exposed.
@@ -2838,24 +2880,24 @@ class RPGAutotile:
             quad_offsets = [
                 (0, 0),       # TL
                 (ht, 0),      # TR
-                (0, ht),      # BL
-                (ht, ht),     # BR
+                (0, hh),      # BL
+                (ht, hh),     # BR
             ]
 
             for q_idx in range(4):
                 state = states[q_idx]
                 hx, hy = sub_map[q_idx].get(state, (0, 0))
-                src_rect = QRect(hx * ht, hy * ht, ht, ht)
+                src_rect = QRect(hx * ht, hy * hh, ht, hh)
                 dest_x = tx + quad_offsets[q_idx][0]
                 dest_y = ty + quad_offsets[q_idx][1]
                 quarter_source = center_sources.get(key, tile_source) if state == QUAD_CENTER else tile_source
-                painter.drawImage(dest_x, dest_y, quarter_source, src_rect.x(), src_rect.y(), ht, ht)
+                painter.drawImage(dest_x, dest_y, quarter_source, src_rect.x(), src_rect.y(), ht, hh)
 
         # Slot 47 (last slot at bottom-right, (7, 5)): Representative / Preview tile!
         # In VX/Ace and XP, top-left 1x1 full tile of source is the designated preview tile!
         preview_dest_x = 7 * ts
-        preview_dest_y = 5 * ts
-        painter.drawImage(preview_dest_x, preview_dest_y, src, 0, 0, ts, ts)
+        preview_dest_y = 5 * th
+        painter.drawImage(preview_dest_x, preview_dest_y, src, 0, 0, ts, th)
 
         painter.end()
 
@@ -2863,7 +2905,7 @@ class RPGAutotile:
         self._atlas_pixmap = QPixmap.fromImage(atlas)
 
         # Extract representative 1x1 preview tile
-        prev_img = src.copy(0, 0, ts, ts)
+        prev_img = src.copy(0, 0, ts, th)
         self._preview_pixmap = QPixmap.fromImage(prev_img)
 
         return True
@@ -2913,8 +2955,8 @@ class RPGAutotile:
                     break
 
         sx = (idx % cols) * ts
-        sy = (idx // cols) * ts
-        return (sx, sy, ts, ts)
+        sy = (idx // cols) * self.tile_height
+        return (sx, sy, ts, self.tile_height)
 
     @property
     def atlas_pixmap(self) -> QPixmap:
@@ -2988,6 +3030,7 @@ class RPGAutotile:
             "terrain_type": self.terrain_type,
             "format": self.format.value,
             "tile_size": self.tile_size,
+            "tile_height": self.tile_height,
             "source_image_path": self.source_image_path,
             "source_asset_id": self.source_asset_id,
             "source_rect": list(self.source_rect) if self.source_rect else None,
@@ -3014,6 +3057,7 @@ class RPGAutotile:
             terrain_type=data.get("terrain_type", "Ground"),
             autotile_format=AutotileFormat(data.get("format", AutotileFormat.VX_ACE_2X3.value)),
             tile_size=int(data.get("tile_size", 32)),
+            tile_height=int(data["tile_height"]) if data.get("tile_height") is not None else None,
             autotile_id=data.get("id"),
             source_image_path=data.get("source_image_path"),
             source_asset_id=data.get("source_asset_id"),

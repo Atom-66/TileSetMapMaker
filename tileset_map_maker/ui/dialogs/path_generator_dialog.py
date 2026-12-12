@@ -995,7 +995,7 @@ class PathGeneratorDialog(QDialog):
 
         raw_sheet = pm.toImage()
         ts_cfg = self.selected_asset.tileset_config
-        sheet, ts, _th = extract_packed_tileset_image(raw_sheet, ts_cfg)
+        sheet, ts, th = extract_packed_tileset_image(raw_sheet, ts_cfg)
         mode = self.cmb_mode.currentData() or "auto"
         edge_style = self.cmb_style.currentData() or "organic"
 
@@ -1017,9 +1017,9 @@ class PathGeneratorDialog(QDialog):
         # Update tile/region info and thumbnail
         tile_rect = QRect(
             self.selected_col * ts,
-            self.selected_row * ts,
+            self.selected_row * th,
             self.selected_w_tiles * ts,
-            self.selected_h_tiles * ts,
+            self.selected_h_tiles * th,
         )
         if tile_rect.x() + tile_rect.width() <= sheet.width() and tile_rect.y() + tile_rect.height() <= sheet.height():
             cropped_tile = sheet.copy(tile_rect)
@@ -1036,7 +1036,7 @@ class PathGeneratorDialog(QDialog):
                 w=self.selected_w_tiles,
                 h=self.selected_h_tiles,
                 px=self.selected_w_tiles * ts,
-                py=self.selected_h_tiles * ts,
+                py=self.selected_h_tiles * th,
             )
         )
 
@@ -1053,6 +1053,7 @@ class PathGeneratorDialog(QDialog):
             w_tiles=self.selected_w_tiles,
             h_tiles=self.selected_h_tiles,
             rim_balance=rim_balance,
+            tile_height=th,
         )
         self.lbl_status.setText(tr("path_gen.status_fmt", desc=desc))
 
@@ -1061,12 +1062,13 @@ class PathGeneratorDialog(QDialog):
             terrain_type=terrain,
             autotile_format=fmt,
             tile_size=ts,
+            tile_height=th,
             source_asset_id=self.selected_asset.id,
             source_rect=(
                 self.selected_col * ts,
-                self.selected_row * ts,
+                self.selected_row * th,
                 self.selected_w_tiles * ts,
-                self.selected_h_tiles * ts,
+                self.selected_h_tiles * th,
             ),
             source_col=self.selected_col,
             source_row=self.selected_row,

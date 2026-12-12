@@ -1722,6 +1722,7 @@ class TilesetPaletteWidget(QWidget):
             (item.data(0, Qt.ItemDataRole.UserRole), item.data(0, Qt.ItemDataRole.UserRole + 1))
             for item in self.tree.selected_library_items()
         } | self._hidden_selection
+        scroll_val = self.tree.verticalScrollBar().value()
         current_item = self.tree.currentItem()
         current_key = (
             (current_item.data(0, Qt.ItemDataRole.UserRole),
@@ -1850,6 +1851,7 @@ class TilesetPaletteWidget(QWidget):
             restore_selection(self.tree.topLevelItem(index))
         self.tree.blockSignals(False)
         self._apply_library_filter()
+        self.tree.verticalScrollBar().setValue(scroll_val)
 
     def _apply_library_filter(self) -> None:
         selected = {
@@ -1893,6 +1895,9 @@ class TilesetPaletteWidget(QWidget):
                     item.setSelected(True)
             if child_visible and query:
                 item.setExpanded(True)
+            elif not query and item_type == "folder":
+                fpath = item.data(0, Qt.ItemDataRole.UserRole + 1)
+                item.setExpanded(bool(fpath and fpath in self.expanded_folders))
             return child_visible
 
         self.tree.blockSignals(True)
@@ -1952,7 +1957,7 @@ class TilesetPaletteWidget(QWidget):
                 return res
         return None
 
-    def _select_tree_item_for_asset(self, asset_id: str) -> None:
+    def _select_tree_item_for_asset(self, asset_id: str, expand_parents: bool = False) -> None:
         def _search(item: QTreeWidgetItem) -> Optional[QTreeWidgetItem]:
             if item.data(0, Qt.ItemDataRole.UserRole) == "tileset" and item.data(0, Qt.ItemDataRole.UserRole + 1) == asset_id:
                 return item
@@ -1970,11 +1975,11 @@ class TilesetPaletteWidget(QWidget):
                     self.tree.setCurrentItem(found, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
                 else:
                     self.tree.setCurrentItem(found)
-                # Ensure parent folders are expanded
-                p = found.parent()
-                while p:
-                    p.setExpanded(True)
-                    p = p.parent()
+                if expand_parents:
+                    p = found.parent()
+                    while p:
+                        p.setExpanded(True)
+                        p = p.parent()
                 return
 
     def set_active_asset(self, asset: Optional[Asset], sub_tile: Optional[SelectedSubTile] = None) -> None:
@@ -2387,7 +2392,8 @@ class TilesetPaletteWidget(QWidget):
             f = files[0]
             dlg = TilesetImportDialog(
                 f,
-                default_tile_size=import_cfg.get("default_tile_width", 32),
+                default_tile_width=import_cfg.get("default_tile_width", 32),
+                default_tile_height=import_cfg.get("default_tile_height", 32),
                 parent=self,
             )
             if dlg.exec():
@@ -2447,9 +2453,6 @@ class TilesetPaletteWidget(QWidget):
                 elif is_dup:
                     dup_count += 1
 
-        if target_category and target_category not in self.expanded_folders:
-            self.expanded_folders.append(target_category)
-
         self.refresh_tilesets()
         if first_added_asset:
             self.set_active_asset(first_added_asset)
@@ -2490,8 +2493,6 @@ class TilesetPaletteWidget(QWidget):
                 start_x=import_cfg.get("default_start_x", 0),
                 start_y=import_cfg.get("default_start_y", 0),
             )
-            if target_category and target_category not in self.expanded_folders:
-                self.expanded_folders.append(target_category)
             if refresh:
                 self.refresh_tilesets()
             self.set_active_asset(asset)
@@ -2539,11 +2540,7 @@ class TilesetPaletteWidget(QWidget):
             default_tileset_config=default_config,
         )
 
-        # Auto-expand all categories
-        for p in self.asset_manager.category_tree.get_all_paths():
-            if p not in self.expanded_folders:
-                self.expanded_folders.append(p)
-
+        # Preserve existing folder expansion state; newly imported folders start collapsed by default.
         if refresh:
             self.refresh_tilesets()
 
