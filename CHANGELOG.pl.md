@@ -6,6 +6,15 @@ Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w t
 
 ## [Unreleased]
 
+## [6.2.0] - 2026-12-12
+
+### Ulepszenia
+- **Uniwersalna obsługa wszystkich rozmiarów kafelków (kwadratowych i prostokątnych):** Ujednolicono wszystkie etapy przetwarzania `QImage` (`extract_packed_tileset_image`, `synthesize_from_tileset_context`, `synthesize_vx_ace_from_2x2`, `synthesize_from_single_tile`, `RPGAutotile.load_source_image`, `rebuild_atlas` oraz fallback PIL) do `Format_ARGB32`, dodano pełną obsługę wymiarów `tile_width × tile_height` w `detect_autotile_format`, `synthesize_from_single_tile`, `PathGeneratorDialog` i `RPGAutotile` (zweryfikowaną piksel po pikselu dla 22 rozmiarów od `8×8` do `256×256`, w tym `16×32`, `32×48`, `48×64`, `64×128`, `18×18`, `20×30`) oraz dodano wymiary konfiguracji i `cacheKey()` do klucza cache `AssetManager.get_tile_pixmap` z automatyczną invalidacją w `TilesetSlicerDialog`.
+
+### Poprawki błędów
+- **Stan rozwinięcia folderów w Bibliotece tilesetów:** Usunięto automatyczne rozwijanie wszystkich folderów podczas importu folderu lub plików; stan rozwinięcia istniejących folderów oraz pozycja przewijania są zachowywane, nowo zaimportowane foldery są domyślnie zwinięte, a tymczasowe rozwijanie podczas wyszukiwania nie nadpisuje zapisanego stanu drzewa.
+- **Zapisywanie i respektowanie domyślnego rozmiaru importu tilesetów:** Naprawiono tworzenie osobnej instancji `ConfigManager` w `PreferencesDialog` (przez co zmiana np. na 48×48 nie działała od razu i była nadpisywana przy zapisie), podpięto `AssetManager` do wspólnych ustawień importu dla wszystkich ścieżek importu (pojedynczy plik, wiele plików, folder, podfoldery, Drag & Drop) oraz dodano obsługę osobnych `default_tile_width`/`default_tile_height` w `TilesetImportDialog`.
+
 ## [6.1.2] - 2026-12-07
 
 ### Poprawki błędów
@@ -33,9 +42,6 @@ Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w t
 - **Niedestrukcyjne zapisywanie stempli z mapy:** Zapis zaznaczenia jako stempel obsługuje wiele warstw bez modyfikacji mapy i bez nadpisywania schowka kopiowania/wklejania.
 
 ### Poprawki błędów
-- **Uniwersalna obsługa wszystkich rozmiarów kafelków (kwadratowych i prostokątnych):** Ujednolicono wszystkie etapy przetwarzania `QImage` (`extract_packed_tileset_image`, `synthesize_from_tileset_context`, `synthesize_vx_ace_from_2x2`, `synthesize_from_single_tile`, `RPGAutotile.load_source_image`, `rebuild_atlas` oraz fallback PIL) do `Format_ARGB32`, dodano pełną obsługę wymiarów `tile_width × tile_height` w `detect_autotile_format`, `synthesize_from_single_tile`, `PathGeneratorDialog` i `RPGAutotile` (zweryfikowaną piksel po pikselu dla 22 rozmiarów od `8×8` do `256×256`, w tym `16×32`, `32×48`, `48×64`, `64×128`, `18×18`, `20×30`) oraz dodano wymiary konfiguracji i `cacheKey()` do klucza cache `AssetManager.get_tile_pixmap` z automatyczną invalidacją w `TilesetSlicerDialog`.
-- **Stan rozwinięcia folderów w Bibliotece tilesetów:** Usunięto automatyczne rozwijanie wszystkich folderów podczas importu folderu lub plików; stan rozwinięcia istniejących folderów oraz pozycja przewijania są zachowywane, nowo zaimportowane foldery są domyślnie zwinięte, a tymczasowe rozwijanie podczas wyszukiwania nie nadpisuje zapisanego stanu drzewa.
-- **Zapisywanie i respektowanie domyślnego rozmiaru importu tilesetów:** Naprawiono tworzenie osobnej instancji `ConfigManager` w `PreferencesDialog` (przez co zmiana np. na 48×48 nie działała od razu i była nadpisywana przy zapisie), podpięto `AssetManager` do wspólnych ustawień importu dla wszystkich ścieżek importu (pojedynczy plik, wiele plików, folder, podfoldery, Drag & Drop) oraz dodano obsługę osobnych `default_tile_width`/`default_tile_height` w `TilesetImportDialog`.
 - **Generator Ścieżek (2×3 RPG Maker VX):** Dopasowano tablicę `SUBTILES_VX_ACE` do oficjalnej specyfikacji `FLOOR_AUTOTILE_TABLE` RPG Maker VX/Ace/MV/MZ (zweryfikowanej dla wszystkich 256 masek 8-kierunkowych i 47 kształtów kanonicznych), wymuszono kopiowanie 1:1 bez wygładzania (`CompositionMode_Source`, `FastTransformation`) podczas składania atlasu, naprawiono pozostawanie nieaktualnych wycinków w cache `AssetManager` i `RenderEngine` po ponownym wygenerowaniu ścieżki oraz usunięto fragmenty ścian powtarzające się we wnętrzu zagłębień o grubym obrzeżu.
 - **Etykieta zaznaczenia w generatorze Ścieżek:** Naprawiono wyświetlanie współrzędnych początkowych (`384×0 px`) zamiast rzeczywistych wymiarów zaznaczonego obszaru w pikselach (`64×96 px`).
 - Naprawiono czyszczenie poprzednich kontrolek w `ContextToolBar`, eliminując nakładanie się elementów po zmianie narzędzia.

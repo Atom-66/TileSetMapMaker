@@ -6,6 +6,15 @@ All notable changes to **TileSet Map Maker** are documented in this file.
 
 ## [Unreleased]
 
+## [6.2.0] - 2026-12-12
+
+### Improvements
+- **Universal Tile-Size Support (Square & Rectangular):** Normalized all tileset/autotile `QImage` pipelines (`extract_packed_tileset_image`, `synthesize_from_tileset_context`, `synthesize_vx_ace_from_2x2`, `synthesize_from_single_tile`, `RPGAutotile.load_source_image`, `rebuild_atlas`, and PIL fallback) to `Format_ARGB32`, added full `tile_width × tile_height` support across `detect_autotile_format`, `synthesize_from_single_tile`, `PathGeneratorDialog`, and `RPGAutotile` (verified pixel-exact across 22 sizes from `8×8` to `256×256` including `16×32`, `32×48`, `48×64`, `64×128`, `18×18`, `20×30`), and included config dimensions + `cacheKey()` in `AssetManager.get_tile_pixmap` with automatic cache invalidation in `TilesetSlicerDialog`.
+
+### Bug fixes
+- **Tileset Library Folder Expansion State:** Stopped `import_folder_from_path` and file imports from expanding every folder in the library; existing expanded/collapsed folders and scroll position are preserved, newly imported folders start collapsed by default, and search filtering no longer overwrites saved expansion state.
+- **Default Tileset Import Size Persistence:** Fixed `PreferencesDialog` creating a separate `ConfigManager` instance (which prevented changes from taking effect immediately and overwrote them on exit), bound `AssetManager` to the live `ConfigManager` import defaults for all import paths (single, multi, folder, subfolder, Drag & Drop), and added independent `default_tile_width`/`default_tile_height` support to `TilesetImportDialog`.
+
 ## [6.1.2] - 2026-12-07
 
 ### Bug fixes
@@ -33,9 +42,6 @@ All notable changes to **TileSet Map Maker** are documented in this file.
 - **Non-Destructive Stamp Capture:** Saving a map selection as a stamp now captures multiple layers without modifying the map or overwriting the Copy/Paste clipboard.
 
 ### Bug fixes
-- **Universal Tile-Size Support (Square & Rectangular):** Normalized all tileset/autotile `QImage` pipelines (`extract_packed_tileset_image`, `synthesize_from_tileset_context`, `synthesize_vx_ace_from_2x2`, `synthesize_from_single_tile`, `RPGAutotile.load_source_image`, `rebuild_atlas`, and PIL fallback) to `Format_ARGB32`, added full `tile_width × tile_height` support across `detect_autotile_format`, `synthesize_from_single_tile`, `PathGeneratorDialog`, and `RPGAutotile` (verified pixel-exact across 22 sizes from `8×8` to `256×256` including `16×32`, `32×48`, `48×64`, `64×128`, `18×18`, `20×30`), and included config dimensions + `cacheKey()` in `AssetManager.get_tile_pixmap` with automatic cache invalidation in `TilesetSlicerDialog`.
-- **Tileset Library Folder Expansion State:** Stopped `import_folder_from_path` and file imports from expanding every folder in the library; existing expanded/collapsed folders and scroll position are preserved, newly imported folders start collapsed by default, and search filtering no longer overwrites saved expansion state.
-- **Default Tileset Import Size Persistence:** Fixed `PreferencesDialog` creating a separate `ConfigManager` instance (which prevented changes from taking effect immediately and overwrote them on exit), bound `AssetManager` to the live `ConfigManager` import defaults for all import paths (single, multi, folder, subfolder, Drag & Drop), and added independent `default_tile_width`/`default_tile_height` support to `TilesetImportDialog`.
 - **Paths Generator (2×3 RPG Maker VX):** Aligned `SUBTILES_VX_ACE` to the official RPG Maker VX/Ace/MV/MZ `FLOOR_AUTOTILE_TABLE` (verified across all 256 8-neighbor masks and 47 canonical shapes), enforced pixel-exact nearest-neighbor `CompositionMode_Source` atlas assembly, fixed stale tile-region cache retention in `AssetManager` and `RenderEngine` when regenerating autotiles, and fixed wall details repeating across the open interior of thick-rimmed pits.
 - **Paths Generator Selection Label:** Fixed the selected area label displaying pixel coordinates (`384×0 px`) instead of actual pixel dimensions (`64×96 px`).
 - Fixed `ContextToolBar` widget teardown so previous tool controls never overlap after switching tools.
