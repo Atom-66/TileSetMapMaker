@@ -407,11 +407,193 @@ class TestMultiMonitorDocking(unittest.TestCase):
                 self.assertTrue(win.layer_dock.isFloating())
                 self.assertTrue(win.paths_dock.isFloating())
 
+                # 6. Reproduce exact Wayland Qt 6.12.1 stuck mouseGrabber on floating QDockWidget
+                #    and verify DockManager releases it on MouseButtonRelease / WindowDeactivate
+                from PyQt6.QtCore import QPointF
+                from PyQt6.QtGui import QMouseEvent
+
+                dock.grabMouse()
+                self.assertIs(QWidget.mouseGrabber(), dock)
+                rel_ev = QMouseEvent(
+                    QEvent.Type.MouseButtonRelease,
+                    QPointF(10.0, 10.0),
+                    QPointF(10.0, 10.0),
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.NoButton,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                self.app.sendEvent(dock, rel_ev)
+                self.app.processEvents()
+                self.assertIsNone(
+                    QWidget.mouseGrabber(),
+                    "DockManager must release stale QDockWidget mouse grab after MouseButtonRelease",
+                )
+
+                # Also verify WindowDeactivate releases a stale grab when switching to MainWindow
+                dock.grabMouse()
+                self.assertIs(QWidget.mouseGrabber(), dock)
+                self.app.sendEvent(dock, QEvent(QEvent.Type.WindowDeactivate))
+                self.app.processEvents()
+                self.assertIsNone(QWidget.mouseGrabber())
+
+                # 7. Verify MainWindow & floating dock monitor/maximized metadata round-trip
+                mw_meta = dm.export_main_window_metadata()
+                self.assertIn("screen_name", mw_meta)
+                self.assertIn("geometry", mw_meta)
+                self.assertIn("maximized", mw_meta)
+                dm.apply_main_window_metadata(mw_meta)
+
+                dock_meta = dm.export_metadata()
+                self.assertIn("maximized", dock_meta[dock.objectName()])
+                self.assertIn("screen_name", dock_meta[dock.objectName()])
+
                 redocked = dm.dock_all_panels()
                 self.app.processEvents()
                 self.assertGreaterEqual(redocked, 3)
                 for d in dm.registered_docks():
                     self.assertFalse(d.isFloating())
+            finally:
+                win.project.is_modified = False
+                win.close()
+                self.app.processEvents()
+
+    def test_06_monitor_fingerprinting_profiles_and_view_menu_consistency(self):
+        """
+        Verifies:
+        1. Hardware monitor matching survives OS screen reordering (serial/name/model).
+        2. Disconnected monitor preference is preserved across export_metadata()
+           until user explicitly docks or moves the panel.
+        3. InterfaceProfileService saves/loads multi-monitor dock_metadata and
+           stays backward-compatible with legacy profiles.
+        4. View menu has no duplicate dock toggles, Dockable Panels lists all 9
+           panels with consistent naming (Tileset Preview, never Palette) in EN & PL.
+        """
+        from tileset_map_maker.ui.dock_manager import match_screen_descriptor_in_list
+        from tileset_map_maker.core.localization import tr
+
+        # 1. Monitor matching across OS reordering
+        mon_a = {
+            "name": "DP-1",
+            "manufacturer": "Dell",
+            "model": "U2720Q",
+            "serial_number": "SN-AAA-111",
+            "geometry": [0, 0, 1920, 1080],
+        }
+        mon_b = {
+            "name": "HDMI-A-1",
+            "manufacturer": "LG",
+            "model": "27GL850",
+            "serial_number": "SN-BBB-222",
+            "geometry": [1920, 0, 2560, 1440],
+        }
+        # Reordered list + port name changed for mon_b
+        reordered = [
+            dict(mon_b, name="DP-3", geometry=[-2560, 0, 2560, 1440]),
+            dict(mon_a, geometry=[0, 0, 1920, 1080]),
+        ]
+        self.assertEqual(match_screen_descriptor_in_list(mon_b, reordered), 0)
+        self.assertEqual(match_screen_descriptor_in_list(mon_a, reordered), 1)
+        # Disconnected monitor returns None
+        mon_c = {"name": "DP-9", "manufacturer": "BenQ", "model": "XL2411", "serial_number": "SN-CCC-333"}
+        self.assertIsNone(match_screen_descriptor_in_list(mon_c, reordered))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = os.path.join(tmpdir, "config.json")
+            ini_path = os.path.join(tmpdir, "settings.ini")
+            s = QSettings(ini_path, QSettings.Format.IniFormat)
+            win = MainWindow(config_manager=ConfigManager(config_path=cfg_path), settings=s)
+            win.resize(1400, 880)
+            win.show()
+            self.app.processEvents()
+
+            try:
+                # 2. Disconnected preferred monitor is preserved in export_metadata()
+                dock = win.tileset_preview_dock
+                dm = win.dock_manager
+                disconnected_meta = {
+                    dock.objectName(): {
+                        "floating": True,
+                        "visible": True,
+                        "area": 1,
+                        "screen_name": "HDMI-DISCONNECTED-99",
+                        "monitor": mon_c,
+                        "relative_pos": [120, 80],
+                        "geometry": [5000, 100, 420, 500],
+                        "maximized": False,
+                    }
+                }
+                dm.apply_metadata(disconnected_meta)
+                self.app.processEvents()
+                self.assertTrue(dock.isFloating())
+                exported = dm.export_metadata()
+                self.assertEqual(exported[dock.objectName()]["screen_name"], "HDMI-DISCONNECTED-99")
+                self.assertEqual(exported[dock.objectName()]["relative_pos"], [120, 80])
+                self.assertEqual(exported[dock.objectName()]["monitor"].get("serial_number"), "SN-CCC-333")
+
+                # 3. InterfaceProfileService saves multi-monitor metadata & handles legacy profiles
+                ok = win.profile_service.save(
+                    "DualMonitorTest",
+                    win.saveGeometry(),
+                    win.saveState(7),
+                    win.toolbar_manager.get_layout_dict(),
+                    dock_metadata=exported,
+                    main_window_metadata=dm.export_main_window_metadata(),
+                )
+                self.assertTrue(ok)
+                prof = win.profile_service.get("DualMonitorTest")
+                self.assertIn("dock_metadata", prof)
+                self.assertIn("main_window_metadata", prof)
+
+                # Legacy profile (without dock_metadata) still saves/reads cleanly
+                ok_legacy = win.profile_service.save(
+                    "LegacyProfile",
+                    win.saveGeometry(),
+                    win.saveState(7),
+                    None,
+                )
+                self.assertTrue(ok_legacy)
+                legacy_prof = win.profile_service.get("LegacyProfile")
+                self.assertNotIn("dock_metadata", legacy_prof)
+
+                # 4. View menu deduplication & consistent panel naming (EN + PL)
+                win.localization.set_language("en")
+                self.app.processEvents()
+                dock_actions = [a for a in win.menu_docks.actions() if a.isCheckable()]
+                dock_labels_en = [a.text() for a in dock_actions]
+                expected_en = [
+                    "Tileset Preview",
+                    "Tileset Library",
+                    "Stamps",
+                    "Paths",
+                    "Layers",
+                    "Properties",
+                    "History",
+                    "Minimap",
+                    "Tools",
+                ]
+                self.assertEqual(dock_labels_en, expected_en)
+                self.assertNotIn("Palette", dock_labels_en)
+                self.assertEqual(win.act_palette.text(), "Tileset Preview")
+
+                # Ensure direct View menu does NOT duplicate any of the 9 dock toggleViewActions
+                dock_toggle_set = {d.toggleViewAction() for d in dm.registered_docks()}
+                view_menu = None
+                for act in win.menuBar().actions():
+                    if act.text().replace("&", "") == tr("menu.view").replace("&", ""):
+                        view_menu = act.menu()
+                        break
+                self.assertIsNotNone(view_menu)
+                direct_view_dock_actions = [a for a in view_menu.actions() if a in dock_toggle_set]
+                self.assertEqual(direct_view_dock_actions, [], "View menu must not duplicate Dockable Panels toggles")
+
+                # Check Polish labels too
+                win.localization.set_language("pl")
+                self.app.processEvents()
+                dock_labels_pl = [a.text() for a in win.menu_docks.actions() if a.isCheckable()]
+                self.assertIn("Podgląd tilesetu", dock_labels_pl)
+                self.assertNotIn("Paleta", dock_labels_pl)
+                self.assertEqual(win.act_palette.text(), "Podgląd tilesetu")
+                win.localization.set_language("en")
             finally:
                 win.project.is_modified = False
                 win.close()

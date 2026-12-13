@@ -4,6 +4,18 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [7.1.0] - 2026-12-13
+
+### New Features & Improvements
+- **Multi-Monitor Workspace & Floating Panel Persistence:** `DockManager` now records stable hardware monitor fingerprints (`name`, `manufacturer`, `model`, `serial_number`, `geometry`, `available_geometry`, `dpi`, `dpr`), relative-to-monitor positions (`relative_pos`), normal geometry, maximized state, visibility, and tab group / active tab membership for both `MainWindow` and all floating `QDockWidget`s. Panels restore onto their matched physical monitor even when the OS reorders displays, preserve their preferred monitor while a display is temporarily disconnected, and automatically clamp onto available screens so no panel is ever lost off-screen.
+- **Interface Profiles Multi-Monitor Support:** `InterfaceProfileService` (`Save Interface Profile` / `Load Interface Profile`) now stores and restores multi-monitor `dock_metadata` and `main_window_metadata` while maintaining full backward compatibility with older saved profiles.
+- **Consistent Panel Naming & Cleaner View Menu:** Replaced legacy `Palette` / `Paleta` user-facing labels with `Tileset Preview` / `Podgląd tilesetu` across menus, tooltips, toolbar customizer, command search, and dialogs without breaking internal IDs or saved layouts. Removed the duplicated direct panel toggle list from the `View` menu so all 9 dockable panels are managed cleanly in `View → Dockable Panels`.
+- **Clarified Panel Recovery Actions:** `Bring All Panels Back` now moves all floating panels onto the main monitor while keeping them floating, `Dock All Panels` re-docks all floating panels into the main window, `Restore Default Layout` resets to the single-window standard workspace, and `Restore Default Toolbar Layout` resets only the toolbar without moving panels.
+
+### Bug fixes
+- **Fixed Multi-Monitor Input Lockup on Qt6 Wayland (`QDockWidget` Stale Mouse Grab):** Fixed a critical P0 bug on Qt 6.12 + `qtwayland` where dragging any `QDockWidget` onto another monitor left Qt's internal `QWidget.mouseGrabber()` permanently stuck on the floating dock even after `MouseButtonRelease`, hijacking every click in `MainWindow` until re-docked. `DockManager` now releases the stale widget-level grab strictly on `MouseButtonRelease`, `NonClientAreaMouseButtonRelease`, `WindowDeactivate`, and idle `GrabMouse` events (no polling timers).
+- **Opt-In Dock Diagnostics (`--dock-debug`):** Added an opt-in diagnostic logger (`--dock-debug` / `TMM_DOCK_DEBUG=1`) writing GUI heartbeat, grabber, focus, and mouse/screen events to `~/.tileset_map_maker_dock_diag.log` with zero overhead during normal usage.
+
 ## [7.0.5] - 2026-12-13
 
 ### Bug fixes

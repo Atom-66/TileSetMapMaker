@@ -95,6 +95,7 @@ class MainWindow(QMainWindow):
         settings: Optional[QSettings] = None,
     ):
         super().__init__()
+        self.setObjectName("TileSetMapMakerMainWindow")
         self._app_settings = settings or QSettings("TileSetMapMaker", "TileSetMapMaker")
         self.drag_safety = DragSafetyManager(QApplication.instance())
         self.diagnostics = DiagnosticService()
@@ -782,7 +783,7 @@ class MainWindow(QMainWindow):
 
         self.act_palette = self.tileset_dock.toggleViewAction()
         self.act_palette.setIcon(IconFactory.get_icon("palette", 20))
-        self.act_palette.setText(tr("action.palette"))
+        self.act_palette.setText(tr("dock.tileset_preview"))
         self.act_palette.setToolTip(tr("tooltip.palette"))
         self.addAction(self.act_palette)
 
@@ -845,7 +846,7 @@ class MainWindow(QMainWindow):
         # Register View items
         self.toolbar_manager.register_item("grid", tr("action.grid"), "view", action=self.act_grid, icon_name="grid")
         self.toolbar_manager.register_item("fit", tr("action.fit"), "view", action=self.act_fit, icon_name="fit")
-        self.toolbar_manager.register_item("palette", tr("action.palette"), "view", action=self.act_palette, icon_name="palette")
+        self.toolbar_manager.register_item("palette", tr("dock.tileset_preview"), "view", action=self.act_palette, icon_name="palette")
 
         # Register Stamps & Generators items
         self.toolbar_manager.register_item("save_stamp", tr("action.save_stamp"), "stamps", action=self.act_save_stamp, icon_name="save_stamp")
@@ -1051,16 +1052,6 @@ class MainWindow(QMainWindow):
         self.menu_layout.addSeparator()
         self.menu_layout.addAction(self.act_bring_panels_back)
         self.menu_layout.addAction(self.act_dock_all_panels)
-
-        # Direct shortcuts for toggling individual docks in main View menu
-        menu_view.addAction(self.tileset_preview_dock.toggleViewAction())
-        menu_view.addAction(self.tileset_library_dock.toggleViewAction())
-        menu_view.addAction(self.stamps_dock.toggleViewAction())
-        menu_view.addAction(self.layer_dock.toggleViewAction())
-        menu_view.addAction(self.properties_dock.toggleViewAction())
-        menu_view.addAction(self.history_dock.toggleViewAction())
-        menu_view.addAction(self.minimap_dock.toggleViewAction())
-        menu_view.addAction(self.tool_dock.toggleViewAction())
 
         menu_view.addSeparator()
         menu_view.addAction(self.act_command_search)
@@ -1525,7 +1516,7 @@ class MainWindow(QMainWindow):
             ("act_select_all", "selection.all"), ("act_prefs", "action.preferences"),
             ("act_grid", "action.grid"), ("act_fit", "action.fit"),
             ("act_command_search", "action.command_search"),
-            ("act_palette", "action.palette"), ("act_save_stamp", "action.save_stamp"),
+            ("act_palette", "dock.tileset_preview"), ("act_save_stamp", "action.save_stamp"),
             ("act_path_gen", "action.path_generator"),
             ("act_randomizer", "action.randomizer"),
             ("act_terrain_generator", "action.terrain_generator"),
@@ -2481,11 +2472,15 @@ class MainWindow(QMainWindow):
         )
         if ok and name.strip():
             layout = self.toolbar_manager.get_layout_dict()
+            dock_meta = self.dock_manager.export_metadata() if hasattr(self, "dock_manager") else None
+            mw_meta = self.dock_manager.export_main_window_metadata() if hasattr(self, "dock_manager") else None
             self.profile_service.save(
                 name.strip(),
                 self.saveGeometry(),
                 self.saveState(LAYOUT_VERSION),
                 layout,
+                dock_metadata=dock_meta,
+                main_window_metadata=mw_meta,
             )
             self.notification_banner.show_message(
                 tr("dialog.profile.saved", name=name.strip()), "success"
@@ -2511,18 +2506,27 @@ class MainWindow(QMainWindow):
         data = self.profile_service.get(name)
         if data:
             from PyQt6.QtCore import QByteArray
-            self.restoreGeometry(
-                QByteArray.fromBase64(data.get("geometry", "").encode("ascii"))
-            )
-            self.restoreState(
-                QByteArray.fromBase64(data.get("state", "").encode("ascii")),
-                LAYOUT_VERSION,
-            )
+            if data.get("geometry"):
+                self.restoreGeometry(
+                    QByteArray.fromBase64(data.get("geometry", "").encode("ascii"))
+                )
+            if hasattr(self, "dock_manager") and isinstance(data.get("main_window_metadata"), dict):
+                self.dock_manager.apply_main_window_metadata(data.get("main_window_metadata"))
+            if data.get("state"):
+                self.restoreState(
+                    QByteArray.fromBase64(data.get("state", "").encode("ascii")),
+                    LAYOUT_VERSION,
+                )
             if hasattr(self, "dock_manager"):
-                self.dock_manager.ensure_all_floating_docks_visible()
+                dock_meta = data.get("dock_metadata")
+                if isinstance(dock_meta, dict):
+                    self.dock_manager.apply_metadata(dock_meta)
+                else:
+                    self.dock_manager.ensure_all_floating_docks_visible()
             toolbar_layout = data.get("toolbar_layout")
             if toolbar_layout:
                 self.toolbar_manager.apply_layout(toolbar_layout)
+            QTimer.singleShot(0, self._snap_tool_dock_compact_size)
 
     def export_diagnostics(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -2749,11 +2753,13 @@ class MainWindow(QMainWindow):
         state_b64 = self.saveState(LAYOUT_VERSION).toBase64().data().decode("ascii")
         geom_b64 = self.saveGeometry().toBase64().data().decode("ascii")
         dock_meta = self.dock_manager.export_metadata() if hasattr(self, "dock_manager") else {}
+        mw_meta = self.dock_manager.export_main_window_metadata() if hasattr(self, "dock_manager") else {}
         custom_layouts[name] = {
             "state": state_b64,
             "geometry": geom_b64,
             "version": LAYOUT_VERSION,
             "dock_metadata": dock_meta,
+            "main_window_metadata": mw_meta,
         }
         settings.setValue("custom_layouts", custom_layouts)
         self._rebuild_layout_menu()
@@ -2779,6 +2785,8 @@ class MainWindow(QMainWindow):
             if "geometry" in data:
                 geom_bytes = QByteArray.fromBase64(data["geometry"].encode("ascii"))
                 self.restoreGeometry(geom_bytes)
+            if hasattr(self, "dock_manager") and isinstance(data.get("main_window_metadata"), dict):
+                self.dock_manager.apply_main_window_metadata(data.get("main_window_metadata"))
             if "state" in data:
                 state_bytes = QByteArray.fromBase64(data["state"].encode("ascii"))
                 success = self.restoreState(state_bytes, version)
@@ -2924,6 +2932,10 @@ class MainWindow(QMainWindow):
         geom = settings.value("geometry")
         if geom:
             self.restoreGeometry(geom)
+        if hasattr(self, "dock_manager"):
+            mw_meta = settings.value("main_window_metadata")
+            if isinstance(mw_meta, dict):
+                self.dock_manager.apply_main_window_metadata(mw_meta)
         state = settings.value("windowState")
         saved_ver = settings.value("windowStateVersion", 0, type=int)
         if state and saved_ver == LAYOUT_VERSION:
@@ -3159,6 +3171,7 @@ class MainWindow(QMainWindow):
         settings.setValue("windowState", state)
         settings.setValue("windowStateVersion", LAYOUT_VERSION)
         if hasattr(self, "dock_manager"):
+            settings.setValue("main_window_metadata", self.dock_manager.export_main_window_metadata())
             settings.setValue("dock_floating_metadata", self.dock_manager.export_metadata())
         if hasattr(self, "tileset_palette"):
             self.tileset_palette.save_splitter_state()

@@ -57,6 +57,155 @@ def get_available_screen_rects(
     return result
 
 
+def build_screen_descriptor(screen: Optional[QScreen]) -> Dict[str, Any]:
+    """
+    Captures a stable, hardware-oriented descriptor for a QScreen so monitors
+    can be matched across OS re-ordering, cable changes, and resolution/DPI shifts.
+    Never relies on list index.
+    """
+    if screen is None:
+        return {}
+    try:
+        geom = screen.geometry()
+        avail = screen.availableGeometry()
+        return {
+            "name": str(screen.name() or ""),
+            "manufacturer": str(screen.manufacturer() or "") if hasattr(screen, "manufacturer") else "",
+            "model": str(screen.model() or "") if hasattr(screen, "model") else "",
+            "serial_number": str(screen.serialNumber() or "") if hasattr(screen, "serialNumber") else "",
+            "geometry": [geom.x(), geom.y(), geom.width(), geom.height()],
+            "available_geometry": [avail.x(), avail.y(), avail.width(), avail.height()],
+            "dpi": round(float(screen.logicalDotsPerInch()), 2) if hasattr(screen, "logicalDotsPerInch") else 96.0,
+            "dpr": round(float(screen.devicePixelRatio()), 3) if hasattr(screen, "devicePixelRatio") else 1.0,
+        }
+    except Exception:
+        return {}
+
+
+def match_screen_descriptor_in_list(
+    descriptor: Optional[Dict[str, Any]],
+    available_descriptors: Sequence[Dict[str, Any]],
+) -> Optional[int]:
+    """
+    Matches a saved monitor descriptor against available monitor descriptors
+    using stable identity (serial number -> output name -> manufacturer+model+size -> geometry).
+    Returns the matching index in `available_descriptors`, or None if disconnected.
+    """
+    if not isinstance(descriptor, dict) or not available_descriptors:
+        return None
+
+    target_serial = str(descriptor.get("serial_number", "") or "").strip()
+    target_mfg = str(descriptor.get("manufacturer", "") or "").strip()
+    target_model = str(descriptor.get("model", "") or "").strip()
+    target_name = str(descriptor.get("name", "") or "").strip()
+    target_geom = descriptor.get("geometry")
+
+    # 1. Exact hardware serial match (most stable across port swaps and OS reordering)
+    if target_serial:
+        for idx, cand in enumerate(available_descriptors):
+            c_serial = str(cand.get("serial_number", "") or "").strip()
+            if c_serial and c_serial == target_serial:
+                c_model = str(cand.get("model", "") or "").strip()
+                if not target_model or not c_model or c_model == target_model:
+                    return idx
+
+    # 2. Exact output/connector name match (e.g. HDMI-A-1, DP-2, \\.\DISPLAY2)
+    if target_name:
+        name_matches = [
+            idx
+            for idx, cand in enumerate(available_descriptors)
+            if str(cand.get("name", "") or "").strip() == target_name
+        ]
+        if len(name_matches) == 1:
+            return name_matches[0]
+        if len(name_matches) > 1:
+            for idx in name_matches:
+                cand = available_descriptors[idx]
+                if target_model and str(cand.get("model", "") or "").strip() == target_model:
+                    return idx
+            return name_matches[0]
+
+    # 3. Manufacturer + model (+ matching resolution if available)
+    if target_mfg or target_model:
+        hw_matches = []
+        for idx, cand in enumerate(available_descriptors):
+            c_mfg = str(cand.get("manufacturer", "") or "").strip()
+            c_model = str(cand.get("model", "") or "").strip()
+            if (not target_mfg or c_mfg == target_mfg) and (not target_model or c_model == target_model):
+                hw_matches.append(idx)
+        if len(hw_matches) == 1:
+            return hw_matches[0]
+        if len(hw_matches) > 1 and isinstance(target_geom, (list, tuple)) and len(target_geom) == 4:
+            for idx in hw_matches:
+                cg = available_descriptors[idx].get("geometry")
+                if isinstance(cg, (list, tuple)) and len(cg) == 4 and cg[2] == target_geom[2] and cg[3] == target_geom[3]:
+                    return idx
+            return hw_matches[0]
+
+    # 4. Exact geometry fallback (legacy or virtual displays without EDID metadata)
+    if isinstance(target_geom, (list, tuple)) and len(target_geom) == 4:
+        for idx, cand in enumerate(available_descriptors):
+            cg = cand.get("geometry")
+            if isinstance(cg, (list, tuple)) and len(cg) == 4 and list(cg) == list(target_geom):
+                return idx
+
+    return None
+
+
+def find_screen_by_descriptor(
+    descriptor: Optional[Dict[str, Any]] = None,
+    screen_name: str = "",
+    screens: Optional[Sequence[QScreen]] = None,
+) -> Optional[QScreen]:
+    """Resolves a saved monitor descriptor (or legacy screen_name) to an active QScreen."""
+    if screens is None:
+        app = QGuiApplication.instance()
+        screens = list(app.screens()) if app is not None else []
+    active = [s for s in screens if s is not None]
+    if not active:
+        return None
+
+    desc: Dict[str, Any] = dict(descriptor) if isinstance(descriptor, dict) else {}
+    if screen_name and not desc.get("name"):
+        desc["name"] = screen_name
+    if not desc:
+        return None
+
+    avail_descs = [build_screen_descriptor(s) for s in active]
+    idx = match_screen_descriptor_in_list(desc, avail_descs)
+    return active[idx] if idx is not None else None
+
+
+def find_screen_by_name(screen_name: str) -> Optional[QScreen]:
+    """Finds an active QScreen matching `screen_name` (e.g. 'HDMI-A-1', 'DP-2')."""
+    return find_screen_by_descriptor(screen_name=screen_name)
+
+
+def assign_widget_screen(
+    widget: QWidget,
+    screen_name: str = "",
+    screen: Optional[QScreen] = None,
+    descriptor: Optional[Dict[str, Any]] = None,
+) -> Optional[QScreen]:
+    """
+    Assigns a top-level widget (MainWindow or floating QDockWidget) to the
+    matched QScreen if that monitor is currently connected.
+    Works natively on Windows/X11 and provides the screen hint on Wayland.
+    """
+    target = screen or find_screen_by_descriptor(descriptor=descriptor, screen_name=screen_name)
+    if target is None:
+        return None
+    try:
+        if hasattr(widget, "setScreen"):
+            widget.setScreen(target)
+        win_handle = widget.windowHandle()
+        if win_handle is not None:
+            win_handle.setScreen(target)
+    except Exception:
+        pass
+    return target
+
+
 def is_rect_reachable_on_screens(
     rect: QRect,
     screen_rects: Sequence[QRect],
@@ -178,6 +327,9 @@ class DockManager(QObject):
         self._pending_visibility_check: bool = False
         self._last_floating_geometries: Dict[str, QRect] = {}
         self._last_floating_screens: Dict[str, str] = {}
+        self._last_floating_monitors: Dict[str, Dict[str, Any]] = {}
+        self._preferred_disconnected_state: Dict[str, Dict[str, Any]] = {}
+        self._suppress_geometry_recording: bool = False
         self._connected_screens: set[int] = set()
 
         self._drag_finish_timer = QTimer(self)
@@ -225,7 +377,54 @@ class DockManager(QObject):
         if app is not None:
             for scr in app.screens():
                 self._watch_screen(scr)
-        QTimer.singleShot(150, self.ensure_all_floating_docks_visible)
+        QTimer.singleShot(150, self._handle_screen_topology_change)
+
+    def _handle_screen_topology_change(self) -> None:
+        """
+        Reacts to monitor connect/disconnect/resize events:
+        1. Restores any floating dock whose previously disconnected preferred
+           monitor just reconnected.
+        2. Relocates any floating dock that became unreachable onto an active screen
+           without discarding its preferred monitor metadata.
+        """
+        if self._is_drag_in_progress():
+            self._pending_visibility_check = True
+            if not self._drag_finish_timer.isActive():
+                self._drag_finish_timer.start()
+            return
+
+        wayland = is_wayland_platform()
+        dock_map = {d.objectName(): d for d in self._docks if d.objectName()}
+        restored_keys: List[str] = []
+        for key, pref in list(self._preferred_disconnected_state.items()):
+            dock = dock_map.get(key)
+            if dock is None or not dock.isFloating() or dock.isHidden():
+                continue
+            target_screen = find_screen_by_descriptor(
+                descriptor=pref.get("monitor"),
+                screen_name=str(pref.get("screen_name", "") or ""),
+            )
+            if target_screen is None:
+                continue
+            self._suppress_geometry_recording = True
+            try:
+                assign_widget_screen(dock, screen=target_screen)
+                if not wayland:
+                    target_rect = self._resolve_rect_on_screen(
+                        dock,
+                        target_screen,
+                        pref.get("relative_pos"),
+                        pref.get("geometry"),
+                    )
+                    dock.setGeometry(target_rect)
+                restored_keys.append(key)
+            finally:
+                self._suppress_geometry_recording = False
+
+        for key in restored_keys:
+            self._preferred_disconnected_state.pop(key, None)
+
+        self.ensure_all_floating_docks_visible()
 
     def register_dock(self, dock: QDockWidget) -> None:
         """Registers a QDockWidget under unified non-modal multi-monitor management."""
@@ -265,6 +464,8 @@ class DockManager(QObject):
             if key:
                 self._last_floating_geometries.pop(key, None)
                 self._last_floating_screens.pop(key, None)
+                self._last_floating_monitors.pop(key, None)
+                self._preferred_disconnected_state.pop(key, None)
             dock.setWindowOpacity(1.0)
             dock.updateGeometry()
 
@@ -302,16 +503,47 @@ class DockManager(QObject):
             min_size=dock.minimumSize(),
         )
 
-    def _record_dock_geometry(self, dock: QDockWidget) -> None:
+    def _record_dock_geometry(self, dock: QDockWidget, *, user_initiated: bool = True) -> None:
+        if self._suppress_geometry_recording:
+            return
         key = dock.objectName()
         if not key or not dock.isFloating():
             return
         geom = dock.geometry()
         if geom.isValid() and geom.width() >= 40 and geom.height() >= 40:
+            prev_geom = self._last_floating_geometries.get(key)
             self._last_floating_geometries[key] = QRect(geom)
             scr = dock.screen()
-            if scr is not None and scr.name():
-                self._last_floating_screens[key] = scr.name()
+            if scr is not None:
+                if scr.name():
+                    self._last_floating_screens[key] = scr.name()
+                self._last_floating_monitors[key] = build_screen_descriptor(scr)
+            # Only clear a disconnected-monitor preference when the user
+            # genuinely moved/resized the dock (not from programmatic clamping).
+            if user_initiated and key in self._preferred_disconnected_state:
+                moved_significantly = prev_geom is not None and (
+                    abs(geom.x() - prev_geom.x()) > 4 or abs(geom.y() - prev_geom.y()) > 4
+                )
+                if self._is_drag_in_progress() or moved_significantly:
+                    self._preferred_disconnected_state.pop(key, None)
+
+    def _release_stale_dock_grab(self, dock: QDockWidget) -> None:
+        """
+        Qt6 Wayland bug workaround (verified via --dock-debug logs on Qt 6.12.1):
+        After dragging a QDockWidget to another monitor on Wayland, qtwayland prints
+        'This plugin supports grabbing the mouse only for popup windows' yet Qt's
+        widget layer leaves QWidget.mouseGrabber() stuck on the floating QDockWidget
+        even after MouseButtonRelease (btns=0), hijacking every click in MainWindow.
+
+        Strictly event-driven (no polling timer): releases the stale widget-level
+        mouse grab once all mouse buttons are up and the dock is no longer being dragged.
+        """
+        if not dock.isFloating():
+            return
+        if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            return
+        if QWidget.mouseGrabber() is dock:
+            dock.releaseMouse()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if isinstance(watched, QDockWidget):
@@ -321,15 +553,26 @@ class DockManager(QObject):
             elif etype in (
                 QEvent.Type.MouseButtonRelease,
                 QEvent.Type.NonClientAreaMouseButtonRelease,
-                QEvent.Type.UngrabMouse,
             ):
+                if watched.isFloating():
+                    QTimer.singleShot(0, lambda d=watched: self._release_stale_dock_grab(d))
+                if self._pending_visibility_check:
+                    QTimer.singleShot(0, self._poll_pending_visibility_check)
+            elif etype == QEvent.Type.WindowDeactivate and watched.isFloating():
+                self._release_stale_dock_grab(watched)
+            elif etype == QEvent.Type.GrabMouse and watched.isFloating():
+                if QApplication.mouseButtons() == Qt.MouseButton.NoButton:
+                    QTimer.singleShot(0, lambda d=watched: self._release_stale_dock_grab(d))
+            elif etype == QEvent.Type.UngrabMouse:
                 if self._pending_visibility_check:
                     QTimer.singleShot(0, self._poll_pending_visibility_check)
             elif etype in (
                 getattr(QEvent.Type, "DevicePixelRatioChange", None),
                 getattr(QEvent.Type, "ScreenChangeInternal", None),
             ):
-                # Monitor/DPI changed: crisp repaint only — never recreate window flags or reload assets
+                # Monitor/DPI changed: record new screen + crisp repaint only
+                if watched.isFloating():
+                    self._record_dock_geometry(watched)
                 watched.update()
                 inner = watched.widget()
                 if inner is not None:
@@ -398,18 +641,18 @@ class DockManager(QObject):
 
             dock.show()
             dock.raise_()
-            self._record_dock_geometry(dock)
+            self._record_dock_geometry(dock, user_initiated=False)
 
         return adjusted
 
     def bring_all_panels_back(self) -> int:
         """
         View -> Bring All Panels Back:
-        Recovers all floating panels onto currently reachable screens (keeping
-        their floating state & sizes intact) and raises them so none remain
-        hidden off-screen or behind other windows. Does NOT reset docked layout.
+        Moves all floating panels back onto the main monitor while keeping their
+        floating state and sizes intact, raising them so none remain off-screen
+        or on a secondary/disconnected monitor. Does NOT dock them or reset layout.
         """
-        adjusted = self.ensure_all_floating_docks_visible(force_onto_main_screen=False)
+        adjusted = self.ensure_all_floating_docks_visible(force_onto_main_screen=True)
         for dock in self._docks:
             if dock.isFloating() and not dock.isHidden():
                 dock.show()
@@ -440,11 +683,133 @@ class DockManager(QObject):
         """Clears cached floating geometries/screens (used when resetting to single-window default)."""
         self._last_floating_geometries.clear()
         self._last_floating_screens.clear()
+        self._last_floating_monitors.clear()
+        self._preferred_disconnected_state.clear()
+
+    @staticmethod
+    def _resolve_rect_on_screen(
+        widget: QWidget,
+        target_screen: QScreen,
+        relative_pos: Any,
+        raw_geom: Any,
+    ) -> QRect:
+        """
+        Computes a clamped QRect on `target_screen` preferring relative offset
+        `(rel_x, rel_y)` from `target_screen.availableGeometry().topLeft()` so
+        panel positions survive OS monitor reordering and virtual desktop shifts.
+        """
+        avail = QRect(target_screen.availableGeometry())
+        min_sz = widget.minimumSize()
+        min_w = max(MIN_FLOATING_W, min_sz.width())
+        min_h = max(MIN_FLOATING_H, min_sz.height())
+
+        if (
+            isinstance(raw_geom, (list, tuple))
+            and len(raw_geom) == 4
+            and all(isinstance(v, (int, float)) for v in raw_geom)
+        ):
+            w = max(min_w, int(raw_geom[2]))
+            h = max(min_h, int(raw_geom[3]))
+            fallback_x, fallback_y = int(raw_geom[0]), int(raw_geom[1])
+        else:
+            cur = widget.geometry()
+            w = max(min_w, cur.width(), 280)
+            h = max(min_h, cur.height(), 300)
+            fallback_x, fallback_y = avail.left() + 24, avail.top() + 24
+
+        max_w = max(MIN_FLOATING_W, avail.width() - 24)
+        max_h = max(MIN_FLOATING_H, avail.height() - 24)
+        w = min(w, max_w)
+        h = min(h, max_h)
+
+        if (
+            isinstance(relative_pos, (list, tuple))
+            and len(relative_pos) == 2
+            and all(isinstance(v, (int, float)) for v in relative_pos)
+        ):
+            x = avail.left() + int(relative_pos[0])
+            y = avail.top() + int(relative_pos[1])
+        else:
+            x, y = fallback_x, fallback_y
+
+        x = max(avail.left(), min(x, max(avail.left(), avail.right() - w + 1)))
+        y = max(avail.top(), min(y, max(avail.top(), avail.bottom() - h + 1)))
+        return QRect(x, y, w, h)
+
+    def export_main_window_metadata(self) -> Dict[str, Any]:
+        """Captures MainWindow monitor descriptor, relative position, normal geometry, and maximized state."""
+        mw = self.main_window
+        is_max = bool(mw.windowState() & Qt.WindowState.WindowMaximized) or mw.isMaximized()
+        geom = mw.normalGeometry() if is_max and mw.normalGeometry().isValid() else mw.geometry()
+        scr = mw.screen()
+        monitor_desc = build_screen_descriptor(scr)
+        rel_pos = None
+        if scr is not None and geom.isValid():
+            avail = scr.availableGeometry()
+            rel_pos = [geom.x() - avail.x(), geom.y() - avail.y()]
+        return {
+            "screen_name": scr.name() if scr is not None and scr.name() else "",
+            "monitor": monitor_desc,
+            "relative_pos": rel_pos,
+            "geometry": [geom.x(), geom.y(), geom.width(), geom.height()] if geom.isValid() else None,
+            "maximized": is_max,
+        }
+
+    def apply_main_window_metadata(self, data: Optional[Dict[str, Any]]) -> None:
+        """Restores MainWindow's saved monitor, relative/clamped geometry, and maximized state."""
+        if not isinstance(data, dict):
+            return
+        mw = self.main_window
+        scr_name = str(data.get("screen_name", "") or "")
+        monitor_desc = data.get("monitor") if isinstance(data.get("monitor"), dict) else None
+        rel_pos = data.get("relative_pos")
+        raw_geom = data.get("geometry")
+        want_max = bool(data.get("maximized", False))
+
+        target_screen = find_screen_by_descriptor(descriptor=monitor_desc, screen_name=scr_name)
+        if target_screen is not None:
+            assign_widget_screen(mw, screen=target_screen)
+
+        if (
+            isinstance(raw_geom, (list, tuple))
+            and len(raw_geom) == 4
+            and all(isinstance(v, (int, float)) for v in raw_geom)
+        ):
+            saved_rect = QRect(
+                int(raw_geom[0]),
+                int(raw_geom[1]),
+                int(raw_geom[2]),
+                int(raw_geom[3]),
+            )
+            if is_wayland_platform():
+                mw.resize(
+                    max(mw.minimumWidth(), saved_rect.width()),
+                    max(mw.minimumHeight(), saved_rect.height()),
+                )
+            elif target_screen is not None:
+                clamped = self._resolve_rect_on_screen(mw, target_screen, rel_pos, raw_geom)
+                mw.setGeometry(clamped)
+            else:
+                screens_info = get_available_screen_rects()
+                screen_rects = [r for _, r in screens_info]
+                clamped = compute_clamped_floating_rect(
+                    saved_rect,
+                    screen_rects,
+                    preferred_screen_rect=self._main_window_screen_rect(),
+                    min_size=mw.minimumSize(),
+                )
+                mw.setGeometry(clamped)
+
+        if want_max:
+            mw.setWindowState(mw.windowState() | Qt.WindowState.WindowMaximized)
 
     def export_metadata(self) -> Dict[str, Dict[str, Any]]:
         """
-        Captures explicit multi-monitor metadata for all registered docks
-        (floating state, visibility, dock area, and geometry ONLY when currently floating).
+        Captures explicit multi-monitor metadata for all registered docks:
+        stable objectName, floating state, visibility, dock area, tab group &
+        active tab, monitor fingerprint, relative-to-monitor position, normal
+        geometry, and maximized state. Preserves preferred monitor metadata for
+        docks temporarily relocated due to a disconnected display.
         """
         data: Dict[str, Dict[str, Any]] = {}
         for dock in self._docks:
@@ -452,28 +817,62 @@ class DockManager(QObject):
             if not key:
                 continue
             floating = dock.isFloating()
+            tab_peers = [
+                d.objectName()
+                for d in self.main_window.tabifiedDockWidgets(dock)
+                if d.objectName()
+            ] if not floating else []
+            tab_active = bool(not floating and not dock.isHidden() and (not tab_peers or not dock.visibleRegion().isEmpty()))
+
             entry: Dict[str, Any] = {
                 "floating": floating,
                 "visible": not dock.isHidden(),
                 "area": int(self.main_window.dockWidgetArea(dock).value),
                 "screen_name": "",
+                "monitor": {},
+                "relative_pos": None,
+                "maximized": False,
+                "tab_group": tab_peers,
+                "tab_active": tab_active,
             }
             if floating:
-                geom = dock.geometry()
+                is_max = bool(dock.windowState() & Qt.WindowState.WindowMaximized) or dock.isMaximized()
+                geom = dock.normalGeometry() if is_max and dock.normalGeometry().isValid() else dock.geometry()
                 if geom is not None and geom.isValid():
                     entry["geometry"] = [geom.x(), geom.y(), geom.width(), geom.height()]
-                scr = dock.screen()
-                entry["screen_name"] = (
-                    scr.name() if scr is not None else self._last_floating_screens.get(key, "")
-                )
+                entry["maximized"] = is_max
+
+                # If this dock was temporarily clamped from a disconnected monitor
+                # and the user hasn't manually moved it, preserve preferred monitor intent.
+                pref = self._preferred_disconnected_state.get(key)
+                if pref:
+                    entry["screen_name"] = str(pref.get("screen_name", "") or "")
+                    entry["monitor"] = dict(pref.get("monitor") or {})
+                    entry["relative_pos"] = pref.get("relative_pos")
+                    if pref.get("geometry") and "geometry" not in entry:
+                        entry["geometry"] = pref["geometry"]
+                else:
+                    scr = dock.screen()
+                    monitor_desc = build_screen_descriptor(scr) if scr is not None else self._last_floating_monitors.get(key, {})
+                    entry["monitor"] = monitor_desc
+                    entry["screen_name"] = (
+                        scr.name()
+                        if scr is not None and scr.name()
+                        else str(monitor_desc.get("name", "") or self._last_floating_screens.get(key, ""))
+                    )
+                    if scr is not None and geom is not None and geom.isValid():
+                        avail = scr.availableGeometry()
+                        entry["relative_pos"] = [geom.x() - avail.x(), geom.y() - avail.y()]
             data[key] = entry
         return data
 
     def apply_metadata(self, data: Optional[Dict[str, Any]]) -> None:
         """
-        Restores floating dock windows and multi-monitor positions safely after
-        QMainWindow.restoreState(). If a saved monitor is no longer connected,
-        the floating dock is cleanly relocated to an available screen.
+        Restores floating dock windows, multi-monitor positions (using stable
+        monitor descriptors + relative coordinates), maximized state, and tab
+        groups safely after QMainWindow.restoreState(). If a saved monitor is
+        temporarily disconnected, the panel is clamped onto an available screen
+        while preserving its preferred monitor metadata for future reconnects.
         """
         if not isinstance(data, dict):
             self.ensure_all_floating_docks_visible()
@@ -481,61 +880,99 @@ class DockManager(QObject):
 
         wayland = is_wayland_platform()
         dock_map = {d.objectName(): d for d in self._docks if d.objectName()}
+        docks_to_raise_in_tabs: List[QDockWidget] = []
 
-        for key, entry in data.items():
-            dock = dock_map.get(key)
-            if dock is None or not isinstance(entry, dict):
-                continue
+        self._suppress_geometry_recording = True
+        try:
+            for key, entry in data.items():
+                dock = dock_map.get(key)
+                if dock is None or not isinstance(entry, dict):
+                    continue
 
-            want_floating = bool(entry.get("floating", False))
-            want_visible = bool(entry.get("visible", True))
-            scr_name = str(entry.get("screen_name", "") or "")
-            raw_geom = entry.get("geometry")
+                want_floating = bool(entry.get("floating", False))
+                want_visible = bool(entry.get("visible", True))
+                want_max = bool(entry.get("maximized", False))
+                scr_name = str(entry.get("screen_name", "") or "")
+                monitor_desc = entry.get("monitor") if isinstance(entry.get("monitor"), dict) else None
+                rel_pos = entry.get("relative_pos")
+                raw_geom = entry.get("geometry")
 
-            if want_floating:
-                if not dock.isFloating():
-                    dock.setFloating(True)
-                dock.setWindowModality(Qt.WindowModality.NonModal)
-                dock.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
-                dock.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+                if want_floating:
+                    if not dock.isFloating():
+                        dock.setFloating(True)
+                    dock.setWindowModality(Qt.WindowModality.NonModal)
+                    dock.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+                    dock.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
 
-                if (
-                    isinstance(raw_geom, (list, tuple))
-                    and len(raw_geom) == 4
-                    and all(isinstance(v, (int, float)) for v in raw_geom)
-                ):
-                    saved_rect = QRect(
-                        int(raw_geom[0]),
-                        int(raw_geom[1]),
-                        int(raw_geom[2]),
-                        int(raw_geom[3]),
-                    )
-                    if wayland:
-                        dock.resize(
-                            max(MIN_FLOATING_W, saved_rect.width()),
-                            max(MIN_FLOATING_H, saved_rect.height()),
+                    target_screen = find_screen_by_descriptor(descriptor=monitor_desc, screen_name=scr_name)
+                    had_saved_monitor = bool(scr_name or (monitor_desc and any(monitor_desc.values())))
+
+                    if target_screen is not None:
+                        assign_widget_screen(dock, screen=target_screen)
+                        self._last_floating_screens[key] = target_screen.name() or scr_name
+                        self._last_floating_monitors[key] = build_screen_descriptor(target_screen)
+                        self._preferred_disconnected_state.pop(key, None)
+                    elif had_saved_monitor:
+                        # Monitor is temporarily disconnected: remember user's original preference
+                        self._preferred_disconnected_state[key] = {
+                            "screen_name": scr_name,
+                            "monitor": dict(monitor_desc or {}),
+                            "relative_pos": list(rel_pos) if isinstance(rel_pos, (list, tuple)) else None,
+                            "geometry": list(raw_geom) if isinstance(raw_geom, (list, tuple)) else None,
+                        }
+
+                    if (
+                        isinstance(raw_geom, (list, tuple))
+                        and len(raw_geom) == 4
+                        and all(isinstance(v, (int, float)) for v in raw_geom)
+                    ):
+                        saved_rect = QRect(
+                            int(raw_geom[0]),
+                            int(raw_geom[1]),
+                            int(raw_geom[2]),
+                            int(raw_geom[3]),
                         )
+                        if wayland:
+                            dock.resize(
+                                max(MIN_FLOATING_W, saved_rect.width()),
+                                max(MIN_FLOATING_H, saved_rect.height()),
+                            )
+                        elif target_screen is not None:
+                            clamped = self._resolve_rect_on_screen(dock, target_screen, rel_pos, raw_geom)
+                            dock.setGeometry(clamped)
+                        else:
+                            clamped = self._clamp_dock_rect(
+                                dock, saved_rect, preferred_screen_name=scr_name
+                            )
+                            dock.setGeometry(clamped)
+                        self._last_floating_geometries[key] = QRect(dock.geometry())
+
+                    if want_max:
+                        dock.setWindowState(dock.windowState() | Qt.WindowState.WindowMaximized)
+
+                    if want_visible:
+                        dock.show()
+                        if target_screen is not None:
+                            assign_widget_screen(dock, screen=target_screen)
+                        dock.raise_()
                     else:
-                        clamped = self._clamp_dock_rect(
-                            dock, saved_rect, preferred_screen_name=scr_name
-                        )
-                        dock.setGeometry(clamped)
-                    self._last_floating_geometries[key] = QRect(dock.geometry())
-                    if scr_name:
-                        self._last_floating_screens[key] = scr_name
-
-                if want_visible:
-                    dock.show()
-                    dock.raise_()
+                        dock.hide()
                 else:
-                    dock.hide()
-            else:
-                # Explicitly docked: never float a panel just because a stale
-                # geometry exists or restoreState left it detached.
-                if dock.isFloating():
-                    dock.setFloating(False)
-                if not want_visible and not dock.isHidden():
-                    dock.hide()
+                    # Explicitly docked: never float a panel just because a stale
+                    # geometry exists or restoreState left it detached.
+                    self._preferred_disconnected_state.pop(key, None)
+                    if dock.isFloating():
+                        dock.setFloating(False)
+                    if not want_visible and not dock.isHidden():
+                        dock.hide()
+                    elif want_visible and bool(entry.get("tab_active", False)):
+                        docks_to_raise_in_tabs.append(dock)
+        finally:
+            self._suppress_geometry_recording = False
+
+        for dock in docks_to_raise_in_tabs:
+            if not dock.isFloating() and not dock.isHidden():
+                dock.raise_()
 
         self.ensure_all_floating_docks_visible()
 

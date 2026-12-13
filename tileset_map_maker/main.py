@@ -17,7 +17,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     args = list(argv if argv is not None else sys.argv[1:])
     smoke_test = "--smoke-test" in args
-    qt_args = [sys.argv[0]] + [arg for arg in args if arg != "--smoke-test"]
+    dock_debug = ("--dock-debug" in args) or (os.environ.get("TMM_DOCK_DEBUG", "") == "1")
+    qt_args = [sys.argv[0]] + [arg for arg in args if arg not in ("--smoke-test", "--dock-debug")]
     app = QApplication(qt_args)
     app.setApplicationName("TileSet Map Maker")
     app.setOrganizationName("TileSetMapMaker")
@@ -30,6 +31,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     apply_theme_definition(app, theme_mgr.get_active_theme())
 
     window = MainWindow()
+    _diag_recorder = None
+    if dock_debug:
+        from .ui.dock_diagnostics import DockDiagnosticsRecorder
+        _diag_recorder = DockDiagnosticsRecorder(app, window)
+        print(f"[DockDiag] Logging to {_diag_recorder.log_path}", flush=True)
     window.show()
     if smoke_test:
         app.processEvents()

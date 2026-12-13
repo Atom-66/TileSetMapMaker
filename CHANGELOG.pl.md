@@ -4,6 +4,18 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [7.1.0] - 2026-12-13
+
+### Nowości i ulepszenia
+- **Zapamiętywanie rozmieszczenia paneli na wielu monitorach:** `DockManager` zapisuje teraz stabilne odciski monitorów (`name`, `manufacturer`, `model`, `serial_number`, `geometry`, `available_geometry`, `dpi`, `dpr`), pozycję względem monitora (`relative_pos`), normalną geometrię, stan maksymalizacji, widoczność oraz grupy zakładek i aktywną zakładkę zarówno dla `MainWindow`, jak i wszystkich odłączonych paneli `QDockWidget`. Panele wracają na właściwy monitor fizyczny nawet po zmianie kolejności ekranów przez system, zachowują pierwotny preferowany monitor przy chwilowym odłączeniu ekranu i zawsze mieszczą się w dostępnym obszarze roboczym.
+- **Obsługa wielu monitorów w profilach interfejsu:** `InterfaceProfileService` (`Zapisz profil interfejsu` / `Wczytaj profil interfejsu`) zapisuje i przywraca metadane `dock_metadata` oraz `main_window_metadata`, zachowując pełną kompatybilność wsteczną ze starszymi profilami.
+- **Spójne nazewnictwo paneli i uporządkowane menu Widok:** Zastąpiono przestarzałe etykiety `Palette` / `Paleta` spójną nazwą `Tileset Preview` / `Podgląd tilesetu` w menu, tooltipach, edytorze paska narzędzi, wyszukiwarce poleceń i oknach dialogowych bez naruszania wewnętrznych identyfikatorów. Usunięto powieloną listę paneli z głównego menu `Widok`, pozostawiając wszystkie 9 paneli w jednym miejscu (`Widok → Panele dokowalne`).
+- **Jednoznaczne funkcje odzyskiwania paneli:** `Przywróć wszystkie panele` przenosi wszystkie odłączone panele na monitor główny (zachowując ich stan odłączenia), `Zadokuj wszystkie panele` dokuje je w głównym oknie, `Przywróć domyślny układ` przywraca standardowy układ jednego okna, a `Przywróć domyślny układ paska narzędzi` resetuje wyłącznie pasek narzędzi bez ruszania paneli.
+
+### Poprawki błędów
+- **Naprawa całkowitej blokady kliknięć na wielu monitorach w Qt6 Wayland (zawieszony `mouseGrabber` w `QDockWidget`):** Naprawiono krytyczny błąd P0 w Qt 6.12 + `qtwayland`, w którym przeniesienie dowolnego `QDockWidget` na drugi monitor pozostawiało wewnętrzny wskaźnik `QWidget.mouseGrabber()` na stałe przypisany do pływającego panelu nawet po puszczeniu przycisku myszy (`MouseButtonRelease`), przechwytując wszystkie kliknięcia w `MainWindow` aż do ponownego zadokowania. `DockManager` zwalnia teraz zawieszone przechwycenie wyłącznie zdarzeniowo (`MouseButtonRelease`, `NonClientAreaMouseButtonRelease`, `WindowDeactivate`, bezczynny `GrabMouse` — bez żadnych timerów odpytujących).
+- **Opcjonalna diagnostyka dokowania (`--dock-debug`):** Dodano opcjonalny tryb diagnostyczny (`--dock-debug` / `TMM_DOCK_DEBUG=1`) zapisujący heartbeat pętli GUI, stan przechwyceń myszy, fokusu i zdarzeń ekranów do `~/.tileset_map_maker_dock_diag.log` bez żadnego narzutu przy normalnym uruchamianiu.
+
 ## [7.0.5] - 2026-12-13
 
 ### Poprawki błędów

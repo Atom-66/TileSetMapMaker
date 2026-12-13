@@ -74,18 +74,31 @@ class InterfaceProfileService:
         profiles = self.settings.value("interface_profiles", {}, type=dict)
         return sorted(profiles) if isinstance(profiles, dict) else []
 
-    def save(self, name: str, geometry, state, toolbar_layout: Optional[dict]) -> bool:
+    def save(
+        self,
+        name: str,
+        geometry,
+        state,
+        toolbar_layout: Optional[dict],
+        dock_metadata: Optional[dict] = None,
+        main_window_metadata: Optional[dict] = None,
+    ) -> bool:
         name = name.strip()
         if not name:
             return False
         profiles = self.settings.value("interface_profiles", {}, type=dict)
         if not isinstance(profiles, dict):
             profiles = {}
-        profiles[name] = {
+        entry: Dict[str, Any] = {
             "geometry": geometry.toBase64().data().decode("ascii"),
             "state": state.toBase64().data().decode("ascii"),
             "toolbar_layout": toolbar_layout,
         }
+        if isinstance(dock_metadata, dict):
+            entry["dock_metadata"] = dock_metadata
+        if isinstance(main_window_metadata, dict):
+            entry["main_window_metadata"] = main_window_metadata
+        profiles[name] = entry
         self.settings.setValue("interface_profiles", profiles)
         self.settings.setValue("active_interface_profile", name)
         return True
