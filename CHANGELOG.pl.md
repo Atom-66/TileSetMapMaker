@@ -4,6 +4,11 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [7.0.5] - 2026-12-13
+
+### Poprawki błędów
+- **Naprawa blokowania całej aplikacji przez odłączony panel (Wayland / X11 / Windows):** Usunięto nadpisywanie `dock.setWindowFlags(Qt.WindowType.Window | ...)` w `DockManager` dla pływających `QDockWidget`, które ustawiało wadliwą kombinację flag `Window | FramelessWindowHint | WindowMinMaxButtonsHint` (`51201`) oraz niszczyło natywny uchwyt okna (`xdg_toplevel`) podczas systemowego przenoszenia na Wayland (`startSystemMove()`), blokując kliknięcia w całej aplikacji aż do ponownego zadokowania. Odłączone panele korzystają teraz z natywnego, niemodalnego zarządzania oknami `QDockWidget` w Qt6 (`NonModal`, `WA_DeleteOnClose=False`, `WA_QuitOnClose=False`) przy zachowaniu pełnej obsługi wielu monitorów, odzyskiwania okien i zapisu przestrzeni roboczej.
+
 ## [7.0.4] - 2026-12-13
 
 ### Poprawki błędów

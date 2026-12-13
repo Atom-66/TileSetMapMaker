@@ -58,10 +58,9 @@ class TestIndependentPathsPanel(unittest.TestCase):
                 win.paths_dock.setFloating(True)
                 self.app.processEvents()
                 self.assertTrue(win.paths_dock.isFloating())
-                self.assertEqual(
-                    win.paths_dock.windowFlags() & Qt.WindowType.WindowType_Mask,
-                    Qt.WindowType.Window,
-                )
+                self.assertEqual(win.paths_dock.windowModality(), Qt.WindowModality.NonModal)
+                self.assertFalse(win.paths_dock.isModal())
+                self.assertFalse(win.paths_dock.testAttribute(Qt.WidgetAttribute.WA_DeleteOnClose))
                 win.paths_dock.setFloating(False)
                 self.app.processEvents()
 

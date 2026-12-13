@@ -4,6 +4,11 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [7.0.5] - 2026-12-13
+
+### Bug fixes
+- **Fixed Floating Panels Blocking Main Window Interaction (Wayland / X11 / Windows):** Removed `DockManager`'s `dock.setWindowFlags(Qt.WindowType.Window | ...)` override on floating `QDockWidget`s, which produced invalid `Window | FramelessWindowHint | WindowMinMaxButtonsHint` (`51201`) flags and destroyed native `xdg_toplevel`/OS window handles during Wayland `startSystemMove()` (blocking clicks across the entire application until re-docked). Floating panels now use Qt6's native non-modal `QDockWidget` window management (`NonModal`, `WA_DeleteOnClose=False`, `WA_QuitOnClose=False`) while preserving full multi-monitor geometry tracking, recovery, and workspace persistence.
+
 ## [7.0.4] - 2026-12-13
 
 ### Bug fixes

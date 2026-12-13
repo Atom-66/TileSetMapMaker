@@ -99,10 +99,10 @@ class TestMultiMonitorDocking(unittest.TestCase):
 
                 self.assertTrue(preview.isFloating())
                 self.assertFalse(preview.isHidden())
-                self.assertEqual(
-                    preview.windowFlags() & Qt.WindowType.WindowType_Mask,
-                    Qt.WindowType.Window,
-                )
+                self.assertEqual(preview.windowModality(), Qt.WindowModality.NonModal)
+                self.assertFalse(preview.isModal())
+                self.assertTrue(win.isEnabled())
+                self.assertTrue(preview.isEnabled())
                 self.assertFalse(preview.testAttribute(Qt.WidgetAttribute.WA_DeleteOnClose))
 
                 # Switching tools, active map, and language must NOT hide floating panels
@@ -324,12 +324,13 @@ class TestMultiMonitorDocking(unittest.TestCase):
                 win3.close()
                 self.app.processEvents()
 
-    def test_05_mid_drag_undock_never_destroys_window_or_freezes_input(self) -> None:
+    def test_05_floating_dock_stays_native_nonmodal_and_never_blocks_mainwindow(self) -> None:
         """
-        Regression test for the multi-monitor drag freeze bug:
-        While a QDockWidget is actively being dragged (mouseGrabber active / mouse button held),
-        DockManager MUST NOT call setWindowFlags() mid-drag; it must defer the upgrade until
-        the drag ends cleanly, leaving zero stuck mouse grabs and full interactivity on all docks.
+        Regression test for floating Tileset Preview blocking MainWindow interaction:
+        DockManager MUST NEVER call setWindowFlags() on QDockWidget (which destroys
+        native Wayland/X11/Windows dock handles and wedges input while floating).
+        Floating docks must remain native, NonModal, and leave MainWindow fully interactive
+        both when Tileset Preview is empty and when a tileset is loaded.
         """
         from unittest.mock import patch
         from PyQt6.QtCore import QEvent
@@ -349,28 +350,49 @@ class TestMultiMonitorDocking(unittest.TestCase):
                 dock = win.tileset_preview_dock
                 dm = win.dock_manager
 
-                # 1. Simulate active titlebar drag (mouse held down) during topLevelChanged(True)
-                with patch.object(DockManager, "_is_drag_in_progress", return_value=True):
+                # 1. Floating empty Tileset Preview must NEVER invoke setWindowFlags() or block MainWindow
+                set_flags_calls = [0]
+                orig_set_flags = dock.setWindowFlags
+                def _spy_set_flags(*args, **kwargs):
+                    set_flags_calls[0] += 1
+                    return orig_set_flags(*args, **kwargs)
+
+                with patch.object(dock, "setWindowFlags", side_effect=_spy_set_flags):
                     dock.setFloating(True)
                     self.app.processEvents()
-                    # Upgrade must be deferred, NOT executed mid-drag!
-                    self.assertIn(dock, dm._pending_float_upgrades)
-                    # ensure_all_floating_docks_visible must also defer during active drag
+
+                self.assertEqual(set_flags_calls[0], 0, "DockManager must not override QDockWidget windowFlags")
+                self.assertTrue(dock.isFloating())
+                self.assertEqual(dock.windowModality(), Qt.WindowModality.NonModal)
+                self.assertFalse(dock.isModal())
+                self.assertTrue(win.isEnabled())
+                self.assertTrue(dock.isEnabled())
+                self.assertIsNone(self.app.activeModalWidget())
+                self.assertIsNone(self.app.activePopupWidget())
+                self.assertIsNone(QWidget.mouseGrabber())
+                self.assertIsNone(QWidget.keyboardGrabber())
+
+                # 2. ensure_all_floating_docks_visible defers cleanly during active drag
+                with patch.object(DockManager, "_is_drag_in_progress", return_value=True):
                     self.assertEqual(dm.ensure_all_floating_docks_visible(), 0)
                     self.assertTrue(dm._pending_visibility_check)
 
-                # 2. Drag ends (mouse released): flush deferred post-drag upgrade
-                dm._flush_pending_post_drag_work()
-                self.app.processEvents()
-                self.assertNotIn(dock, dm._pending_float_upgrades)
-                self.assertEqual(
-                    dock.windowFlags() & Qt.WindowType.WindowType_Mask,
-                    Qt.WindowType.Window,
+                # 3. Loaded tileset in floating Tileset Preview: select tile & verify MainWindow stays interactive
+                img_path = os.path.join(tmpdir, "ts_32.png")
+                img = QImage(64, 64, QImage.Format.Format_ARGB32)
+                img.fill(QColor("#3b82f6"))
+                img.save(img_path)
+                asset, _, _ = win.asset_manager.import_single_file(
+                    img_path, default_tileset_config=TilesetConfig(tile_width=32, tile_height=32)
                 )
+                win.tileset_palette.set_active_asset(asset)
+                win.tileset_palette.canvas.select_all()
+                self.app.processEvents()
+                self.assertIsNotNone(win.asset_manager.selected_item)
+                self.assertTrue(win.isEnabled())
                 self.assertIsNone(QWidget.mouseGrabber())
-                self.assertTrue(dock.isVisible())
 
-                # 3. Repeated DPI/screen change events never cause setWindowFlags() or freeze
+                # 4. Repeated DPI/screen change events never recreate flags or wedge input
                 for _ in range(5):
                     dpr_ev_type = getattr(QEvent.Type, "DevicePixelRatioChange", QEvent.Type.UpdateRequest)
                     self.app.sendEvent(dock, QEvent(dpr_ev_type))
@@ -378,7 +400,7 @@ class TestMultiMonitorDocking(unittest.TestCase):
                 self.assertIsNone(QWidget.mouseGrabber())
                 self.assertTrue(dock.isFloating())
 
-                # 4. Multiple simultaneous floating docks + re-docking all panels
+                # 5. Multiple simultaneous floating docks + re-docking all panels
                 win.layer_dock.setFloating(True)
                 win.paths_dock.setFloating(True)
                 self.app.processEvents()

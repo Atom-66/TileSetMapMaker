@@ -158,10 +158,12 @@ class DockManager(QObject):
     Centralized manager for all QDockWidgets in MainWindow.
 
     Responsibilities:
-    - Upgrades floating docks from fragile Qt.WindowType.Tool popups into
-      full independent application tool windows (Qt.WindowType.Window) so they
-      never vanish on focus change, tool switch, or multi-monitor moves.
-    - Guarantees WA_DeleteOnClose=False so closing a floating dock only hides it.
+    - Preserves Qt6's native QDockWidget window management (NEVER calls
+      setWindowFlags() on floating docks, which breaks Wayland startSystemMove,
+      X11/Windows dock frames, and causes input lockups while floating).
+    - Guarantees NonModal, WA_DeleteOnClose=False, and WA_QuitOnClose=False
+      at dock registration time so closing a floating dock only hides it and
+      floating panels never block MainWindow.
     - Tracks per-dock screen & geometry metadata and persists/restores it
       alongside QMainWindow.saveState().
     - Listens to QApplication screenAdded/screenRemoved/availableGeometryChanged
@@ -173,18 +175,14 @@ class DockManager(QObject):
         super().__init__(main_window)
         self.main_window = main_window
         self._docks: List[QDockWidget] = []
-        self._applying_flags: set[int] = set()
-        self._pending_float_upgrades: set[QDockWidget] = set()
         self._pending_visibility_check: bool = False
         self._last_floating_geometries: Dict[str, QRect] = {}
         self._last_floating_screens: Dict[str, str] = {}
         self._connected_screens: set[int] = set()
 
-        # Polls cleanly until an active OS/Qt dock drag finishes (mouseButtons==NoButton & mouseGrabber==None)
-        # so we NEVER destroy/recreate native window handles mid-drag!
         self._drag_finish_timer = QTimer(self)
-        self._drag_finish_timer.setInterval(35)
-        self._drag_finish_timer.timeout.connect(self._poll_pending_post_drag_work)
+        self._drag_finish_timer.setInterval(50)
+        self._drag_finish_timer.timeout.connect(self._poll_pending_visibility_check)
 
         app = QGuiApplication.instance()
         if app is not None:
@@ -195,12 +193,7 @@ class DockManager(QObject):
 
     @staticmethod
     def _is_drag_in_progress() -> bool:
-        """
-        Returns True while a mouse button is held down or any widget holds a
-        Qt mouse grab (e.g. during QDockWidget titlebar undock/re-dock drag).
-        Calling setWindowFlags()/setGeometry() while True destroys the native
-        window handle mid-drag and wedges Qt's mouse-grab / drag state!
-        """
+        """Returns True while a mouse button is held down or a widget holds a mouse grab."""
         try:
             if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
                 return True
@@ -210,33 +203,13 @@ class DockManager(QObject):
             pass
         return False
 
-    def _schedule_floating_upgrade(self, dock: QDockWidget) -> None:
-        self._pending_float_upgrades.add(dock)
-        if not self._drag_finish_timer.isActive():
-            self._drag_finish_timer.start()
-
-    def _poll_pending_post_drag_work(self) -> None:
+    def _poll_pending_visibility_check(self) -> None:
         if self._is_drag_in_progress():
             return
         self._drag_finish_timer.stop()
-        # Wait one event-loop tick so QDockWidgetPrivate::endDrag() finishes 100% cleanly
-        QTimer.singleShot(0, self._flush_pending_post_drag_work)
-
-    def _flush_pending_post_drag_work(self) -> None:
-        if self._is_drag_in_progress():
-            if not self._drag_finish_timer.isActive():
-                self._drag_finish_timer.start()
-            return
-
-        pending = list(self._pending_float_upgrades)
-        self._pending_float_upgrades.clear()
-        for dock in pending:
-            if dock in self._docks and dock.isFloating():
-                self._configure_floating_window(dock, allow_during_drag=False)
-
         if self._pending_visibility_check:
             self._pending_visibility_check = False
-            self.ensure_all_floating_docks_visible()
+            QTimer.singleShot(0, self.ensure_all_floating_docks_visible)
 
     def _watch_screen(self, screen: Optional[QScreen]) -> None:
         if screen is None or id(screen) in self._connected_screens:
@@ -255,11 +228,13 @@ class DockManager(QObject):
         QTimer.singleShot(150, self.ensure_all_floating_docks_visible)
 
     def register_dock(self, dock: QDockWidget) -> None:
-        """Registers a QDockWidget under unified multi-monitor management."""
+        """Registers a QDockWidget under unified non-modal multi-monitor management."""
         if dock in self._docks:
             return
         self._docks.append(dock)
+        dock.setWindowModality(Qt.WindowModality.NonModal)
         dock.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+        dock.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
         dock.topLevelChanged.connect(
             lambda floating, d=dock: self._on_dock_top_level_changed(d, floating)
         )
@@ -269,95 +244,29 @@ class DockManager(QObject):
         return list(self._docks)
 
     def _on_dock_top_level_changed(self, dock: QDockWidget, floating: bool) -> None:
-        dock_id = id(dock)
-        if dock_id in self._applying_flags:
-            return
-
         if floating:
-            # CRITICAL: If the user is actively dragging the dock titlebar (mouse held
-            # or grab active), defer setWindowFlags() until the drag ends cleanly!
-            if self._is_drag_in_progress():
-                self._schedule_floating_upgrade(dock)
-            else:
-                self._configure_floating_window(dock, allow_during_drag=False)
+            # Keep Qt6's native QDockWidget floating window completely intact!
+            # Never call setWindowFlags() or setGeometry() mid-drag.
+            dock.setWindowModality(Qt.WindowModality.NonModal)
+            dock.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+            dock.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+            if not self._is_drag_in_progress():
+                geom = dock.geometry()
+                if geom.width() < MIN_FLOATING_W or geom.height() < MIN_FLOATING_H:
+                    hint = dock.sizeHint()
+                    dock.resize(
+                        max(MIN_FLOATING_W, hint.width(), 280),
+                        max(MIN_FLOATING_H, hint.height(), 300),
+                    )
+                self._record_dock_geometry(dock)
         else:
-            # Docked back into MainWindow: cancel any pending float upgrade & forget stale floating state
-            self._pending_float_upgrades.discard(dock)
+            # Docked back into MainWindow: forget stale floating geometry & screen
             key = dock.objectName()
             if key:
                 self._last_floating_geometries.pop(key, None)
                 self._last_floating_screens.pop(key, None)
             dock.setWindowOpacity(1.0)
             dock.updateGeometry()
-
-    def _configure_floating_window(
-        self, dock: QDockWidget, *, allow_during_drag: bool = False
-    ) -> None:
-        """
-        Converts a floating QDockWidget from Qt.WindowType.Tool (which Linux
-        WMs and multi-monitor setups often hide or lose on deactivate) into a
-        first-class independent Window owned by the application.
-
-        NEVER runs while a mouse drag or grab is active unless explicitly forced,
-        preventing native window destruction mid-drag (which freezes input).
-        """
-        if not dock.isFloating():
-            return
-        if not allow_during_drag and self._is_drag_in_progress():
-            self._schedule_floating_upgrade(dock)
-            return
-
-        dock_id = id(dock)
-        if dock_id in self._applying_flags:
-            return
-
-        self._applying_flags.add(dock_id)
-        try:
-            was_visible = not dock.isHidden()
-            current_geom = QRect(dock.geometry())
-
-            # Replace WindowType.Tool with full Window while preserving Qt dock hints
-            cur_flags = dock.windowFlags()
-            cur_type = cur_flags & Qt.WindowType.WindowType_Mask
-            flags_changed = False
-            if cur_type != Qt.WindowType.Window:
-                desired_flags = (
-                    (cur_flags & ~Qt.WindowType.WindowType_Mask)
-                    | Qt.WindowType.Window
-                    | Qt.WindowType.WindowMinMaxButtonsHint
-                )
-                dock.setWindowFlags(desired_flags)
-                flags_changed = True
-
-            dock.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
-            dock.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
-
-            # Ensure sensible minimum & actual size so floating window never collapses to 0x0
-            if current_geom.width() < MIN_FLOATING_W or current_geom.height() < MIN_FLOATING_H:
-                hint = dock.sizeHint()
-                w = max(MIN_FLOATING_W, hint.width(), 280)
-                h = max(MIN_FLOATING_H, hint.height(), 300)
-                dock.resize(w, h)
-                current_geom.setSize(QSize(w, h))
-
-            # On non-Wayland platforms, preserve exact multi-monitor position and only
-            # clamp if the window is genuinely unreachable on all active screens
-            if not is_wayland_platform():
-                clamped = self._clamp_dock_rect(dock, current_geom)
-                if clamped != current_geom:
-                    dock.setGeometry(clamped)
-                elif flags_changed and current_geom.isValid():
-                    # Preserve exact Monitor 2 coordinates after setWindowFlags()
-                    dock.setGeometry(current_geom)
-
-            # setWindowFlags() hides visible widgets in Qt — restore visibility only when needed
-            if was_visible and (flags_changed or not dock.isVisible()):
-                dock.show()
-                dock.raise_()
-
-            self._record_dock_geometry(dock)
-        finally:
-            self._applying_flags.discard(dock_id)
 
     def _main_window_screen_rect(self) -> Optional[QRect]:
         scr = self.main_window.screen()
@@ -414,13 +323,8 @@ class DockManager(QObject):
                 QEvent.Type.NonClientAreaMouseButtonRelease,
                 QEvent.Type.UngrabMouse,
             ):
-                if self._pending_float_upgrades or self._pending_visibility_check:
-                    QTimer.singleShot(0, self._poll_pending_post_drag_work)
-            elif etype == QEvent.Type.Show and watched.isFloating():
-                if id(watched) not in self._applying_flags:
-                    cur_type = watched.windowFlags() & Qt.WindowType.WindowType_Mask
-                    if cur_type != Qt.WindowType.Window:
-                        self._schedule_floating_upgrade(watched)
+                if self._pending_visibility_check:
+                    QTimer.singleShot(0, self._poll_pending_visibility_check)
             elif etype in (
                 getattr(QEvent.Type, "DevicePixelRatioChange", None),
                 getattr(QEvent.Type, "ScreenChangeInternal", None),
@@ -458,11 +362,6 @@ class DockManager(QObject):
         for dock in self._docks:
             if not dock.isFloating() or dock.isHidden():
                 continue
-
-            # Make sure window flags are upgraded
-            cur_type = dock.windowFlags() & Qt.WindowType.WindowType_Mask
-            if cur_type != Qt.WindowType.Window:
-                self._configure_floating_window(dock)
 
             geom = QRect(dock.geometry())
             needs_move = force_onto_main_screen or (
@@ -596,7 +495,9 @@ class DockManager(QObject):
             if want_floating:
                 if not dock.isFloating():
                     dock.setFloating(True)
-                self._configure_floating_window(dock)
+                dock.setWindowModality(Qt.WindowModality.NonModal)
+                dock.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+                dock.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
 
                 if (
                     isinstance(raw_geom, (list, tuple))
