@@ -36,55 +36,59 @@ class TestToolbarDragDrop(unittest.TestCase):
 
     def test_01_move_item_last_to_first(self):
         """1. Przeniesienie ostatniego przycisku na pierwszą pozycję."""
-        # W kategorii project domyślnie są: ["new", "open", "save", "export"]
         project_cat = self.manager.categories["project"]
-        self.assertEqual(project_cat.item_ids, ["new", "open", "save", "export"])
+        initial_items = list(project_cat.item_ids)
+        last_item = initial_items[-1]
 
-        # Przenosimy 'export' (ostatni) na pozycję 0 (początek)
-        self.manager.move_item("export", "project", 0)
+        self.manager.move_item(last_item, "project", 0)
 
-        self.assertEqual(project_cat.item_ids, ["export", "new", "open", "save"])
-        self.assertEqual(self.manager.items["export"].category_id, "project")
+        self.assertEqual(project_cat.item_ids, [last_item, *initial_items[:-1]])
+        self.assertEqual(self.manager.items[last_item].category_id, "project")
 
     def test_02_move_item_insert_between_two_existing(self):
-        """2. Wstawienie przycisku pomiędzy dwa istniejące przyciski (np. A, B, C, D -> przenieś D między A i B -> A, D, B, C)."""
+        """2. Wstawienie ostatniego przycisku między dwa istniejące."""
         project_cat = self.manager.categories["project"]
-        self.assertEqual(project_cat.item_ids, ["new", "open", "save", "export"])
+        initial_items = list(project_cat.item_ids)
+        last_item = initial_items[-1]
 
-        # Chwytamy przycisk 'export' (D) i wstawiamy go pomiędzy 'new' (A) i 'open' (B), czyli pod indeks 1
-        self.manager.move_item("export", "project", 1)
+        self.manager.move_item(last_item, "project", 1)
 
-        self.assertEqual(project_cat.item_ids, ["new", "export", "open", "save"])
+        self.assertEqual(
+            project_cat.item_ids,
+            [initial_items[0], last_item, *initial_items[1:-1]],
+        )
 
     def test_03_move_item_first_to_last(self):
         """3. Przeniesienie pierwszego przycisku na koniec."""
         project_cat = self.manager.categories["project"]
-        self.assertEqual(project_cat.item_ids, ["new", "open", "save", "export"])
+        initial_items = list(project_cat.item_ids)
+        first_item = initial_items[0]
 
-        # Przenosimy 'new' (pierwszy) na koniec (indeks 4)
-        self.manager.move_item("new", "project", 4)
+        self.manager.move_item(first_item, "project", len(initial_items))
 
-        self.assertEqual(project_cat.item_ids, ["open", "save", "export", "new"])
+        self.assertEqual(project_cat.item_ids, [*initial_items[1:], first_item])
 
     def test_04_move_items_multiple_in_sequence(self):
         """4. Przenoszenie kilku różnych przycisków pod rząd."""
         project_cat = self.manager.categories["project"]
-        self.assertEqual(project_cat.item_ids, ["new", "open", "save", "export"])
+        initial_items = list(project_cat.item_ids)
+        expected = ["save", *[item for item in initial_items if item != "save"]]
 
-        # Krok 1: Przenieś 'save' na początek -> save, new, open, export
         self.manager.move_item("save", "project", 0)
-        self.assertEqual(project_cat.item_ids, ["save", "new", "open", "export"])
+        self.assertEqual(project_cat.item_ids, expected)
 
-        # Krok 2: Przenieś 'open' między 'save' i 'new' -> save, open, new, export
+        expected.remove("open")
+        expected.insert(1, "open")
         self.manager.move_item("open", "project", 1)
-        self.assertEqual(project_cat.item_ids, ["save", "open", "new", "export"])
+        self.assertEqual(project_cat.item_ids, expected)
 
-        # Krok 3: Przenieś 'save' na koniec -> open, new, export, save
-        self.manager.move_item("save", "project", 4)
-        self.assertEqual(project_cat.item_ids, ["open", "new", "export", "save"])
+        expected.remove("save")
+        expected.append("save")
+        self.manager.move_item("save", "project", len(expected))
+        self.assertEqual(project_cat.item_ids, expected)
 
-    def test_05_move_item_between_categories_and_toolbars(self):
-        """5. Przenoszenie przycisku pomiędzy kategoriami i pomiędzy paskami."""
+    def test_05_move_item_between_categories_on_unified_toolbar(self):
+        """5. Przenoszenie przycisku między kategoriami wspólnego paska."""
         proj_cat = self.manager.categories["project"]
         hist_cat = self.manager.categories["history"]
         paths_cat = self.manager.categories["paths"]
@@ -96,25 +100,31 @@ class TestToolbarDragDrop(unittest.TestCase):
         # 5a. Przenieś 'undo' z kategorii 'history' do kategorii 'project' pod indeks 1
         self.manager.move_item("undo", "project", 1)
         self.assertNotIn("undo", hist_cat.item_ids)
-        self.assertEqual(proj_cat.item_ids, ["new", "undo", "open", "save", "export"])
+        self.assertEqual(
+            proj_cat.item_ids,
+            ["new", "undo", "open", "save", "save_as", "open_last"],
+        )
         self.assertEqual(self.manager.items["undo"].category_id, "project")
 
-        # 5b. Przenieś 'undo' z 'project' (pasek główny) do 'paths' (pasek dodatkowy)
+        # 5b. Przenieś 'undo' z project do paths; both categories use the main toolbar.
         self.manager.move_item("undo", "paths", 0)
         self.assertNotIn("undo", proj_cat.item_ids)
         self.assertIn("undo", paths_cat.item_ids)
         self.assertEqual(paths_cat.item_ids[0], "undo")
         self.assertEqual(self.manager.items["undo"].category_id, "paths")
+        self.assertEqual(paths_cat.toolbar_id, "main")
 
     def test_06_move_category_order_and_toolbar(self):
-        """6. Zmiana kolejności kategorii oraz przenoszenie kategorii na inny pasek."""
-        # Początkowa kolejność kategorii: project, history, view, brush, autotile, ...
-        self.assertEqual(self.manager.category_order[:3], ["project", "history", "view"])
+        """6. Zmiana kolejności kategorii na wspólnym pasku."""
+        initial_order = list(self.manager.category_order)
         self.assertEqual(self.manager.categories["history"].toolbar_id, "main")
 
         # 6a. Przenieś kategorię 'history' przed 'project' (indeks 0)
         self.manager.move_category("history", 0)
-        self.assertEqual(self.manager.category_order[:3], ["history", "project", "view"])
+        self.assertEqual(
+            self.manager.category_order,
+            ["history", *[category for category in initial_order if category != "history"]],
+        )
         self.assertEqual(self.manager.categories["history"].toolbar_id, "main")
 
     def test_07_drag_cancel_no_side_effects(self):

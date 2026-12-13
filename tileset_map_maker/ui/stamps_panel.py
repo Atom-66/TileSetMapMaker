@@ -486,7 +486,7 @@ class StampsLibraryPanel(QWidget):
             self,
             tr("stamp.action.export"),
             "stamps.tmstamp.json",
-            "Stamp Pack JSON (*.json);;Stamp Bundle ZIP (*.zip)",
+            tr("stamp.file_filter.export"),
         )
         if not path:
             return
@@ -506,7 +506,7 @@ class StampsLibraryPanel(QWidget):
             self,
             tr("stamp.action.import"),
             "",
-            "Stamp Packs (*.json *.zip)",
+            tr("stamp.file_filter.import"),
         )
         if not path:
             return

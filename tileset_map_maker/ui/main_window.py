@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Atom-66
 import os
 import sys
-from typing import Optional, List, Dict
+from typing import Any, Optional, List, Dict
 from PyQt6.QtCore import Qt, QSize, QSettings, QTimer
 from PyQt6.QtWidgets import (
     QMainWindow,

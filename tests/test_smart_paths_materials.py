@@ -143,7 +143,7 @@ def _count_unexpected_blue_purple_pixels(img: QImage) -> int:
 class TestSmartPathsMaterials(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        _ensure_qapp()
+        cls.app = _ensure_qapp()
 
     def test_case1_4x4_wooden_fence_48x48(self) -> None:
         sheet = _make_4x4_wooden_fence_sheet(48, 48)

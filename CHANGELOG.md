@@ -4,6 +4,12 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [7.0.1] - 2026-12-13
+
+### Bug fixes
+- Fixed Paths Generator source switching: detected groups resolve by tileset-scoped identity and source coordinates, stale variants outside the selected material are discarded, and outdated analysis results are rejected so another material's pixels are not painted.
+- Fixed packaged application startup by importing the `Any` type used by a `MainWindow` method annotation.
+
 ## [7.0.0] - 2026-12-13
 
 ### What's new

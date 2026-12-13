@@ -135,7 +135,14 @@ class TestAuditToolbarAndControls(unittest.TestCase):
             win = MainWindow(config_manager=self.config_manager)
             win.show()
             self.assertFalse(hasattr(win, "secondary_toolbar"))
-            self.assertEqual(len(win.toolbar.category_widgets), 8)
+            visible_main_categories = sum(
+                category.visible and category.toolbar_id == "main"
+                for category in win.toolbar_manager.categories.values()
+            )
+            self.assertEqual(
+                len(win.toolbar.category_widgets),
+                visible_main_categories,
+            )
             win.close()
 
     def test_06_toggle_buttons_highlight_persistence(self):

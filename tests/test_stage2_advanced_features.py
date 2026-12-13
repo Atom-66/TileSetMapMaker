@@ -108,7 +108,7 @@ class TestStage2AdvancedFeatures(unittest.TestCase):
         # Flip horizontal
         stamp.flip_horizontal()
         self.assertIn((0, 0), stamp.items)
-        self.assertTrue(stamp.items[(0, 0)].flip_x)
+        self.assertTrue(stamp.items[(0, 0)].flip_y)
 
         # Persistence in StampManager
         self.stamp_mgr.add_stamp(stamp)

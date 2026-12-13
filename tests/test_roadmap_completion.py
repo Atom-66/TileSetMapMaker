@@ -9,7 +9,7 @@ from PyQt6.QtGui import QColor, QImage, QPainter
 # Ensure QApplication is initialized for headless tests
 app = QApplication.instance()
 if not app:
-    app = QApplication([])
+    app = QApplication.instance() or QApplication([])
 
 from tileset_map_maker.models.project import Project
 from tileset_map_maker.models.layer import Layer, MapItem, ItemType

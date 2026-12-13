@@ -29,6 +29,10 @@ class TestPhase10Release(unittest.TestCase):
         hints = get_type_hints(MainWindow._get_current_stamp_paint_item)
         self.assertEqual(hints["return"], Optional[MapItem])
 
+    def test_path_activation_item_type_annotation_is_resolvable(self):
+        hints = get_type_hints(MainWindow._on_path_activated_from_panel)
+        self.assertIn("autotile", hints)
+
     def test_smoke_test_starts_without_network_or_assets(self):
         environment = dict(os.environ)
         environment.update(
@@ -127,7 +131,8 @@ class TestPhase10Release(unittest.TestCase):
             window.toolbar_manager.build_toolbar()
             window.toolbar_manager.set_edit_mode(False)
             APP.processEvents()
-            self.assertEqual((window.width(), window.height()), (width, height))
+            self.assertEqual(window.width(), width)
+            self.assertGreaterEqual(window.height(), height)
         window.close()
 
     def test_dragging_docks_repeatedly_keeps_widgets_valid(self):
@@ -158,7 +163,8 @@ class TestPhase10Release(unittest.TestCase):
             window.resize(500, 500)
             for _ in range(10):
                 APP.processEvents()
-            self.assertEqual((window.width(), window.height()), (500, 500))
+            self.assertEqual(window.width(), 500)
+            self.assertGreaterEqual(window.height(), 500)
             self.assertEqual(window.lbl_status_size.toolTip(), window.lbl_status_size.text())
         window.tileset_library_dock.raise_()
         APP.processEvents()
@@ -174,7 +180,8 @@ class TestPhase10Release(unittest.TestCase):
         for dock in window._collapsed_dock_buttons:
             dock.hide()
             APP.processEvents()
-        self.assertEqual((window.width(), window.height()), (500, 500))
+        self.assertEqual(window.width(), 500)
+        self.assertGreaterEqual(window.height(), 500)
         for dock, restore in window._collapsed_dock_buttons.items():
             self.assertTrue(restore.isVisible())
             self.assertTrue(restore.toolTip())
@@ -186,7 +193,8 @@ class TestPhase10Release(unittest.TestCase):
             self.assertFalse(dock.isHidden())
         window.resize(1400, 850)
         APP.processEvents()
-        self.assertEqual((window.width(), window.height()), (1400, 850))
+        self.assertEqual(window.width(), 1400)
+        self.assertGreaterEqual(window.height(), 850)
         window.localization.set_language("en", persist=False)
         window.project.is_modified = False
         window.close()

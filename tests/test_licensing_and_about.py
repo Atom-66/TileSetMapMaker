@@ -50,7 +50,10 @@ class TestLicensingAndAbout(unittest.TestCase):
 
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("GPL-2.0-or-later", readme)
-        self.assertIn("NIE narzuca licencji GPL", readme)
+        self.assertIn("source code is licensed", readme)
+        readme_pl = (ROOT / "README.pl.md").read_text(encoding="utf-8")
+        self.assertIn("GPL-2.0-or-later", readme_pl)
+        self.assertIn("Kod źródłowy", readme_pl)
 
     def test_02_about_dialog_in_polish_and_english(self):
         loc = get_localization()

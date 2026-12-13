@@ -48,9 +48,12 @@ python3 scripts/check_licenses.py
 ```bash
 python3 scripts/check_i18n.py
 QT_QPA_PLATFORM=offscreen python3 run_app.py --smoke-test
-QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests -p "test_*.py" -q
+python3 scripts/run_tests_parallel.py
 python3 scripts/check_licenses.py
 ```
+
+The parallel test runner executes each unittest module in an isolated process to
+avoid shared Qt state between modules. Use `--workers N` to limit parallelism.
 
 ## Project Independence
 

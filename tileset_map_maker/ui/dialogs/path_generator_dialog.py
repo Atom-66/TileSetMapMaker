@@ -610,6 +610,7 @@ class PathGeneratorDialog(QDialog):
         self._custom_variants: List[CustomPathVariant] = []
         self._detected_groups: List[Any] = []
         self._group_cells = None
+        self._selected_group_key = None
         self._analyze_worker: Optional[_SheetAnalyzeWorker] = None
         self._all_tileset_assets: List[Asset] = []
         self._variant_filter_mode: str = "all"
@@ -836,6 +837,20 @@ class PathGeneratorDialog(QDialog):
         for i, key in enumerate(("path_gen.ori_auto", "path_gen.style_organic", "path_gen.style_flat", "path_gen.style_subtle")):
             if i < self.cmb_style.count():
                 self.cmb_style.setItemText(i, tr(key))
+
+        terrain_keys = (
+            "path_gen.terrain_path",
+            "path_gen.terrain_dirt",
+            "path_gen.terrain_stone",
+            "path_gen.terrain_grass",
+            "path_gen.terrain_water",
+            "path_gen.terrain_sand",
+            "path_gen.terrain_snow",
+            "path_gen.terrain_cliff",
+        )
+        for i, key in enumerate(terrain_keys):
+            if i < self.cmb_terrain.count():
+                self.cmb_terrain.setItemText(i, tr(key))
 
         self.btn_add_variant.setText(tr("path_gen.btn_assign"))
         self.btn_lock_variant.setToolTip(tr("path_gen.btn_lock_tooltip"))
@@ -1085,7 +1100,17 @@ class PathGeneratorDialog(QDialog):
         self._row_style = self._add_form_row(adv_form, "path_gen.style_label", self.cmb_style)
 
         self.cmb_terrain = QComboBox(self.sec_advanced.content)
-        self.cmb_terrain.addItems(["path", "dirt", "stone", "grass", "water", "sand", "snow", "cliff"])
+        for terrain, key in (
+            ("path", "path_gen.terrain_path"),
+            ("dirt", "path_gen.terrain_dirt"),
+            ("stone", "path_gen.terrain_stone"),
+            ("grass", "path_gen.terrain_grass"),
+            ("water", "path_gen.terrain_water"),
+            ("sand", "path_gen.terrain_sand"),
+            ("snow", "path_gen.terrain_snow"),
+            ("cliff", "path_gen.terrain_cliff"),
+        ):
+            self.cmb_terrain.addItem(tr(key), terrain)
         self.cmb_terrain.currentIndexChanged.connect(self._regenerate_autotile)
         self._row_terrain = self._add_form_row(adv_form, "path_gen.terrain_label", self.cmb_terrain)
         for widget in self._row_terrain:
@@ -1645,9 +1670,11 @@ class PathGeneratorDialog(QDialog):
         self.chk_adjacent.setChecked(bool(getattr(at, "inspect_adjacent", False)))
         self.chk_adjacent.blockSignals(False)
 
-        if self.cmb_terrain.findText(at.terrain_type) < 0:
-            self.cmb_terrain.addItem(at.terrain_type)
-        self.cmb_terrain.setCurrentText(at.terrain_type)
+        terrain_idx = self.cmb_terrain.findData(at.terrain_type)
+        if terrain_idx < 0:
+            self.cmb_terrain.addItem(at.terrain_type, at.terrain_type)
+            terrain_idx = self.cmb_terrain.count() - 1
+        self.cmb_terrain.setCurrentIndex(terrain_idx)
 
         self.spin_path_width.blockSignals(True)
         self.spin_path_width.setValue(max(1, min(5, int(at.path_width))))
@@ -1665,11 +1692,6 @@ class PathGeneratorDialog(QDialog):
         self.cmb_rim_balance.blockSignals(False)
 
         self.edit_name.setText(at.name)
-        t_idx = self.cmb_terrain.findText(at.terrain_type)
-        if t_idx >= 0:
-            self.cmb_terrain.blockSignals(True)
-            self.cmb_terrain.setCurrentIndex(t_idx)
-            self.cmb_terrain.blockSignals(False)
 
         self._restore_variants = True
         self._variant_analysis_key = None
@@ -1679,15 +1701,29 @@ class PathGeneratorDialog(QDialog):
 
     def _on_tileset_changed(self, index: int) -> None:
         self._group_cells = None
+        self._selected_group_key = None
         if index < 0:
+            self.selected_asset = None
+            self._detected_groups = []
+            self.cmb_material_groups.clear()
+            self.sheet_canvas.set_sheet(None)
+            self._invalidate_current_generation(tr("path_gen.no_tilesets"))
             return
         asset_id = self.cmb_tileset.itemData(index)
         asset = self.asset_manager.get_asset(asset_id)
         if not asset:
+            self.selected_asset = None
+            self._detected_groups = []
+            self.cmb_material_groups.clear()
+            self.sheet_canvas.set_sheet(None)
+            self._invalidate_current_generation(tr("path_gen.tileset_load_err"))
             return
 
         self.selected_asset = asset
         self.cmb_material_groups.setVisible(False)
+        self.cmb_material_groups.blockSignals(True)
+        self.cmb_material_groups.clear()
+        self.cmb_material_groups.blockSignals(False)
         self._detected_groups = []
         pm = self.asset_manager.get_pixmap(asset.id)
         cfg = asset.tileset_config
@@ -1718,26 +1754,29 @@ class PathGeneratorDialog(QDialog):
             self.selected_w_tiles = 1
             self.selected_h_tiles = 1
             self.sheet_canvas.set_selected_tile(self.selected_col, self.selected_row, 1, 1)
+            self._retain_variants_for_current_source()
             self._regenerate_autotile()
         else:
             self.sheet_canvas.set_sheet(None)
             self.lbl_tileset_info.setText(tr("path_gen.tileset_load_err"))
-            self.btn_accept.setEnabled(False)
-            self.btn_save_only.setEnabled(False)
+            self._invalidate_current_generation(tr("path_gen.tileset_load_err"))
 
     def _on_tile_clicked(self, col: int, row: int) -> None:
         self._group_cells = None
+        self._selected_group_key = None
         self.selected_col = col
         self.selected_row = row
         self.selected_w_tiles = 1
         self.selected_h_tiles = 1
         self.sheet_canvas.set_selected_tile(col, row, 1, 1)
+        self._retain_variants_for_current_source()
         if self.selected_asset and not self._editing_autotile_id:
             self.edit_name.setText(f"{self.selected_asset.name} ({col},{row})")
         self._regenerate_autotile()
 
     def _on_region_selected(self, col: int, row: int, w_tiles: int, h_tiles: int) -> None:
         self._group_cells = None
+        self._selected_group_key = None
         self.selected_col = col
         self.selected_row = row
         self.selected_w_tiles = max(1, int(w_tiles))
@@ -1745,10 +1784,49 @@ class PathGeneratorDialog(QDialog):
         self.sheet_canvas.set_selected_tile(
             self.selected_col, self.selected_row, self.selected_w_tiles, self.selected_h_tiles
         )
+        self._retain_variants_for_current_source()
         if self.selected_asset and not self._editing_autotile_id:
             dim = f" {self.selected_w_tiles}×{self.selected_h_tiles}" if (self.selected_w_tiles > 1 or self.selected_h_tiles > 1) else ""
             self.edit_name.setText(f"{self.selected_asset.name} ({col},{row}){dim}")
         self._regenerate_autotile()
+
+    def _retain_variants_for_current_source(self) -> None:
+        """Drop assigned variants outside the currently selected source material."""
+        if not self.selected_asset:
+            retained = []
+        else:
+            config = self.selected_asset.tileset_config
+            tw = config.tile_width if config else 32
+            th = config.tile_height if config else 32
+            left = self.selected_col * tw
+            top = self.selected_row * th
+            right = left + self.selected_w_tiles * tw
+            bottom = top + self.selected_h_tiles * th
+            allowed_cells = self._group_cells
+            retained = []
+            for variant in self._custom_variants:
+                if variant.source_asset_id != self.selected_asset.id:
+                    continue
+                if variant.source_rect and len(variant.source_rect) == 4:
+                    sx, sy, sw, sh = variant.source_rect
+                else:
+                    sx = variant.source_col * tw
+                    sy = variant.source_row * th
+                    sw = variant.width_tiles * tw
+                    sh = variant.height_tiles * th
+                if sw <= 0 or sh <= 0 or sx < left or sy < top or sx + sw > right or sy + sh > bottom:
+                    continue
+                if allowed_cells:
+                    c0, r0 = sx // tw, sy // th
+                    c1, r1 = (sx + sw - 1) // tw, (sy + sh - 1) // th
+                    if any((c, r) not in allowed_cells
+                           for r in range(r0, r1 + 1)
+                           for c in range(c0, c1 + 1)):
+                        continue
+                retained.append(variant)
+        if len(retained) != len(self._custom_variants):
+            self._custom_variants = retained
+            self._refresh_custom_variants_combo()
 
     # --------------------------------------------------------------------------
     # AUTO-ANALYZE SHEET & SELECTION
@@ -1800,17 +1878,35 @@ class PathGeneratorDialog(QDialog):
         self.lbl_compat_info.setText(tr("path_gen.analyzing_sheet"))
         worker = _SheetAnalyzeWorker(sheet, tw, th, parent=self)
         asset_id = self.selected_asset.id
-        worker.groups_ready.connect(
-            lambda groups: self._on_sheet_groups_detected(groups, sheet, tw, th)
-            if self._analyze_worker is worker and self.selected_asset and self.selected_asset.id == asset_id else None
+        source_cache_key = pm.cacheKey()
+
+        def receive_groups(groups: List[Any]) -> None:
+            if (
+                self._analyze_worker is not worker
+                or not self.selected_asset
+                or self.selected_asset.id != asset_id
+            ):
+                return
+            current_pixmap = self.asset_manager.get_pixmap(asset_id)
+            if not current_pixmap or current_pixmap.isNull() or current_pixmap.cacheKey() != source_cache_key:
+                return
+            self._on_sheet_groups_detected(groups, sheet, tw, th)
+
+        worker.groups_ready.connect(receive_groups)
+        worker.finished.connect(
+            lambda: self.btn_analyze_sheet.setEnabled(
+                self._analyze_worker is worker
+                or self._analyze_worker is None
+                or not self._analyze_worker.isRunning()
+            )
         )
-        worker.finished.connect(lambda: self.btn_analyze_sheet.setEnabled(True))
         self._analyze_worker = worker
         worker.start()
 
     def _on_sheet_groups_detected(
         self, groups: List[Any], sheet: QImage, tw: int, th: int
     ) -> None:
+        previous_group_key = self._selected_group_key
         self.btn_analyze_sheet.setEnabled(True)
         self._detected_groups = list(groups or [])
         self.sheet_canvas.set_detected_groups(self._detected_groups)
@@ -1840,7 +1936,7 @@ class PathGeneratorDialog(QDialog):
                     layout=layout_txt,
                     count=g.tile_count,
                 )
-                self.cmb_material_groups.addItem(icon, lbl, (g.col, g.row, g.w_tiles, g.h_tiles))
+                self.cmb_material_groups.addItem(icon, lbl, self._material_group_key(g))
             self.cmb_material_groups.setVisible(True)
             self.lbl_compat_info.setText(
                 tr("path_gen.groups_detected", count=len(self._detected_groups))
@@ -1849,36 +1945,103 @@ class PathGeneratorDialog(QDialog):
             self.cmb_material_groups.setVisible(False)
             self.lbl_compat_info.setText(tr("path_gen.groups_none"))
         self.cmb_material_groups.blockSignals(False)
+        if previous_group_key:
+            selected_group = next(
+                (
+                    group
+                    for group in self._detected_groups
+                    if self._material_group_key(group) == previous_group_key
+                ),
+                None,
+            )
+            if selected_group is None:
+                self._invalidate_selected_group()
+            else:
+                index = self.cmb_material_groups.findData(previous_group_key)
+                if index >= 0:
+                    self.cmb_material_groups.blockSignals(True)
+                    self.cmb_material_groups.setCurrentIndex(index)
+                    self.cmb_material_groups.blockSignals(False)
+                self._select_detected_group(selected_group)
 
     def _on_canvas_group_clicked(self, group_id: int) -> None:
-        for i in range(self.cmb_material_groups.count()):
-            data = self.cmb_material_groups.itemData(i)
-            if data is not None and i == group_id:
-                self.cmb_material_groups.setCurrentIndex(i)
-                return
-        for g in self._detected_groups:
-            if g.group_id == group_id:
-                self._select_detected_group_bounds(g.col, g.row, g.w_tiles, g.h_tiles)
-                return
+        group = next(
+            (group for group in self._detected_groups if group.group_id == group_id),
+            None,
+        )
+        if group is None:
+            self._invalidate_selected_group()
+            return
+        index = self.cmb_material_groups.findData(self._material_group_key(group))
+        if index >= 0:
+            self.cmb_material_groups.blockSignals(True)
+            self.cmb_material_groups.setCurrentIndex(index)
+            self.cmb_material_groups.blockSignals(False)
+        self._select_detected_group(group)
 
     def _on_material_group_chosen(self, index: int) -> None:
         if index < 0:
             return
-        bounds = self.cmb_material_groups.itemData(index)
-        if not bounds or len(bounds) != 4:
+        group_key = self.cmb_material_groups.itemData(index)
+        if not group_key:
             return
-        c, r, w, h = bounds
-        self._group_cells = self._detected_groups[index - 1].cells or None
-        self._select_detected_group_bounds(int(c), int(r), max(1, int(w)), max(1, int(h)))
+        if (
+            not isinstance(group_key, tuple)
+            or len(group_key) != 5
+            or not self.selected_asset
+            or group_key[0] != self.selected_asset.id
+        ):
+            self._invalidate_selected_group()
+            return
+        group = next(
+            (
+                candidate
+                for candidate in self._detected_groups
+                if self._material_group_key(candidate) == group_key
+            ),
+            None,
+        )
+        if group is None:
+            self._invalidate_selected_group()
+            return
+        self._select_detected_group(group)
 
-    def _select_detected_group_bounds(self, c: int, r: int, w: int, h: int) -> None:
+    def _material_group_key(self, group: Any) -> Tuple[str, int, int, int, int]:
+        return (
+            self.selected_asset.id if self.selected_asset else "",
+            int(group.col),
+            int(group.row),
+            int(group.w_tiles),
+            int(group.h_tiles),
+        )
+
+    def _select_detected_group(self, group: Any) -> None:
+        self._group_cells = group.cells or None
+        self._selected_group_key = self._material_group_key(group)
+        c, r = int(group.col), int(group.row)
+        w, h = max(1, int(group.w_tiles)), max(1, int(group.h_tiles))
         self.selected_col, self.selected_row = c, r
         self.selected_w_tiles, self.selected_h_tiles = w, h
         self.sheet_canvas.set_selected_tile(c, r, w, h)
-        self._custom_variants = [v for v in self._custom_variants if v.locked or v.origin != "auto"]
+        self._retain_variants_for_current_source()
         if self.selected_asset and not self._editing_autotile_id:
             self.edit_name.setText(f"{self.selected_asset.name} ({c},{r}) {w}×{h}")
         self._regenerate_autotile()
+
+    def _invalidate_selected_group(self) -> None:
+        self._group_cells = None
+        self._selected_group_key = None
+        self._invalidate_current_generation(tr("path_gen.group_unavailable"))
+
+    def _invalidate_current_generation(self, message: str) -> None:
+        self._analysis_request = None
+        self.current_autotile = None
+        self.sandbox.set_active_rpg_autotile(None)
+        self.btn_accept.setEnabled(False)
+        self.btn_save_only.setEnabled(False)
+        self.lbl_analysis_summary.clear()
+        self.lbl_diag_details.clear()
+        self.lbl_status.setText(message)
 
     # --------------------------------------------------------------------------
     # VISUAL VARIANTS & EXCEPTIONS STUDIO
@@ -2159,11 +2322,11 @@ class PathGeneratorDialog(QDialog):
         if result is None:
             self.lbl_status.setText(tr("path_gen.analysis_failed"))
             return
-        key, mode, cells = request
+        key, mode, group_key, cells = request
         self._layout_info, self._material_info, prebuilt = result
         self._analysis_key = key
         if prebuilt is not None:
-            self._variant_analysis_key = (key, cells)
+            self._variant_analysis_key = (key, group_key, cells)
             self._prebuilt_result = prebuilt
             if not getattr(self, "_restore_variants", False):
                 self._custom_variants = prebuilt.variants
@@ -2234,7 +2397,7 @@ class PathGeneratorDialog(QDialog):
         sheet, ts, th = extract_packed_tileset_image(pm.toImage(), ts_cfg)
         mode = self.cmb_mode.currentData() or "auto"
         edge_style = self.cmb_style.currentData() or "organic"
-        terrain = self.cmb_terrain.currentText() or "path"
+        terrain = self.cmb_terrain.currentData() or "path"
         name = self.edit_name.text().strip() or f"{self.selected_asset.name} ({self.selected_col},{self.selected_row})"
 
         # Update selected region thumbnail
@@ -2279,12 +2442,13 @@ class PathGeneratorDialog(QDialog):
                      ("margin_x", "margin_y", "spacing_x", "spacing_y", "start_x", "start_y"))
         region = (self.selected_col, self.selected_row, self.selected_w_tiles, self.selected_h_tiles)
         key = (self.selected_asset.id, pm.cacheKey(), grid, region, ts, th, inspect_adjacent)
-        request = (key, mode, self._group_cells)
+        request = (key, mode, self._selected_group_key, self._group_cells)
         if self._analysis_request != request:
             self._analysis_request = None
         needs_variants = mode == "prebuilt_analysis" or (
             mode == "auto" and self._analysis_key == key and (self._layout_info.is_prebuilt or self._group_cells))
-        uncached = self._analysis_key != key or needs_variants and self._variant_analysis_key != (key, self._group_cells)
+        variant_key = (key, self._selected_group_key, self._group_cells)
+        uncached = self._analysis_key != key or needs_variants and self._variant_analysis_key != variant_key
         if region[2] * region[3] > 64 and uncached:
             if self._analysis_request == request:
                 return
@@ -2363,7 +2527,6 @@ class PathGeneratorDialog(QDialog):
             effective_synth_mode = self._legacy_mode[1]
         prebuilt = None
         if use_prebuilt:
-            variant_key = (key, self._group_cells)
             if variant_key != self._variant_analysis_key:
                 prebuilt = analyze_prebuilt_region(
                     sheet,
@@ -2425,7 +2588,16 @@ class PathGeneratorDialog(QDialog):
         if self._group_cells and not fallback and not layout_info.is_prebuilt and effective_synth_mode in ("automatic", "texture_synthesis"):
             cx, cy = max(sorted(self._group_cells), key=lambda pt: extract_tile_feature(sheet, *pt, ts, th).alpha_ratio)
             fallback = (cx * ts, cy * th, ts, th)
-        synthesis_key = (key, effective_synth_mode, fallback, edge_style, rim_balance, texture_orientation)
+        synthesis_key = (
+            key,
+            self._selected_group_key,
+            self._group_cells,
+            effective_synth_mode,
+            fallback,
+            edge_style,
+            rim_balance,
+            texture_orientation,
+        )
         if synthesis_key != self._synthesis_key:
             self._synthesis = synthesize_from_tileset_context(
                 sheet.copy(*fallback) if fallback else sheet,

@@ -238,7 +238,8 @@ def run_localization_audit(package_root: str) -> LocalizationAuditReport:
                             used_prefixes.add(first.value)
 
                 if is_ui_file and fn_name in _UI_FUNCS:
-                    for arg in node.args:
+                    ui_args = node.args[:1] if fn_name == "addItem" else node.args
+                    for arg in ui_args:
                         for raw in _extract_hardcoded(arg):
                             report.hardcoded_ui_strings.append((rel_path, node.lineno, fn_name, raw))
                     for kw in node.keywords:

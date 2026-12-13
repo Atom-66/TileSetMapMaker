@@ -4,6 +4,12 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [7.0.1] - 2026-12-13
+
+### Poprawki błędów
+- Naprawiono przełączanie materiałów w generatorze Paths: wykryte grupy są identyfikowane w kontekście tilesetu i współrzędnych źródłowych, nieaktualne warianty spoza wybranego materiału są odrzucane, a spóźnione wyniki analizy ignorowane, aby nie malować pikseli innego materiału.
+- Naprawiono uruchamianie spakowanej aplikacji przez dodanie importu typu `Any` używanego w adnotacji metody `MainWindow`.
+
 ## [7.0.0] - 2026-12-13
 
 ### Nowości

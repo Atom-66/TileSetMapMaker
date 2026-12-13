@@ -19,8 +19,9 @@ class TestToolbarItemVisibility(unittest.TestCase):
              patch.object(QDialog, "exec", return_value=QDialog.DialogCode.Rejected):
             self.win = MainWindow()
             self.tm = self.win.toolbar_manager
-            # Ensure toolbar starts with clean default order and visibility
+            # Keep each visibility test independent of the product's hidden defaults.
             self.tm.reset_to_default(save=False)
+            self.tm.show_all_items(save=False)
 
     def tearDown(self):
         if hasattr(self, "win") and self.win:
@@ -65,7 +66,7 @@ class TestToolbarItemVisibility(unittest.TestCase):
 
         # Visible items remain in correct relative order
         vis_items = self.tm.get_visible_items()
-        self.assertEqual(len(vis_items), 19)
+        self.assertEqual(len(vis_items), len(self.tm.items) - len(to_hide))
         vis_ids = [item.id for item in vis_items]
         self.assertEqual(vis_ids[:2], ["new", "open"])
         self.assertIn("grid", vis_ids)
@@ -88,11 +89,9 @@ class TestToolbarItemVisibility(unittest.TestCase):
         # Verify item order remained 100% stable
         self.assertEqual(self.tm.item_order, initial_order)
 
-        # Verify 'grid' appears right after 'redo' and before 'fit'
+        # Restoring a hidden item preserves its exact position in the full order.
         vis_ids = [item.id for item in self.tm.get_visible_items()]
-        grid_idx = vis_ids.index("grid")
-        self.assertEqual(vis_ids[grid_idx - 1], "redo")
-        self.assertEqual(vis_ids[grid_idx + 1], "fit")
+        self.assertEqual(vis_ids, initial_order)
 
     def test_04_restore_all_items_single_command(self):
         """4. Przywrócenie wszystkich przycisków jednym poleceniem."""
@@ -107,15 +106,17 @@ class TestToolbarItemVisibility(unittest.TestCase):
         self.tm.show_all_items()
 
         self.assertEqual(len(self.tm.get_hidden_items()), 0)
-        self.assertEqual(len(self.tm.get_visible_items()), 24)
+        self.assertEqual(len(self.tm.get_visible_items()), len(self.tm.items))
         self.assertGreaterEqual(len(self.win.toolbar.item_widgets_map), 14)
 
     def test_05_drag_and_drop_preserves_hidden_items_order(self):
         """5. Przeciąganie widocznych elementów zachowuje pozycje ukrytych elementów bez duplikatów."""
-        # Order starts as default: ... 'undo', 'redo', 'grid', 'fit', 'palette' ...
         # Hide 'grid' and 'fit'
         self.tm.hide_item("grid")
         self.tm.hide_item("fit")
+        order_before_move = [
+            item_id for item_id in self.tm.item_order if item_id != "palette"
+        ]
 
         # Now drag 'palette' to the very beginning (index 0)
         self.tm.move_item_flat("palette", 0)
@@ -123,27 +124,24 @@ class TestToolbarItemVisibility(unittest.TestCase):
         # Verify 'palette' is first in item_order
         self.assertEqual(self.tm.item_order[0], "palette")
 
-        # Hidden items 'grid' and 'fit' are still preserved after 'redo' in item_order
-        self.assertIn("grid", self.tm.item_order)
-        self.assertIn("fit", self.tm.item_order)
-        redo_idx = self.tm.item_order.index("redo")
-        grid_idx = self.tm.item_order.index("grid")
-        fit_idx = self.tm.item_order.index("fit")
-        self.assertEqual(grid_idx, redo_idx + 1)
-        self.assertEqual(fit_idx, grid_idx + 1)
+        # Reordering one visible item must not reorder or lose any other (including hidden) item.
+        self.assertEqual(
+            [item_id for item_id in self.tm.item_order if item_id != "palette"],
+            order_before_move,
+        )
 
         # When we unhide 'grid' and 'fit', no duplicates occur
         self.tm.show_item("grid")
         self.tm.show_item("fit")
-        self.assertEqual(len(self.tm.item_order), 24)
-        self.assertEqual(len(set(self.tm.item_order)), 24)
+        self.assertEqual(len(self.tm.item_order), len(self.tm.items))
+        self.assertEqual(len(set(self.tm.item_order)), len(self.tm.items))
 
     def test_06_flow_layout_downward_expansion_respects_visibility(self):
         """6. FlowLayout i wysokość paska uwzględniają wyłącznie widoczne przyciski."""
         tb = self.win.toolbar
         tb.resize(600, 100)
 
-        # With all 26 items at 600px, it takes 3 rows (height >= 85px)
+        # At 600px the current set of toolbar controls wraps to multiple rows.
         h_all = tb.flow_layout.heightForWidth(600)
         self.assertGreater(h_all, 30)
 
@@ -192,8 +190,7 @@ class TestToolbarItemVisibility(unittest.TestCase):
         """8. Dedykowane okno dialogowe ToolbarVisibilityDialog – filtrowanie, zmiana i aplikacja."""
         dlg = ToolbarVisibilityDialog(self.tm, self.win)
 
-        # Check all 24 items populated in list
-        self.assertEqual(dlg.list_widget.count(), 24)
+        self.assertEqual(dlg.list_widget.count(), len(self.tm.items))
 
         # Test search filter for unique item (path_gen_dialog) regardless of active language
         path_item_text = next(

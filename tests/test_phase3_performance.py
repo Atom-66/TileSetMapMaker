@@ -87,6 +87,7 @@ class TestPhase3Performance(unittest.TestCase):
             asset = Asset.__new__(Asset)
             asset.id = f"asset-{index}"
             asset.name = f"Terrain {index:04d}"
+            asset.file_path = f"/tmp/{asset.name}.png"
             asset.category_path = "World/Terrain"
             asset.asset_type = AssetType.TILESET
             asset.is_favorite = index % 10 == 0
