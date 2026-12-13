@@ -2224,9 +2224,20 @@ class MainWindow(QMainWindow):
             return
         else:
             proj = ProjectIO.load_project(
-                path, self.asset_manager, autotile_engine=self.autotile_engine
+                path,
+                self.asset_manager,
+                autotile_engine=self.autotile_engine,
+                stamp_manager=self.stamp_manager,
             )
+            if proj is None:
+                QMessageBox.critical(
+                    self,
+                    tr("dialog.project.error_title"),
+                    ProjectIO.get_last_error() or tr("dialog.project.open_error"),
+                )
+                return
         if proj:
+            self.render_engine.clear_caches()
             self.project = proj
             self.map_histories.clear()
             self._set_active_history_manager(
@@ -2240,14 +2251,45 @@ class MainWindow(QMainWindow):
             self.properties_panel.set_project(self.project)
             if hasattr(self, "minimap_widget") and self.minimap_widget:
                 self.minimap_widget.set_project(self.project)
-            self.tileset_palette.refresh_tilesets()
-            self.tileset_palette.refresh_autotiles()
+            self._refresh_all_asset_views()
             self.config_manager.set_last_project_path(path)
             self._update_title()
             self._update_status_bar()
             self.notification_banner.show_message(
                 tr("notify.project_opened", name=proj.name), "success"
             )
+            if self.asset_manager.get_missing_assets():
+                self.open_missing_resources_dialog()
+
+    def _refresh_all_asset_views(self) -> None:
+        """Refreshes all UI panels, caches, minimap, and canvas after project open or asset relink."""
+        self.render_engine.clear_caches()
+        self.tileset_palette.refresh_tilesets()
+        self.tileset_palette.refresh_autotiles()
+        if hasattr(self, "paths_panel") and self.paths_panel:
+            self.paths_panel.refresh()
+        if hasattr(self, "stamps_panel") and self.stamps_panel and hasattr(self.stamps_panel, "refresh"):
+            self.stamps_panel.refresh()
+        if hasattr(self, "minimap_widget") and self.minimap_widget:
+            self.minimap_widget.update()
+        if hasattr(self, "canvas") and self.canvas:
+            self.canvas.update()
+
+    def open_missing_resources_dialog(self) -> bool:
+        """Opens the Missing Resources recovery dialog and refreshes views if any assets were relinked."""
+        from .dialogs.missing_resources_dialog import MissingResourcesDialog
+
+        dlg = MissingResourcesDialog(self.asset_manager, self)
+        dlg.exec()
+        if dlg.relinked_count > 0:
+            self._refresh_all_asset_views()
+            self.project.is_modified = True
+            self._update_title()
+            self.notification_banner.show_message(
+                tr("notify.resources_relinked", count=dlg.relinked_count), "success"
+            )
+            return True
+        return False
 
     def import_map_dialog(self, file_path: Optional[str] = None) -> None:
         """Imports a PNG image (as raster map or reference underlay) or a Tiled TMX map."""
@@ -2360,6 +2402,31 @@ class MainWindow(QMainWindow):
         return True
 
     def save_project(self) -> None:
+        missing = self.asset_manager.get_missing_assets()
+        if missing:
+            msg = QMessageBox(self)
+            msg.setIcon(QMessageBox.Icon.Warning)
+            msg.setWindowTitle(tr("dialog.missing_resources.save_warn_title"))
+            msg.setText(tr("dialog.missing_resources.save_warn_body", count=len(missing)))
+            btn_locate = msg.addButton(
+                tr("dialog.missing_resources.btn_locate_now"),
+                QMessageBox.ButtonRole.AcceptRole,
+            )
+            btn_save = msg.addButton(
+                tr("dialog.missing_resources.btn_save_anyway"),
+                QMessageBox.ButtonRole.DestructiveRole,
+            )
+            btn_cancel = msg.addButton(QMessageBox.StandardButton.Cancel)
+            msg.setDefaultButton(btn_locate)
+            msg.exec()
+            clicked = msg.clickedButton()
+            if clicked == btn_cancel:
+                return
+            if clicked == btn_locate:
+                self.open_missing_resources_dialog()
+                if self.asset_manager.get_missing_assets():
+                    return
+
         if not self.project.file_path:
             path, _ = QFileDialog.getSaveFileName(
                 self,
@@ -2376,6 +2443,7 @@ class MainWindow(QMainWindow):
             self.asset_manager,
             self.project.file_path,
             autotile_engine=self.autotile_engine,
+            stamp_manager=self.stamp_manager,
         )
         if ok:
             self.autosave_manager.cleanup_autosave(self.project.file_path)

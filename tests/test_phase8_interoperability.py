@@ -106,8 +106,9 @@ class TestPhase8Interoperability(unittest.TestCase):
         self.assertTrue(ProjectIO.save_project(
             self.project, self.assets, path
         ))
-        with open(path, encoding="utf-8") as handle:
-            payload = json.load(handle)
+        import zipfile
+        with zipfile.ZipFile(path, "r") as zf:
+            payload = json.loads(zf.read("manifest.json").decode("utf-8"))
         self.assertEqual(
             payload["assets"]["assets"][0]["file_path"],
             "terrain.png",

@@ -4,6 +4,22 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.0] - 2026-12-14
+
+### Przenośny format projektu `.tmmap` v2, ścieżki wieloplatformowe i odzyskiwanie brakujących zasobów
+- **Samowystarczalny przenośny kontener `.tmmap` v2 (`ProjectIO`):**
+  - Projekty `.tmmap` są teraz zapisywane atomowo jako archiwum ZIP (`manifest.json` + zdeduplikowane po SHA-256 zasoby `resources/sha256_<digest><ext>`), osadzając wszystkie tilesety, ścieżki (`RPGAutotile`), animowane sprite'y, stemple projektu, `pixel_edits` oraz wiele map w jednym przenośnym pliku, który otwiera się identycznie po przeniesieniu między Windowsem i Linuksem lub usunięciu oryginalnego folderu z grafikami.
+- **Leniwe strumieniowanie zasobów osadzonych (`EmbeddedResourceProvider` i `AssetManager`):**
+  - Osadzone obrazy PNG są dekodowane dopiero na żądanie podczas renderowania (`QPixmap.loadFromData` + fallback PIL) bez ładowania całego archiwum do RAM przy otwieraniu, z pełną walidacją ZIP przed path traversal, symlinkami i przekroczeniem limitów rozmiaru.
+- **Wieloplatformowe rozwiązywanie ścieżek (`external_formats.py` i `models/asset.py`):**
+  - Naprawiono błędne traktowanie ścieżek Windows (`C:\...`, `\\serwer\...`) oraz względnych separatorów `\` jako dosłownych nazw plików pod Linuksem, dodając również wyszukiwanie niewrażliwe na wielkość liter.
+- **Kompatybilność wsteczna ze starszym formatem `.tmmap` v1:**
+  - Aplikacja automatycznie wykrywa i otwiera starsze projekty `.tmmap` v1 w czystym formacie JSON bez nadpisywania oryginalnego pliku.
+- **Okno odzyskiwania brakujących zasobów (`MissingResourcesDialog`):**
+  - Dodano dwujęzyczne (`EN`/`PL`) okno brakujących zasobów z ręcznym wskazywaniem plików, rekurencyjnym skanowaniem folderów (dopasowanie po SHA-256 → nazwa + wymiary pikseli → ręczne potwierdzenie przypadków niejednoznacznych), natychmiastowym odświeżeniem mapy/Ścieżek/Minimapy oraz ostrzeżeniem przed zapisem projektu z brakującymi zasobami.
+- **Kolejność inicjalizacji i odświeżania po otwarciu projektu (`MainWindow.open_project`):**
+  - Naprawiono nieczyszczony cache chunków `RenderEngine`, nieodświeżany panel `PathsPanel` oraz pozostałości `rpg_autotiles` z poprzedniego projektu.
+
 ## [9.5.0] - 2026-12-14
 
 ### Optymalizacje wydajności — Podział static/dynamic w ChunkCache, częściowy patch in-place i szybki cold build

@@ -78,7 +78,7 @@ Zaznacz kafelek lub obszar w **Generatorze ścieżek**. Tryb **Automatyczny** na
 - Szybka **Paleta poleceń** (`Ctrl+K`) oraz pełna obsługa języków **English / Polski**.
 
 ### Import i eksport
-- Natywny format projektu `.tmmap`.
+- Przenośny, samowystarczalny format projektu `.tmmap` v2 (osadza zdeduplikowane tilesety, Ścieżki, animowane sprite'y, stemple oraz `pixel_edits` dla bezproblemowego przenoszenia Windows ↔ Linux, z pełną kompatybilnością wsteczną wobec starszych plików `.tmmap` v1 JSON oraz wbudowanym oknem odzyskiwania brakujących zasobów).
 - Eksport mapy do obrazu PNG w wysokiej rozdzielczości.
 - Import i eksport formatu **TMX / TSX** (Tiled).
 - Eksport gotowego pakietu zasobów (bundle).

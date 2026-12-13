@@ -288,6 +288,24 @@ class SelectedSubTile:
         )
 
 
+def _is_windows_abs_path(path: str) -> bool:
+    """Returns True if path looks like a Windows drive path (C:\\...) or UNC path (\\\\server\\share)."""
+    if not path:
+        return False
+    if len(path) >= 3 and path[0].isalpha() and path[1] == ":" and path[2] in ("\\", "/"):
+        return True
+    if path.startswith("\\\\") or path.startswith("//"):
+        return True
+    return False
+
+
+def _cross_platform_basename(path: str) -> str:
+    """Extracts filename from either POSIX or Windows paths on any OS."""
+    if not path:
+        return ""
+    return os.path.basename(path.replace("\\", "/"))
+
+
 class Asset:
     """Represents an imported asset: single PNG or uniform-grid tileset."""
 
@@ -304,15 +322,27 @@ class Asset:
         is_favorite: bool = False,
         last_used_time: float = 0.0,
         tileset_config: Optional[TilesetConfig] = None,
+        embedded_resource: Optional[str] = None,
+        original_filename: Optional[str] = None,
     ):
         self.id = asset_id or str(uuid.uuid4())
-        self.file_path = os.path.abspath(file_path)
-        self.name = name or os.path.splitext(os.path.basename(file_path))[0]
+        if not file_path:
+            self.file_path = ""
+        elif os.name != "nt" and _is_windows_abs_path(file_path):
+            # Preserve foreign Windows path without corrupting it via os.path.abspath on Linux/macOS
+            self.file_path = file_path
+        else:
+            self.file_path = os.path.abspath(file_path)
+        self.original_filename = original_filename or _cross_platform_basename(file_path)
+        self.embedded_resource: Optional[str] = embedded_resource
+        self.name = name or os.path.splitext(self.original_filename)[0]
         self.category_path = category_path.strip("/")
         self.asset_type = asset_type
         self.width = width
         self.height = height
-        self.content_hash = content_hash or self.calculate_hash(self.file_path)
+        self.content_hash = content_hash or (
+            self.calculate_hash(self.file_path) if self.file_path else ""
+        )
         self.is_favorite = is_favorite
         self.last_used_time = last_used_time
         self.file_info: Dict[str, Any] = {}
@@ -321,7 +351,7 @@ class Asset:
             TilesetConfig() if asset_type == AssetType.TILESET else None
         )
 
-        if os.path.exists(self.file_path):
+        if self.file_path and os.path.exists(self.file_path):
             self.analyze_file()
 
     @staticmethod
@@ -388,10 +418,11 @@ class Asset:
         return self.tileset_config.get_tile_rect(col, row)
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        d = {
             "id": self.id,
             "name": self.name,
             "file_path": self.file_path,
+            "original_filename": self.original_filename,
             "category_path": self.category_path,
             "asset_type": self.asset_type.value,
             "width": self.width,
@@ -402,6 +433,9 @@ class Asset:
             "tileset_config": self.tileset_config.to_dict() if self.tileset_config else None,
             "file_info": self.file_info,
         }
+        if self.embedded_resource:
+            d["embedded_resource"] = self.embedded_resource
+        return d
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Asset":
@@ -411,7 +445,7 @@ class Asset:
             else None
         )
         asset = cls(
-            file_path=data["file_path"],
+            file_path=data.get("file_path", ""),
             name=data["name"],
             category_path=data.get("category_path", "Custom"),
             asset_type=AssetType(data.get("asset_type", AssetType.SINGLE_IMAGE.value)),
@@ -422,6 +456,8 @@ class Asset:
             is_favorite=data.get("is_favorite", False),
             last_used_time=data.get("last_used_time", 0.0),
             tileset_config=ts_cfg,
+            embedded_resource=data.get("embedded_resource"),
+            original_filename=data.get("original_filename"),
         )
         asset.file_info = data.get("file_info", {})
         return asset

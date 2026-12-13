@@ -1,27 +1,40 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
+import hashlib
 import json
 import logging
 import os
 import copy
 import shutil
+import stat
 import tempfile
 import xml.etree.ElementTree as ET
+import zipfile
 from typing import Optional, List, Dict, Any
 from PyQt6.QtGui import QColor, QImageWriter
 from PyQt6.QtCore import Qt
 
 from ..models.project import Project
-from .asset_manager import AssetManager
+from .asset_manager import (
+    AssetManager,
+    EmbeddedResourceProvider,
+    MAX_EMBEDDED_RESOURCE_BYTES,
+    is_safe_archive_member,
+)
 from .render_engine import RenderEngine, RenderOptions
 from .external_formats import (
     ExternalFormatError,
     TiledTMX,
+    is_cross_platform_abs_path,
     resolve_safe_asset_path,
     safe_relative_asset_path,
 )
 from .schema import PROJECT_JSON_SCHEMA, schema_errors
 from ..version import PROJECT_SCHEMA_VERSION
+
+MANIFEST_MEMBER = "manifest.json"
+MAX_MANIFEST_BYTES = 64 * 1024 * 1024  # 64 MB safety cap for manifest.json
+PORTABLE_CONTAINER_VERSION = "2.0"
 
 
 class ProjectIO:
@@ -91,81 +104,168 @@ class ProjectIO:
                 os.remove(temp_path)
 
     @staticmethod
+    def _atomic_write_zip(
+        file_path: str,
+        manifest_data: Dict[str, Any],
+        embedded_blobs: Dict[str, bytes],
+    ) -> None:
+        """Atomically writes a portable .tmmap v2 ZIP container with fsync and .bak backup."""
+        base_dir = os.path.dirname(os.path.abspath(file_path))
+        os.makedirs(base_dir, exist_ok=True)
+        fd, temp_path = tempfile.mkstemp(
+            dir=base_dir, prefix=f".{os.path.basename(file_path)}.", suffix=".tmp"
+        )
+        os.close(fd)
+        try:
+            manifest_bytes = json.dumps(
+                manifest_data, indent=2, ensure_ascii=False
+            ).encode("utf-8")
+            with zipfile.ZipFile(temp_path, "w") as zf:
+                zf.writestr(
+                    MANIFEST_MEMBER,
+                    manifest_bytes,
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
+                for member_name, blob in sorted(embedded_blobs.items()):
+                    zf.writestr(
+                        member_name,
+                        blob,
+                        compress_type=zipfile.ZIP_STORED,
+                    )
+            with open(temp_path, "rb+") as handle:
+                handle.flush()
+                os.fsync(handle.fileno())
+
+            if os.path.exists(file_path):
+                shutil.copy2(file_path, f"{file_path}{ProjectIO.BACKUP_SUFFIX}")
+            os.replace(temp_path, file_path)
+            try:
+                dir_fd = os.open(base_dir, os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
+    @staticmethod
+    def _validate_zip_container(file_path: str) -> Dict[str, Any]:
+        """Validates a .tmmap v2 ZIP container against path traversal, symlinks, and zip bombs."""
+        with zipfile.ZipFile(file_path, "r") as zf:
+            has_manifest = False
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                unix_mode = (info.external_attr >> 16) & 0xFFFF
+                if stat.S_ISLNK(unix_mode):
+                    raise ValueError(f"Symlink entry not allowed in .tmmap archive: {info.filename!r}")
+                if not is_safe_archive_member(info.filename):
+                    raise ValueError(f"Unsafe member path in .tmmap archive: {info.filename!r}")
+                if info.filename == MANIFEST_MEMBER:
+                    if info.file_size > MAX_MANIFEST_BYTES:
+                        raise ValueError("Project manifest exceeds safety size limit.")
+                    has_manifest = True
+                elif info.file_size > MAX_EMBEDDED_RESOURCE_BYTES:
+                    raise ValueError(
+                        f"Embedded resource exceeds safety size limit: {info.filename!r}"
+                    )
+            if not has_manifest:
+                raise ValueError("Missing manifest.json inside .tmmap container.")
+            raw_manifest = zf.read(MANIFEST_MEMBER)
+            return json.loads(raw_manifest.decode("utf-8"))
+
+    @staticmethod
     def save_project(
         project: Project,
         asset_manager: AssetManager,
         file_path: str,
         autotile_engine: Optional[Any] = None,
+        stamp_manager: Optional[Any] = None,
     ) -> bool:
-        """Saves project, asset library metadata, and autotile rules to a JSON .tmmap file."""
+        """
+        Saves project, asset library metadata, autotile rules, optional project stamps,
+        and deduplicated binary image resources into a portable self-contained .tmmap v2 ZIP container.
+        """
         try:
             asset_data = copy.deepcopy(asset_manager.to_dict())
             base_dir = os.path.dirname(os.path.abspath(file_path))
-            referenced_asset_ids = {
-                item.asset_id
-                for map_model in project.maps.values()
-                for layer in map_model.layers
-                for item in list(layer.tiles.values()) + layer.objects
-            }
-            if autotile_engine:
-                for autotile in autotile_engine.rpg_autotiles.values():
-                    if autotile.source_asset_id:
-                        referenced_asset_ids.add(autotile.source_asset_id)
-                    referenced_asset_ids.update(
-                        variant.source_asset_id
-                        for variant in autotile.custom_variants
-                        if variant.source_asset_id
-                    )
 
-            for index, asset in enumerate(asset_data.get("assets", [])):
-                stored_path = asset.get("file_path")
+            embedded_blobs: Dict[str, bytes] = {}
+            resource_index: Dict[str, Dict[str, Any]] = {}
+            hash_to_member: Dict[str, str] = {}
+            live_embedded_map: Dict[str, str] = {}
+
+            for asset_dict in asset_data.get("assets", []):
+                aid = asset_dict.get("id", "")
+                stored_path = asset_dict.get("file_path", "")
+                orig_fname = (
+                    asset_dict.get("original_filename")
+                    or os.path.basename(stored_path.replace("\\", "/"))
+                    or f"{aid}.png"
+                )
+                asset_dict["original_filename"] = orig_fname
+
+                raw_bytes = asset_manager.read_asset_bytes(aid) if aid else None
+                if raw_bytes is not None:
+                    digest = hashlib.sha256(raw_bytes).hexdigest()
+                    asset_dict["content_hash"] = digest
+                    ext = os.path.splitext(orig_fname)[1].lower()
+                    if not ext or len(ext) > 10 or not ext[1:].isalnum():
+                        ext = ".png"
+                    member_name = hash_to_member.get(digest)
+                    if member_name is None:
+                        member_name = f"resources/sha256_{digest}{ext}"
+                        hash_to_member[digest] = member_name
+                        embedded_blobs[member_name] = raw_bytes
+                        resource_index[member_name] = {
+                            "sha256": digest,
+                            "size": len(raw_bytes),
+                            "original_filename": orig_fname,
+                        }
+                    asset_dict["embedded_resource"] = member_name
+                    live_embedded_map[aid] = member_name
+                else:
+                    # Asset is currently missing; preserve metadata without fabricating image bytes
+                    asset_dict.pop("embedded_resource", None)
+
                 if stored_path:
-                    relative_path = safe_relative_asset_path(base_dir, stored_path)
-                    if (
-                        os.path.isabs(relative_path)
-                        and asset.get("id") in referenced_asset_ids
-                        and os.path.isfile(stored_path)
-                    ):
-                        extension = os.path.splitext(stored_path)[1]
-                        asset_id = "".join(
-                            char if char.isalnum() or char in ("-", "_") else "_"
-                            for char in str(asset.get("id", ""))
-                        )
-                        relative_path = os.path.join(
-                            "assets", f"asset_{index}_{asset_id}{extension}"
-                        )
-                        destination = os.path.join(base_dir, relative_path)
-                        os.makedirs(os.path.dirname(destination), exist_ok=True)
-                        if os.path.abspath(stored_path) != os.path.abspath(destination):
-                            fd, temporary_path = tempfile.mkstemp(
-                                dir=os.path.dirname(destination),
-                                prefix=f".{os.path.basename(destination)}.",
-                                suffix=".tmp",
-                            )
-                            os.close(fd)
-                            try:
-                                shutil.copy2(stored_path, temporary_path)
-                                os.replace(temporary_path, destination)
-                            finally:
-                                if os.path.exists(temporary_path):
-                                    os.remove(temporary_path)
-                    asset["file_path"] = relative_path
-            data = {
+                    asset_dict["file_path"] = safe_relative_asset_path(base_dir, stored_path)
+
+            data: Dict[str, Any] = {
                 "format": "tileset-map-maker",
-                "version": ProjectIO.FILE_VERSION,
+                "version": PORTABLE_CONTAINER_VERSION,
+                "container": "zip",
                 "project": project.to_dict(),
                 "assets": asset_data,
+                "resource_index": resource_index,
             }
             if autotile_engine:
                 data["autotile"] = autotile_engine.to_dict()
+            if stamp_manager is not None and hasattr(stamp_manager, "to_dict"):
+                try:
+                    data["stamps"] = stamp_manager.to_dict()
+                except Exception:
+                    pass
 
-            ProjectIO._atomic_write(file_path, data)
+            ProjectIO._atomic_write_zip(file_path, data, embedded_blobs)
+
+            # Bind live asset_manager to the newly written container so subsequent saves
+            # keep all embedded resources even if original external files are later removed.
+            asset_manager.set_embedded_provider(EmbeddedResourceProvider(file_path))
+            for aid, member_name in live_embedded_map.items():
+                live_asset = asset_manager.get_asset(aid)
+                if live_asset is not None:
+                    live_asset.embedded_resource = member_name
+
             project.file_path = file_path
             project.is_modified = False
             ProjectIO._last_error = None
             return True
         except Exception as e:
-            ProjectIO._set_error(f"Błąd zapisu projektu '{file_path}': {e}")
+            ProjectIO._set_error(f"Error saving project '{file_path}': {e}")
             return False
 
     @staticmethod
@@ -173,14 +273,28 @@ class ProjectIO:
         file_path: str,
         asset_manager: AssetManager,
         autotile_engine: Optional[Any] = None,
+        stamp_manager: Optional[Any] = None,
     ) -> Optional[Project]:
-        """Loads project from .tmmap file and restores asset library, layers, and autotile rules."""
+        """
+        Loads a project from either a portable .tmmap v2 ZIP container or a legacy .tmmap v1 JSON file.
+        Restores asset library, lazy embedded resource provider, layers, maps, autotile rules, and stamps.
+        """
         try:
             if not os.path.exists(file_path):
                 return None
 
-            with open(file_path, "r", encoding="utf-8") as f:
-                data = ProjectIO._validate_and_migrate(json.load(f))
+            is_zip = zipfile.is_zipfile(file_path)
+            if is_zip:
+                raw_data = ProjectIO._validate_zip_container(file_path)
+                data = ProjectIO._validate_and_migrate(raw_data)
+                asset_manager.set_embedded_provider(EmbeddedResourceProvider(file_path))
+            else:
+                asset_manager.set_embedded_provider(None)
+                with open(file_path, "r", encoding="utf-8") as f:
+                    data = ProjectIO._validate_and_migrate(json.load(f))
+
+            # Clear stale autotile registrations before loading new assets and autotiles
+            asset_manager.rpg_autotiles.clear()
 
             if "assets" in data:
                 assets_data = copy.deepcopy(data["assets"])
@@ -192,16 +306,39 @@ class ProjectIO:
                 for asset in assets:
                     stored_path = asset.get("file_path")
                     if stored_path:
-                        asset["file_path"] = resolve_safe_asset_path(
-                            base_dir, stored_path
-                        )
+                        try:
+                            asset["file_path"] = resolve_safe_asset_path(
+                                base_dir, stored_path
+                            )
+                        except ExternalFormatError:
+                            # Keep original path for diagnostics/recovery if it was malformed
+                            asset["file_path"] = stored_path
                 if isinstance(data["assets"], dict):
                     asset_manager.load_from_dict(assets_data)
                 else:
                     asset_manager.load_from_dict({"assets": assets})
+            else:
+                asset_manager.load_from_dict({"assets": []})
 
-            if autotile_engine and "autotile" in data:
-                autotile_engine.load_from_dict(data["autotile"], asset_manager=asset_manager)
+            if autotile_engine is not None:
+                if "autotile" in data and isinstance(data["autotile"], dict):
+                    autotile_engine.load_from_dict(
+                        data["autotile"], asset_manager=asset_manager
+                    )
+                else:
+                    autotile_engine.rpg_autotiles.clear()
+                    autotile_engine.active_rpg_autotile_id = None
+
+            if (
+                stamp_manager is not None
+                and "stamps" in data
+                and isinstance(data["stamps"], dict)
+                and hasattr(stamp_manager, "merge_from_dict")
+            ):
+                try:
+                    stamp_manager.merge_from_dict(data["stamps"])
+                except Exception:
+                    pass
 
             project_data = data.get("project", {})
             project = Project.from_dict(project_data)
@@ -210,7 +347,7 @@ class ProjectIO:
             ProjectIO._last_error = None
             return project
         except Exception as e:
-            ProjectIO._set_error(f"Błąd odczytu projektu '{file_path}': {e}")
+            ProjectIO._set_error(f"Error loading project '{file_path}': {e}")
             return None
 
     @staticmethod
@@ -422,6 +559,7 @@ class ProjectIO:
             asset_id
             for asset_id in referenced
             if asset_manager.get_asset(asset_id) is None
+            and asset_id not in getattr(asset_manager, "rpg_autotiles", {})
         )
 
     @classmethod
@@ -603,15 +741,20 @@ class ProjectIO:
             map_dir = os.path.join(output_dir, "maps")
             os.makedirs(map_dir, exist_ok=True)
             for asset in asset_manager.assets.values():
-                if not os.path.isfile(asset.file_path):
-                    continue
-                extension = os.path.splitext(asset.file_path)[1]
+                extension = os.path.splitext(asset.original_filename or asset.file_path)[1] or ".png"
                 destination = os.path.join(
                     output_dir,
                     "assets",
                     f"{asset.id}{extension}",
                 )
-                shutil.copy2(asset.file_path, destination)
+                if asset.file_path and os.path.isfile(asset.file_path):
+                    shutil.copy2(asset.file_path, destination)
+                else:
+                    raw_bytes = asset_manager.read_asset_bytes(asset.id)
+                    if raw_bytes is None:
+                        continue
+                    with open(destination, "wb") as out_f:
+                        out_f.write(raw_bytes)
             if not cls.export_maps_png(
                 project, render_engine, map_dir, transparent_bg=True
             ):
@@ -625,8 +768,8 @@ class ProjectIO:
                 bundle_manifest = json.load(handle)
             for manifest_asset in bundle_manifest["assets"]:
                 source = asset_manager.get_asset(manifest_asset["id"])
-                if source and os.path.isfile(source.file_path):
-                    extension = os.path.splitext(source.file_path)[1]
+                if source and asset_manager.has_asset_source(source.id):
+                    extension = os.path.splitext(source.original_filename or source.file_path)[1] or ".png"
                     manifest_asset["file_path"] = (
                         f"assets/{source.id}{extension}"
                     )

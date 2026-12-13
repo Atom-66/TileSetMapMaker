@@ -4,6 +4,22 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.0] - 2026-12-14
+
+### Portable `.tmmap` v2 Project Format, Cross-Platform Paths & Missing Resources Recovery
+- **Self-Contained Portable `.tmmap` v2 Container (`ProjectIO`):**
+  - `.tmmap` files now save as an atomic ZIP container (`manifest.json` + deduplicated SHA-256 `resources/sha256_<digest><ext>` entries) embedding all tilesets, Paths (`RPGAutotile`), animated sprites, project stamps, `pixel_edits`, and multi-map data in a single portable file that opens identically after moving between Windows and Linux or deleting external tileset folders.
+- **Lazy Embedded Resource Streaming (`EmbeddedResourceProvider` & `AssetManager`):**
+  - Embedded PNGs are streamed on demand when rendered (`QPixmap.loadFromData` + PIL fallback) instead of decoding the entire archive into RAM on open, with strict ZIP validation against path traversal, symlinks, and oversized entries.
+- **Cross-Platform Path Resolution (`external_formats.py` & `models/asset.py`):**
+  - Fixed Windows drive/UNC paths (`C:\...`, `\\server\...`) and backslash relative paths (`assets\tile.png`) being misinterpreted as literal filenames on Linux, with case-insensitive fallback resolution.
+- **Legacy `.tmmap` v1 Backward Compatibility:**
+  - Automatically detects and opens plain-JSON `.tmmap` v1 projects without mutating the original file on disk.
+- **Missing Resources Recovery Dialog (`MissingResourcesDialog`):**
+  - Added bilingual (`EN`/`PL`) Missing Resources recovery dialog with single-file locate, recursive folder scan (SHA-256 exact match → filename + pixel dimensions match → ambiguous manual confirmation), immediate cache/map/Paths/Minimap refresh, and save-time warning when assets are missing.
+- **Project Open Initialization & Cache Refresh (`MainWindow.open_project`):**
+  - Fixed stale `RenderEngine` chunk caches, unrefreshed `PathsPanel` thumbnails, and stale `rpg_autotiles` registries when switching projects.
+
 ## [9.5.0] - 2026-12-14
 
 ### Performance Optimizations — Static/Dynamic Chunk Split, In-Place Dirty Patching & Fast Cold Build

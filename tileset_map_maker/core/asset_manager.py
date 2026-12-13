@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
+import io
 import os
+import stat
 import time
 import logging
+import zipfile
 from collections import OrderedDict
 from typing import Dict, List, Optional, Tuple, Set, Any, Callable
 from PyQt6.QtGui import QPixmap, QImage
@@ -12,6 +15,82 @@ from ..models.asset import Asset, AssetType, TilesetConfig, SelectedSubTile
 from ..models.category import CategoryTree
 
 logger = logging.getLogger("AssetManager")
+
+MAX_EMBEDDED_RESOURCE_BYTES = 128 * 1024 * 1024  # 128 MB per single embedded image
+
+
+def is_safe_archive_member(member_name: str) -> bool:
+    """Validates a ZIP archive member path against path traversal and unsafe characters."""
+    if not member_name or "\x00" in member_name:
+        return False
+    if member_name.startswith("/") or member_name.startswith("\\"):
+        return False
+    if "\\" in member_name:
+        return False
+    parts = member_name.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return False
+    if len(parts[0]) >= 2 and parts[0][1] == ":":
+        return False
+    return True
+
+
+class EmbeddedResourceProvider:
+    """
+    Lazy, validated reader for binary resources embedded inside a portable .tmmap v2 ZIP container.
+    Never decodes images upfront; streams individual resource entries on demand.
+    """
+
+    def __init__(self, container_path: str):
+        self.container_path = os.path.abspath(container_path)
+        self._members: Set[str] = set()
+        self._refresh_index()
+
+    def _refresh_index(self) -> None:
+        self._members.clear()
+        if not self.container_path or not os.path.isfile(self.container_path):
+            return
+        try:
+            with zipfile.ZipFile(self.container_path, "r") as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    # Reject symlinks stored in ZIP archives
+                    unix_mode = (info.external_attr >> 16) & 0xFFFF
+                    if stat.S_ISLNK(unix_mode):
+                        continue
+                    if not is_safe_archive_member(info.filename):
+                        continue
+                    if info.file_size > MAX_EMBEDDED_RESOURCE_BYTES:
+                        continue
+                    self._members.add(info.filename)
+        except (OSError, zipfile.BadZipFile) as exc:
+            logger.warning(f"EmbeddedResourceProvider failed to index {self.container_path}: {exc}")
+
+    def has_member(self, member_name: Optional[str]) -> bool:
+        return bool(member_name and member_name in self._members)
+
+    def read_bytes(self, member_name: Optional[str]) -> Optional[bytes]:
+        if not member_name or member_name not in self._members:
+            return None
+        if not is_safe_archive_member(member_name):
+            return None
+        if not os.path.isfile(self.container_path):
+            return None
+        try:
+            with zipfile.ZipFile(self.container_path, "r") as zf:
+                info = zf.getinfo(member_name)
+                if info.file_size > MAX_EMBEDDED_RESOURCE_BYTES:
+                    logger.error(
+                        f"Refusing oversized embedded resource {member_name} ({info.file_size} bytes)"
+                    )
+                    return None
+                return zf.read(info)
+        except (OSError, KeyError, zipfile.BadZipFile) as exc:
+            logger.error(
+                f"Failed to read embedded resource {member_name} from {self.container_path}: {exc}"
+            )
+            return None
 
 
 class AssetManager(QObject):
@@ -46,7 +125,106 @@ class AssetManager(QObject):
         self.assets_changed.connect(self._missing_asset_ids.clear)
         self.rpg_autotiles: Dict[str, Any] = {}
         self._import_defaults_provider: Optional[Any] = None
+        self._embedded_provider: Optional[EmbeddedResourceProvider] = None
         self.cache_generation: int = 0
+
+    def set_embedded_provider(
+        self, provider: Optional[EmbeddedResourceProvider]
+    ) -> None:
+        """Bind or clear the lazy embedded resource provider for a portable .tmmap container."""
+        self._embedded_provider = provider
+
+    def get_embedded_provider(self) -> Optional[EmbeddedResourceProvider]:
+        return self._embedded_provider
+
+    def has_asset_source(self, asset_id: str) -> bool:
+        """Returns True if the asset can be loaded from disk, embedded container, or autotile registry."""
+        if not asset_id:
+            return False
+        if hasattr(self, "rpg_autotiles") and asset_id in self.rpg_autotiles:
+            return True
+        asset = self.get_asset(asset_id)
+        if not asset:
+            return False
+        if asset.file_path and os.path.isfile(asset.file_path):
+            return True
+        if (
+            asset.embedded_resource
+            and self._embedded_provider is not None
+            and self._embedded_provider.has_member(asset.embedded_resource)
+        ):
+            return True
+        return False
+
+    def read_asset_bytes(self, asset_id: str) -> Optional[bytes]:
+        """Reads raw image bytes from disk first, or lazily from the embedded .tmmap container."""
+        asset = self.get_asset(asset_id)
+        if not asset:
+            return None
+        if asset.file_path and os.path.isfile(asset.file_path):
+            try:
+                with open(asset.file_path, "rb") as f:
+                    return f.read()
+            except OSError as exc:
+                logger.warning(f"read_asset_bytes disk read failed for {asset.file_path}: {exc}")
+        if (
+            asset.embedded_resource
+            and self._embedded_provider is not None
+            and self._embedded_provider.has_member(asset.embedded_resource)
+        ):
+            return self._embedded_provider.read_bytes(asset.embedded_resource)
+        return None
+
+    def get_missing_assets(self) -> List[Asset]:
+        """Returns all registered assets whose graphic file is currently unavailable."""
+        missing: List[Asset] = []
+        for asset in self.assets.values():
+            if not self.has_asset_source(asset.id):
+                missing.append(asset)
+        return missing
+
+    def relink_asset(self, asset_id: str, new_file_path: str) -> bool:
+        """
+        Relinks a missing or moved asset to a valid image file on disk,
+        clearing caches and invalidating dependent autotile atlases.
+        """
+        asset = self.get_asset(asset_id)
+        if not asset or not new_file_path or not os.path.isfile(new_file_path):
+            return False
+        abs_path = os.path.abspath(new_file_path)
+        old_hash = asset.content_hash
+        asset.file_path = abs_path
+        asset.original_filename = os.path.basename(abs_path)
+        asset.embedded_resource = None
+        asset.content_hash = Asset.calculate_hash(abs_path)
+        asset.analyze_file()
+
+        if old_hash and self.hash_to_id.get(old_hash) == asset_id:
+            self.hash_to_id.pop(old_hash, None)
+        if asset.content_hash:
+            self.hash_to_id[asset.content_hash] = asset_id
+
+        self._missing_asset_ids.discard(asset_id)
+        self.invalidate_asset_caches(asset_id)
+
+        # Rebuild any RPGAutotile atlases that reference this source asset
+        for auto in self.rpg_autotiles.values():
+            refs_asset = getattr(auto, "source_asset_id", None) == asset_id or any(
+                getattr(v, "source_asset_id", None) == asset_id
+                for v in getattr(auto, "custom_variants", [])
+            )
+            if refs_asset:
+                if hasattr(auto, "rebuild_atlas"):
+                    auto.rebuild_atlas(self)
+                elif hasattr(auto, "invalidate_cache"):
+                    auto.invalidate_cache()
+                elif hasattr(auto, "_atlas_pixmap"):
+                    auto._atlas_pixmap = None
+
+        self.invalidate_search_index()
+        self.assets_changed.emit()
+        self.autotiles_changed.emit()
+        return True
 
     def set_import_defaults_provider(self, provider: Any) -> None:
         """Bind a ConfigManager or callable returning the current global import_settings dict."""
@@ -228,37 +406,90 @@ class AssetManager(QObject):
             return None
 
         asset = self.get_asset(asset_id)
-        if not asset or not os.path.exists(asset.file_path):
-            logger.warning(f"get_pixmap: asset {asset_id} not found or file does not exist: {getattr(asset, 'file_path', None)}")
+        if not asset:
+            logger.warning(f"get_pixmap: asset {asset_id} not found in registry")
             self._missing_asset_ids.add(asset_id)
             if len(self._missing_asset_ids) > 4096:
                 self._missing_asset_ids.pop()
             return None
 
-        # 1. Try native Qt QPixmap load
-        pixmap = QPixmap(asset.file_path)
+        has_disk = bool(asset.file_path and os.path.isfile(asset.file_path))
+        has_embedded = bool(
+            asset.embedded_resource
+            and self._embedded_provider is not None
+            and self._embedded_provider.has_member(asset.embedded_resource)
+        )
 
-        # 2. If native load fails, fallback to PIL loader (handles complex/indexed PNGs, CMYK, etc.)
-        if pixmap.isNull():
-            logger.warning(f"QPixmap native load returned null for {asset.file_path}. Attempting PIL fallback...")
-            try:
-                from PIL import Image
-                with Image.open(asset.file_path) as im:
-                    im_rgba = im.convert("RGBA")
-                    raw_data = im_rgba.tobytes("raw", "RGBA")
-                    qimg = QImage(
-                        raw_data,
-                        im_rgba.width,
-                        im_rgba.height,
-                        im_rgba.width * 4,
-                        QImage.Format.Format_RGBA8888,
-                    ).convertToFormat(QImage.Format.Format_ARGB32)
-                    pixmap = QPixmap.fromImage(qimg)
-                    logger.info(f"PIL fallback successfully loaded {asset.file_path} ({im_rgba.width}x{im_rgba.height})")
-            except Exception as e:
-                logger.error(f"Failed to load image via PIL fallback for {asset.file_path}: {e}")
+        if not has_disk and not has_embedded:
+            logger.warning(
+                f"get_pixmap: asset {asset_id} not found on disk or in container: "
+                f"{getattr(asset, 'file_path', None)}"
+            )
+            self._missing_asset_ids.add(asset_id)
+            if len(self._missing_asset_ids) > 4096:
+                self._missing_asset_ids.pop()
+            return None
+
+        pixmap = QPixmap()
+        source_desc = asset.file_path
+
+        if has_disk:
+            # 1. Try native Qt QPixmap load from disk
+            pixmap = QPixmap(asset.file_path)
+
+            # 2. If native load fails, fallback to PIL loader (handles complex/indexed PNGs, CMYK, etc.)
+            if pixmap.isNull():
+                logger.warning(
+                    f"QPixmap native load returned null for {asset.file_path}. Attempting PIL fallback..."
+                )
+                try:
+                    from PIL import Image
+                    with Image.open(asset.file_path) as im:
+                        im_rgba = im.convert("RGBA")
+                        raw_data = im_rgba.tobytes("raw", "RGBA")
+                        qimg = QImage(
+                            raw_data,
+                            im_rgba.width,
+                            im_rgba.height,
+                            im_rgba.width * 4,
+                            QImage.Format.Format_RGBA8888,
+                        ).convertToFormat(QImage.Format.Format_ARGB32)
+                        pixmap = QPixmap.fromImage(qimg)
+                        logger.info(
+                            f"PIL fallback successfully loaded {asset.file_path} "
+                            f"({im_rgba.width}x{im_rgba.height})"
+                        )
+                except Exception as e:
+                    logger.error(f"Failed to load image via PIL fallback for {asset.file_path}: {e}")
+
+        if pixmap.isNull() and has_embedded and self._embedded_provider is not None:
+            raw_bytes = self._embedded_provider.read_bytes(asset.embedded_resource)
+            source_desc = f"embedded://{asset.embedded_resource}"
+            if raw_bytes:
+                pixmap = QPixmap()
+                if not pixmap.loadFromData(raw_bytes):
+                    try:
+                        from PIL import Image
+                        with Image.open(io.BytesIO(raw_bytes)) as im:
+                            im_rgba = im.convert("RGBA")
+                            raw_data = im_rgba.tobytes("raw", "RGBA")
+                            qimg = QImage(
+                                raw_data,
+                                im_rgba.width,
+                                im_rgba.height,
+                                im_rgba.width * 4,
+                                QImage.Format.Format_RGBA8888,
+                            ).convertToFormat(QImage.Format.Format_ARGB32)
+                            pixmap = QPixmap.fromImage(qimg)
+                    except Exception as e:
+                        logger.error(
+                            f"Failed to load embedded image {asset.embedded_resource} via PIL: {e}"
+                        )
 
         if not pixmap.isNull():
+            if asset.width <= 0 or asset.height <= 0:
+                asset.width = pixmap.width()
+                asset.height = pixmap.height()
             self._pixmap_cache[asset_id] = pixmap
             self._evict_texture_cache(
                 self._pixmap_cache,
@@ -266,11 +497,11 @@ class AssetManager(QObject):
             )
             logger.info(
                 f"[TEXTURE_LOADED] Asset '{asset.name}' (id: {asset.id[:8]}...): "
-                f"Path: {asset.file_path} | Size: {pixmap.width()}x{pixmap.height()} px | HasAlpha: {pixmap.hasAlpha()}"
+                f"Source: {source_desc} | Size: {pixmap.width()}x{pixmap.height()} px | HasAlpha: {pixmap.hasAlpha()}"
             )
             return pixmap
 
-        logger.error(f"[TEXTURE_FAILED] Could not load texture for asset '{asset.name}' from {asset.file_path}")
+        logger.error(f"[TEXTURE_FAILED] Could not load texture for asset '{asset.name}' from {source_desc}")
         self._missing_asset_ids.add(asset_id)
         if len(self._missing_asset_ids) > 4096:
             self._missing_asset_ids.pop()
@@ -817,9 +1048,11 @@ class AssetManager(QObject):
         self.assets.clear()
         self.hash_to_id.clear()
         self._pixmap_cache.clear()
+        self._image_cache.clear()
         self._thumbnail_cache.clear()
         self._tile_region_cache.clear()
         self._missing_asset_ids.clear()
+        self.cache_generation += 1
 
         if "category_tree" in data:
             self.category_tree = CategoryTree.from_dict(data["category_tree"])

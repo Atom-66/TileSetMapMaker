@@ -78,7 +78,7 @@ Select a tile or a region in **Paths Generator**. **Automatic** uses recognized 
 - Quick **Command Palette** (`Ctrl+K`) and full **English / Polish** localization.
 
 ### Import & Export
-- Native `.tmmap` project format.
+- Portable self-contained `.tmmap` v2 project container (embeds deduplicated tilesets, Paths, animated sprites, stamps, and `pixel_edits` for seamless Windows ↔ Linux sharing, with full backward compatibility for legacy `.tmmap` v1 JSON files and a built-in Missing Resources recovery dialog).
 - High-resolution PNG export.
 - Tiled **TMX / TSX** import and export.
 - Game-ready bundle export.

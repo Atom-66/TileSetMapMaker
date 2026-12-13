@@ -23,28 +23,113 @@ class ExternalFormatError(ValueError):
     pass
 
 
+def is_windows_abs_path(path: str) -> bool:
+    """Returns True if path is a Windows drive path (e.g. C:\\foo) or UNC path (\\\\srv\\share)."""
+    if not path:
+        return False
+    if len(path) >= 3 and path[0].isalpha() and path[1] == ":" and path[2] in ("\\", "/"):
+        return True
+    if path.startswith("\\\\") or path.startswith("//"):
+        return True
+    return False
+
+
+def is_cross_platform_abs_path(path: str) -> bool:
+    """Returns True if path is absolute on POSIX or Windows."""
+    if not path:
+        return False
+    return os.path.isabs(path) or is_windows_abs_path(path) or path.startswith("/")
+
+
+def normalize_cross_platform_relpath(stored_path: str) -> str:
+    """Converts Windows backslashes to OS path separators for relative paths."""
+    if not stored_path:
+        return ""
+    parts = [p for p in stored_path.replace("\\", "/").split("/") if p]
+    return os.path.join(*parts) if parts else ""
+
+
+def _resolve_case_insensitive(base_dir: str, rel_parts: List[str]) -> Optional[str]:
+    """Walks base_dir segment by segment with case-insensitive matching on POSIX filesystems."""
+    current = base_dir
+    for part in rel_parts:
+        candidate = os.path.join(current, part)
+        if os.path.exists(candidate):
+            current = candidate
+            continue
+        if not os.path.isdir(current):
+            return None
+        target_lower = part.lower()
+        found = None
+        try:
+            for entry in os.listdir(current):
+                if entry.lower() == target_lower:
+                    found = os.path.join(current, entry)
+                    break
+        except OSError:
+            return None
+        if found is None:
+            return None
+        current = found
+    return current
+
+
 def resolve_safe_asset_path(
     base_dir: str, stored_path: str, allow_absolute: bool = True,
     *, root_dir: Optional[str] = None,
 ) -> str:
-    if os.path.isabs(stored_path):
+    if not stored_path:
+        return ""
+    if is_cross_platform_abs_path(stored_path):
         if not allow_absolute:
             raise ExternalFormatError(
-                "Ścieżka zasobu w formacie zewnętrznym musi być relatywna."
+                "Asset path in external format must be relative."
             )
+        if os.name != "nt" and is_windows_abs_path(stored_path):
+            # Foreign Windows path on Linux/macOS: never join with base_dir!
+            # First check if a sidecar copy with the same filename exists in base_dir/assets or base_dir.
+            fname = os.path.basename(stored_path.replace("\\", "/"))
+            if fname and base_dir:
+                for sub in ("assets", ""):
+                    candidate_dir = os.path.join(base_dir, sub) if sub else base_dir
+                    cand = os.path.join(candidate_dir, fname)
+                    if os.path.exists(cand):
+                        return os.path.realpath(cand)
+                    ci = _resolve_case_insensitive(candidate_dir, [fname])
+                    if ci and os.path.exists(ci):
+                        return os.path.realpath(ci)
+            return stored_path
         return os.path.abspath(stored_path)
+
+    # Relative path: normalize backslashes from Windows-created projects
+    norm_rel = stored_path.replace("\\", "/")
     base = os.path.realpath(root_dir or base_dir)
-    resolved = os.path.realpath(os.path.join(base_dir, stored_path))
+    rel_parts = [p for p in norm_rel.split("/") if p and p != "."]
+    resolved = os.path.realpath(os.path.join(base_dir, *rel_parts)) if rel_parts else os.path.realpath(base_dir)
     try:
         common = os.path.commonpath((base, resolved))
     except ValueError as exc:
-        raise ExternalFormatError("Ścieżka zasobu wychodzi poza katalog projektu.") from exc
+        raise ExternalFormatError("Asset path escapes project directory.") from exc
     if common != base:
         raise ExternalFormatError(f"Niebezpieczna ścieżka zasobu: {stored_path!r}")
+
+    if not os.path.exists(resolved) and rel_parts and ".." not in rel_parts:
+        ci = _resolve_case_insensitive(base_dir, rel_parts)
+        if ci:
+            ci_real = os.path.realpath(ci)
+            try:
+                if os.path.commonpath((base, ci_real)) == base:
+                    return ci_real
+            except ValueError:
+                pass
     return resolved
 
 
 def safe_relative_asset_path(base_dir: str, asset_path: str) -> str:
+    if not asset_path:
+        return ""
+    if os.name != "nt" and is_windows_abs_path(asset_path):
+        return asset_path
     asset_path = os.path.abspath(asset_path)
     base_dir = os.path.abspath(base_dir)
     try:
@@ -53,7 +138,7 @@ def safe_relative_asset_path(base_dir: str, asset_path: str) -> str:
         return asset_path
     if relative == os.pardir or relative.startswith(os.pardir + os.sep):
         return asset_path
-    return relative
+    return relative.replace("\\", "/")
 
 
 class TiledTMX:
@@ -304,10 +389,17 @@ class TiledTMX:
                         tileset, "tile", id=str(int(local_id))
                     )
                     cls._add_properties(tile_node, tile_properties)
-            extension = os.path.splitext(asset.file_path)[1] or ".png"
+            extension = os.path.splitext(asset.original_filename or asset.file_path)[1] or ".png"
             filename = f"{cls._safe_filename(asset.name, f'asset_{asset_index}')}_{asset.id[:8]}{extension}"
             copied_path = os.path.join(assets_dir, filename)
-            shutil.copy2(asset.file_path, copied_path)
+            if asset.file_path and os.path.isfile(asset.file_path):
+                shutil.copy2(asset.file_path, copied_path)
+            else:
+                raw_bytes = asset_manager.read_asset_bytes(asset.id)
+                if raw_bytes is None:
+                    raise ExternalFormatError(f"Missing image resource for asset {asset.name!r}")
+                with open(copied_path, "wb") as out_f:
+                    out_f.write(raw_bytes)
             image = ET.SubElement(
                 tileset,
                 "image",

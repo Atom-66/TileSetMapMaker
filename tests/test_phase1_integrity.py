@@ -26,8 +26,9 @@ class TestPhase1Integrity(unittest.TestCase):
         self.project.is_modified = True
         self.assertTrue(ProjectIO.save_project(self.project, self.assets, self.project_path))
 
-        with open(self.project_path + ".bak", encoding="utf-8") as handle:
-            previous = json.load(handle)
+        import zipfile
+        with zipfile.ZipFile(self.project_path + ".bak", "r") as zf:
+            previous = json.loads(zf.read("manifest.json").decode("utf-8"))
         self.assertEqual(previous["project"]["name"], "Integralność")
 
     def test_invalid_schema_is_rejected_with_diagnostic(self):
