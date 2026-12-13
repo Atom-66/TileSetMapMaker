@@ -1342,6 +1342,7 @@ class MainWindow(QMainWindow):
             self.properties_panel.set_selected_item
         )
         self.canvas.operation_error.connect(lambda message: self.statusBar().showMessage(message, 5000))
+        self.canvas.export_selected_tiles_requested.connect(self.open_export_selected_tiles_dialog)
         self.properties_panel.object_changed.connect(self.canvas.update)
 
         self.asset_manager.asset_selected.connect(self._on_asset_selected)
@@ -2344,6 +2345,29 @@ class MainWindow(QMainWindow):
                 tr("dialog.export.error_title"),
                 tr("dialog.project.save_error"),
             )
+
+    def open_export_selected_tiles_dialog(self) -> None:
+        """Opens Export Selected Tiles dialog for the active map selection."""
+        from .dialogs.export_selected_tiles_dialog import ExportSelectedTilesDialog
+
+        tool = self.canvas._selection_tool()
+        cells = set(tool._selected_cells()) if tool is not None else set(self.canvas.tool_context.selected_cells)
+        if not cells:
+            self.statusBar().showMessage(tr("dialog.export_selected_tiles.no_selection"), 4000)
+            return
+
+        dlg = ExportSelectedTilesDialog(self.project, self.render_engine, cells, self)
+        if dlg.exec() and dlg.last_result and not dlg.last_result.cancelled:
+            res = dlg.last_result
+            msg = tr(
+                "dialog.export_selected_tiles.success",
+                exported=res.exported_count,
+                skipped=res.skipped_empty_count,
+                path=res.output_path,
+            )
+            if hasattr(self, "notification_banner"):
+                self.notification_banner.show_message(msg, "success")
+            self.statusBar().showMessage(msg, 5000)
 
     def open_map_settings(self) -> None:
         dlg = MapSettingsDialog(self.project, self)

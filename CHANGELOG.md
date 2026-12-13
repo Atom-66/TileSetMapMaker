@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [7.2.0] - 2026-12-13
+
+### New Features
+- **Export Selected Map Tiles with Layer Compositing (`Export Selected Tiles...`):** Added `Export Selected Tiles...` to the map selection right-click context menu (enabled whenever a valid rectangular, irregular, inverted, layer-contents, or full-map selection exists). Each selected map cell is exported as its own lossless PNG file (to a folder or atomic ZIP archive) using the shared `tileset_exporter.py` PNG/ZIP infrastructure and `RenderEngine` single-tile clipping (zero full-map rendering, zero UI/grid/selection bleed, zero project mutation).
+  - **Selected Layer mode:** Choose any layer (defaults to the active layer) to export graphics solely from that layer.
+  - **All Visible Layers mode:** Composites all visible layers in true rendering order with opacity, alpha transparency, tile rotations/flips, Paths autotiles, stamps, multi-tileset items, and current animation frames into 1 PNG per selected tile (e.g. a 2×2 selection across 5 layers produces 4 combined PNGs).
+  - Includes customizable filename prefix (`tile_001.png`, ...), empty-tile skipping toggle, tile count & dimensions summary, overwrite confirmation, and cancellable progress dialog for large selections.
+
 ## [7.1.3] - 2026-12-13
 
 ### Improvements & Bug fixes

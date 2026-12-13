@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [7.2.0] - 2026-12-13
+
+### Nowości
+- **Eksport zaznaczonych kafelków z mapy z łączeniem warstw (`Eksportuj zaznaczone kafelki...`):** Dodano opcję `Eksportuj zaznaczone kafelki...` w menu kontekstowym zaznaczenia na mapie (aktywną wyłącznie przy prawidłowym zaznaczeniu prostokątnym, nieregularnym, odwróconym, zawartości warstwy lub całej mapy). Każda zaznaczona kratka jest eksportowana jako osobny bezstratny plik PNG (do folderu lub atomowego archiwum ZIP) z wykorzystaniem wspólnej infrastruktury `tileset_exporter.py` oraz jednokafelkowego przycinania w `RenderEngine` (bez renderowania całej mapy, bez siatki/zaznaczenia/tła i bez modyfikacji projektu).
+  - **Tryb Wybrana warstwa:** Pozwala wybrać dowolną warstwę (domyślnie aktywną) i wyeksportować wyłącznie jej zawartość.
+  - **Tryb Wszystkie widoczne warstwy:** Łączy grafikę wszystkich widocznych warstw zgodnie z kolejnością renderowania, kryciem, przezroczystością, obrotami/odbiciami, ścieżkami Paths, stemplami, różnymi tilesetami i aktualną klatką animacji w 1 plik PNG na każdą zaznaczoną kratkę (np. zaznaczenie 2×2 na 5 warstwach daje 4 połączone pliki PNG).
+  - Obsługuje prefiks nazw plików (`tile_001.png`, ...), pomijanie pustych kafelków, podgląd liczby i wymiarów kafelków, potwierdzanie nadpisywania oraz okno postępu z możliwością anulowania dla dużych zaznaczeń.
+
 ## [7.1.3] - 2026-12-13
 
 ### Ulepszenia i poprawki błędów

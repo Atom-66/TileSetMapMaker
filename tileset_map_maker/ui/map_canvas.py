@@ -29,6 +29,7 @@ from ..core.tools.eraser import EraserTool
 from ..core.tools.object_tool import ObjectTool
 from ..core.tools.select_tool import StampTool, SelectTool
 from ..core.tools.wand import WandTool
+from .icons import IconFactory
 from .quick_action_menu import QuickActionMenu
 from .styles import get_canvas_theme_colors
 from ..core.localization import tr
@@ -47,6 +48,7 @@ class MapCanvas(QWidget):
     quick_tool_requested = pyqtSignal(str)
     object_selected = pyqtSignal(object)
     operation_error = pyqtSignal(str)
+    export_selected_tiles_requested = pyqtSignal()
 
     def __init__(
         self,
@@ -608,10 +610,15 @@ class MapCanvas(QWidget):
         delete = menu.addAction(tr("selection.delete"))
         fill = menu.addAction(tr("selection.fill"))
         menu.addSeparator()
+        export_tiles = menu.addAction(
+            IconFactory.get_icon("export-zip", 16), tr("selection.export_tiles")
+        )
+        menu.addSeparator()
         all_cells = menu.addAction(tr("selection.all"))
         contents = menu.addAction(tr("selection.contents"))
         invert = menu.addAction(tr("selection.invert"))
         clear = menu.addAction(tr("selection.clear"))
+        has_selection = bool(tool._selected_cells())
         copy.setEnabled(tool._valid_layer(context))
         cut.setEnabled(editable)
         delete.setEnabled(editable)
@@ -620,6 +627,7 @@ class MapCanvas(QWidget):
             context.selected_asset or (context.asset_manager and context.asset_manager.selected_item)
         ))
         paste.setEnabled(editable and (not context.clipboard_region.isEmpty() or bool(context.clipboard_tiles)))
+        export_tiles.setEnabled(has_selection)
         action = menu.exec(pos)
         if action == copy:
             tool.copy_selection(context)
@@ -639,6 +647,8 @@ class MapCanvas(QWidget):
         elif action == fill:
             if not tool.fill_selection(context):
                 self.operation_error.emit(tr("selection.invalid_fill"))
+        elif action == export_tiles:
+            self.export_selected_tiles_requested.emit()
         elif action == all_cells:
             tool.select_all(context)
         elif action == contents:
