@@ -319,6 +319,9 @@ class MainWindow(QMainWindow):
         self.tileset_palette.canvas.create_stamp_from_selection_requested.connect(
             self.create_stamp_from_tileset_preset
         )
+        self.tileset_palette.canvas.create_animated_tile_requested.connect(
+            self.open_animated_tile_dialog
+        )
 
         # 5. Right Docks: Minimap (top), Layers (middle - always accessible), Properties & History (bottom tabbed)
         self.layer_dock = QDockWidget(tr("dock.layers"), self)
@@ -1970,6 +1973,37 @@ class MainWindow(QMainWindow):
             stamp_tool.reroll_randomizer(self.canvas.tool_context)
             self._refresh_context_tool_bar("stamp")
             self.canvas.update()
+
+    def open_animated_tile_dialog(
+        self, asset_id: str, col: int, row: int, w_tiles: int, h_tiles: int
+    ) -> None:
+        """Opens the dedicated Create Animated Tile / Object dialog directly from Tileset Preview."""
+        asset = self.asset_manager.get_asset(asset_id)
+        if asset is None:
+            return
+        from .dialogs.animated_tile_dialog import AnimatedTileDialog
+        dlg = AnimatedTileDialog(
+            asset_manager=self.asset_manager,
+            asset=asset,
+            sel_col=col,
+            sel_row=row,
+            sel_w_tiles=w_tiles,
+            sel_h_tiles=h_tiles,
+            parent=self,
+        )
+        if dlg.exec():
+            preset = dlg.build_animated_stamp_preset(
+                map_tile_size=getattr(self.project, "tile_size", None)
+            )
+            if preset is not None:
+                self.stamp_manager.add_stamp(preset, asset_manager=self.asset_manager)
+                self.stamp_manager.set_active_stamp(preset.id)
+                self.tool_panel.select_tool_by_key("stamp")
+                self.stamps_dock.show()
+                self.stamps_dock.raise_()
+                self.notification_banner.show_message(
+                    tr("anim.dialog.created", name=preset.name), "success"
+                )
 
     def create_stamp_from_tileset_preset(self, initial_preset) -> None:
         """Opens SaveStampDialog for a stamp built directly from a Tileset Preview selection."""

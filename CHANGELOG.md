@@ -4,6 +4,22 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.1.0] - 2026-12-13
+
+### New Features & Fixes — Animated Spritesheets, Timeline & Multi-Tile Animated Objects
+- **Multi-Tile Spritesheet Slicing & Validation (`slice_spritesheet_frames`):**
+  - Replaced the hardcoded 1×1 single-tile frame extractor with a deterministic, validated spritesheet slicer supporting arbitrary frame sizes (`1×1`, `1×2`, `2×1`, `2×2`, `2×3`, `W×H`) and rectangular tiles across `Automatic`, `Horizontal`, `Vertical`, `Grid`, and `Manual` layouts.
+  - Mismatched layouts no longer silently slice invalid or clipped frames — the UI displays a clear warning and offers a one-click **Apply Suggested** button.
+- **Visual Frame Overlay & Compact Animation Timeline (`AnimationTimelineWidget`):**
+  - Added live numbered frame boundaries (`1`, `2`, `3`, ...), playback direction arrows, and active-frame highlighting directly on the tileset picker.
+  - Added a compact horizontal filmstrip timeline with complete frame thumbnails, drag-and-drop reordering, frame click-to-preview, Add/Duplicate/Delete/Reverse actions, per-frame duration editing (`ms`), and a live `Frame X/Y` counter.
+- **Dedicated `Create Animated Tile / Object...` Workflow (`Tileset Preview`):**
+  - Separated **Animated Tiles / Objects** (doors, gates, chests, torches, flags, fountains) from **Animated Paths** (water, lava, rivers): right-clicking any selection in `Tileset Preview` now opens `AnimatedTileDialog` with a fixed-anchor live preview (`AnimatedSpritePreviewWidget`) and creates a synchronized multi-tile animated stamp ready to paint on any map layer without autotiling masks.
+- **Fixed Playback Engine, Sandbox Preview & Live Map Rendering:**
+  - Fixed inverted `speed` calculation in `AnimationScheduler` (`2.0×` is now 2× faster instead of 2× slower), fixed `Play`/`Pause`/`Stop`/`Previous`/`Next` state handling, added `Reverse` mode, fixed `Ping-Pong` endpoint bounce, and separated `Preview Speed` so it never mutates saved project timing.
+  - Fixed `AutoTileSandboxWidget` and `RenderEngine` so **Animated Paths** actually animate every Wang 47-blob variant via cached per-frame atlases (`RPGAutotile.get_frame_atlas_pixmap`) on both the sandbox and live maps, while multi-tile animated objects share a per-placement sync `group_id` to prevent tearing.
+  - Optimized `MapCanvas` animation ticks to skip idle repaints when no visible animated tiles exist on the active map.
+
 ## [9.0.0] - 2026-12-13
 
 ### Major Architecture Upgrade — Hybrid Python + Rust Core & Chunk-Cached Rendering

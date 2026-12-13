@@ -64,7 +64,7 @@ class MapCanvas(QWidget):
         self.render_engine = render_engine
         self.asset_manager = asset_manager
         self.history_manager = history_manager
-        self.render_engine.animation_scheduler.tick.connect(self.update)
+        self.render_engine.animation_scheduler.tick.connect(self._on_animation_tick)
 
         self.active_tool: Optional[BaseTool] = None
         self.eraser_tool = EraserTool()
@@ -179,6 +179,36 @@ class MapCanvas(QWidget):
             self.show_grid = visible
         self.update()
         return self.show_grid
+
+    def _project_has_visible_animations(self) -> bool:
+        proj = getattr(self, "project", None)
+        if proj is None:
+            return False
+        re = self.render_engine
+        # Fast check: any enabled animated RPGAutotile registered?
+        at_eng = getattr(re, "autotile_engine", None)
+        if at_eng is not None:
+            for at in getattr(at_eng, "rpg_autotiles", {}).values():
+                anim = getattr(at, "animation", None)
+                if isinstance(anim, dict) and anim.get("enabled"):
+                    return True
+                if getattr(anim, "enabled", False):
+                    return True
+        # Check visible layers for animated tiles/objects
+        for layer in proj.layers:
+            if layer.is_group or not proj.get_effective_visible(layer):
+                continue
+            for item in layer.tiles.values():
+                if re._item_is_animated(item):
+                    return True
+            for obj in layer.objects:
+                if re._item_is_animated(obj):
+                    return True
+        return False
+
+    def _on_animation_tick(self) -> None:
+        if self.isVisible() and self._project_has_visible_animations():
+            self.update()
 
     def toggle_animation_preview(self, enabled: Optional[bool] = None) -> bool:
         if enabled is None:

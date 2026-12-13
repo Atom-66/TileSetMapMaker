@@ -107,6 +107,7 @@ class TilesetCanvas(QWidget):
     selection_changed = pyqtSignal(object)  # SelectedSubTile
     zoom_changed = pyqtSignal(float)
     create_stamp_from_selection_requested = pyqtSignal(object)  # StampPreset
+    create_animated_tile_requested = pyqtSignal(str, int, int, int, int)  # asset_id, col, row, w, h
     edit_source_tiles_requested = pyqtSignal(str, object)       # (asset_id, QRect | None)
 
     def __init__(self, asset_manager: AssetManager, parent: Optional[QWidget] = None):
@@ -194,9 +195,13 @@ class TilesetCanvas(QWidget):
         menu = QMenu(self)
         act_edit_sel = None
         act_stamp = None
+        act_anim_tile = None
         if self.has_selection:
             act_edit_sel = menu.addAction(
                 IconFactory.get_icon("pencil", 16), tr("pixel_editor.context.edit_selected_tiles")
+            )
+            act_anim_tile = menu.addAction(
+                IconFactory.get_icon("play", 16), tr("anim.action.create_animated_tile")
             )
             act_stamp = menu.addAction(tr("stamp.action.create_from_tileset"))
             menu.addSeparator()
@@ -204,7 +209,15 @@ class TilesetCanvas(QWidget):
             IconFactory.get_icon("edit", 16), tr("pixel_editor.context.edit_entire_tileset")
         )
         chosen = menu.exec(event.globalPos())
-        if chosen is not None and chosen is act_stamp:
+        if chosen is not None and chosen is act_anim_tile:
+            c0 = min(self.sel_start_col, self.sel_end_col)
+            c1 = max(self.sel_start_col, self.sel_end_col)
+            r0 = min(self.sel_start_row, self.sel_end_row)
+            r1 = max(self.sel_start_row, self.sel_end_row)
+            self.create_animated_tile_requested.emit(
+                self.current_asset.id, c0, r0, c1 - c0 + 1, r1 - r0 + 1
+            )
+        elif chosen is not None and chosen is act_stamp:
             preset = self.build_stamp_from_selection()
             if preset is not None:
                 self.create_stamp_from_selection_requested.emit(preset)

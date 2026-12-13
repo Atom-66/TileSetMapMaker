@@ -72,7 +72,15 @@ from ..dock_manager import (
     save_dialog_geometry,
 )
 from ...core.localization import get_localization, tr
-from ...core.animation import AnimationDefinition, AnimationFrame
+from ...core.animation import (
+    AnimationDefinition,
+    AnimationFrame,
+    slice_spritesheet_frames,
+)
+from ..widgets.animation_timeline import (
+    AnimationTimelineWidget,
+    draw_spritesheet_frame_overlay,
+)
 from .autotile_sandbox_widget import AutoTileSandboxWidget
 
 logger = logging.getLogger("PathGeneratorDialog")
@@ -557,6 +565,19 @@ class TilesetSheetCanvas(QWidget):
                     badge_rect,
                     Qt.AlignmentFlag.AlignCenter,
                     f"{self.sel_w_tiles}×{self.sel_h_tiles}",
+                )
+
+            # Visual animation frame boundaries, indices, and playback direction
+            anim_frames = getattr(self, "_anim_overlay_frames", None)
+            if anim_frames:
+                draw_spritesheet_frame_overlay(
+                    painter,
+                    anim_frames,
+                    scale=1.0,
+                    offset_x=0.0,
+                    offset_y=0.0,
+                    active_index=int(getattr(self, "_anim_overlay_active_idx", -1)),
+                    layout_name=str(getattr(self, "_anim_overlay_layout", "horizontal")),
                 )
             painter.restore()
         else:
@@ -1131,6 +1152,10 @@ class PathGeneratorDialog(QDialog):
         animation_layout.setContentsMargins(0, 0, 0, 0)
         animation_layout.setSpacing(6)
 
+        self._anim_manual_frames: List[AnimationFrame] = []
+        self._anim_last_slice = None
+        self._anim_syncing = False
+
         self.chk_animation = QCheckBox(tr("path_gen.animation_enabled"), self.sec_animation.content)
         self.chk_animation.setChecked(False)
         animation_layout.addWidget(self.chk_animation)
@@ -1139,22 +1164,43 @@ class PathGeneratorDialog(QDialog):
         animation_form.setContentsMargins(0, 0, 0, 0)
         animation_form.setSpacing(6)
 
-        self.spin_animation_frames = QSpinBox(self.sec_animation.content)
-        self.spin_animation_frames.setRange(1, 64)
-        self.spin_animation_frames.setValue(1)
-        animation_form.addRow(tr("path_gen.animation_frame_count"), self.spin_animation_frames)
-
         self.cmb_frame_layout = QComboBox(self.sec_animation.content)
+        self.cmb_frame_layout.addItem(tr("anim.layout_auto"), "auto")
         self.cmb_frame_layout.addItem(tr("path_gen.animation_layout_horizontal"), "horizontal")
         self.cmb_frame_layout.addItem(tr("path_gen.animation_layout_vertical"), "vertical")
         self.cmb_frame_layout.addItem(tr("path_gen.animation_layout_grid"), "grid")
         self.cmb_frame_layout.addItem(tr("path_gen.animation_layout_manual"), "manual")
         animation_form.addRow(tr("path_gen.animation_layout"), self.cmb_frame_layout)
 
+        # Frame size (W x H tiles) + Auto-detect toggle
+        fsize_row = QHBoxLayout()
+        fsize_row.setContentsMargins(0, 0, 0, 0)
+        fsize_row.setSpacing(4)
+        self.spin_anim_frame_w = QSpinBox(self.sec_animation.content)
+        self.spin_anim_frame_w.setRange(1, 32)
+        self.spin_anim_frame_w.setValue(1)
+        self.spin_anim_frame_h = QSpinBox(self.sec_animation.content)
+        self.spin_anim_frame_h.setRange(1, 32)
+        self.spin_anim_frame_h.setValue(1)
+        self.chk_anim_auto_size = QCheckBox(tr("anim.auto_detect_size"), self.sec_animation.content)
+        self.chk_anim_auto_size.setChecked(True)
+        fsize_row.addWidget(self.spin_anim_frame_w)
+        fsize_row.addWidget(QLabel("×", self.sec_animation.content))
+        fsize_row.addWidget(self.spin_anim_frame_h)
+        fsize_row.addWidget(self.chk_anim_auto_size)
+        fsize_row.addStretch(1)
+        animation_form.addRow(tr("anim.frame_size"), fsize_row)
+
+        self.spin_animation_frames = QSpinBox(self.sec_animation.content)
+        self.spin_animation_frames.setRange(1, 64)
+        self.spin_animation_frames.setValue(4)
+        animation_form.addRow(tr("path_gen.animation_frame_count"), self.spin_animation_frames)
+
         self.cmb_playback_mode = QComboBox(self.sec_animation.content)
         self.cmb_playback_mode.addItem(tr("path_gen.animation_loop"), "loop")
-        self.cmb_playback_mode.addItem(tr("path_gen.animation_ping_pong"), "ping_pong")
         self.cmb_playback_mode.addItem(tr("path_gen.animation_once"), "once")
+        self.cmb_playback_mode.addItem(tr("path_gen.animation_ping_pong"), "ping_pong")
+        self.cmb_playback_mode.addItem(tr("anim.playback_reverse"), "reverse")
         animation_form.addRow(tr("path_gen.animation_playback"), self.cmb_playback_mode)
 
         self.spin_uniform_duration = QSpinBox(self.sec_animation.content)
@@ -1169,6 +1215,13 @@ class PathGeneratorDialog(QDialog):
         self.spin_animation_speed.setValue(1.0)
         animation_form.addRow(tr("path_gen.animation_speed"), self.spin_animation_speed)
 
+        self.spin_preview_speed = QDoubleSpinBox(self.sec_animation.content)
+        self.spin_preview_speed.setRange(0.05, 10.0)
+        self.spin_preview_speed.setSingleStep(0.25)
+        self.spin_preview_speed.setValue(1.0)
+        self.spin_preview_speed.setToolTip(tr("anim.preview_speed_tooltip"))
+        animation_form.addRow(tr("anim.preview_speed"), self.spin_preview_speed)
+
         self.cmb_sync_mode = QComboBox(self.sec_animation.content)
         self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_global"), "global")
         self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_preset"), "preset")
@@ -1177,6 +1230,29 @@ class PathGeneratorDialog(QDialog):
         self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_phase"), "phase")
         animation_form.addRow(tr("path_gen.animation_sync"), self.cmb_sync_mode)
         animation_layout.addLayout(animation_form)
+
+        # Validation / Summary banner + Apply Suggested button
+        val_row = QHBoxLayout()
+        val_row.setContentsMargins(0, 0, 0, 0)
+        val_row.setSpacing(6)
+        self.lbl_anim_validation = QLabel("", self.sec_animation.content)
+        self.lbl_anim_validation.setWordWrap(True)
+        self.lbl_anim_validation.setStyleSheet("font-size: 11px;")
+        self.btn_anim_apply_suggested = QPushButton(
+            tr("anim.apply_suggested"), self.sec_animation.content
+        )
+        self.btn_anim_apply_suggested.setVisible(False)
+        self.btn_anim_apply_suggested.clicked.connect(self._apply_suggested_animation_layout)
+        val_row.addWidget(self.lbl_anim_validation, 1)
+        val_row.addWidget(self.btn_anim_apply_suggested)
+        animation_layout.addLayout(val_row)
+
+        # Compact Animation Timeline filmstrip
+        self.anim_timeline = AnimationTimelineWidget(self.asset_manager, self.sec_animation.content)
+        self.anim_timeline.frame_selected.connect(self._on_timeline_frame_selected)
+        self.anim_timeline.frames_changed.connect(self._on_timeline_frames_edited)
+        self.anim_timeline.add_frame_requested.connect(self._on_timeline_add_frame)
+        animation_layout.addWidget(self.anim_timeline)
 
         controls = QHBoxLayout()
         controls.setContentsMargins(0, 0, 0, 0)
@@ -1201,6 +1277,21 @@ class PathGeneratorDialog(QDialog):
         self.btn_animation_stop.clicked.connect(self.sandbox_stop_animation)
         self.btn_animation_prev.clicked.connect(self.sandbox_previous_animation_frame)
         self.btn_animation_next.clicked.connect(self.sandbox_next_animation_frame)
+
+        # Live reactive animation controls
+        self.chk_animation.toggled.connect(self._on_animation_settings_changed)
+        self.cmb_frame_layout.currentIndexChanged.connect(self._on_animation_settings_changed)
+        self.chk_anim_auto_size.toggled.connect(self._on_animation_settings_changed)
+        self.spin_anim_frame_w.valueChanged.connect(self._on_animation_settings_changed)
+        self.spin_anim_frame_h.valueChanged.connect(self._on_animation_settings_changed)
+        self.spin_animation_frames.valueChanged.connect(self._on_animation_settings_changed)
+        self.cmb_playback_mode.currentIndexChanged.connect(self._on_animation_settings_changed)
+        self.spin_uniform_duration.valueChanged.connect(self._on_uniform_duration_changed)
+        self.spin_animation_speed.valueChanged.connect(self._on_animation_settings_changed)
+        self.cmb_sync_mode.currentIndexChanged.connect(self._on_animation_settings_changed)
+        self.spin_preview_speed.valueChanged.connect(
+            lambda val: self.sandbox.set_preview_speed(float(val))
+        )
 
         self.sec_animation.content_layout.addLayout(animation_layout)
         left_layout.addWidget(self.sec_animation)
@@ -1311,6 +1402,7 @@ class PathGeneratorDialog(QDialog):
             parent=right_widget,
         )
         self.sandbox.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.sandbox.animation_frame_changed.connect(self._on_sandbox_anim_frame_changed)
         self.btn_sb_grid.toggled.connect(self.sandbox.set_show_grid)
         right_layout.addWidget(self.sandbox, 3)
 
@@ -2348,42 +2440,208 @@ class PathGeneratorDialog(QDialog):
     def sandbox_next_animation_frame(self) -> None:
         self.sandbox.next_animation_frame(int(self.spin_animation_frames.value()))
 
-    def _build_animation_definition(self, autotile: Optional[RPGAutotile] = None) -> AnimationDefinition:
-        frame_count = int(self.spin_animation_frames.value())
+    def _on_sandbox_anim_frame_changed(self, idx: int) -> None:
+        if hasattr(self, "anim_timeline"):
+            self.anim_timeline.set_active_play_index(idx)
+        if hasattr(self, "picker"):
+            self.picker._anim_overlay_active_idx = idx
+            self.picker.update()
+
+    def _on_timeline_frame_selected(self, idx: int) -> None:
+        self.sandbox.set_preview_animation_frame(idx)
+
+    def _on_timeline_frames_edited(self) -> None:
+        if self._anim_syncing:
+            return
+        self._anim_manual_frames = self.anim_timeline.get_frames()
+        # Switch to manual only if frames were reordered/added/deleted; preserve durations
+        if self.current_autotile is not None:
+            anim = self._build_animation_definition(self.current_autotile, use_timeline_frames=True)
+            self.current_autotile.animation = anim
+            self.current_autotile._frame_atlas_cache.clear()
+            self._update_picker_animation_overlay(anim)
+            self.sandbox.update()
+
+    def _on_timeline_add_frame(self) -> None:
+        if not self.selected_asset:
+            return
+        ts_cfg = self.selected_asset.tileset_config
+        tw = max(8, int(getattr(ts_cfg, "tile_width", 32) or 32))
+        th = max(8, int(getattr(ts_cfg, "tile_height", tw) or tw))
+        fw = max(1, int(self.selected_w_tiles))
+        fh = max(1, int(self.selected_h_tiles))
+        new_frame = AnimationFrame(
+            asset_id=self.selected_asset.id,
+            source_x=self.selected_col * tw,
+            source_y=self.selected_row * th,
+            source_w=fw * tw,
+            source_h=fh * th,
+            duration_ms=int(self.spin_uniform_duration.value()),
+            autotile_id=str(getattr(self.current_autotile, "id", "")) if self.current_autotile else "",
+            frame_w_tiles=fw,
+            frame_h_tiles=fh,
+        )
+        frames = self.anim_timeline.get_frames()
+        frames.append(new_frame)
+        self._anim_manual_frames = frames
+        idx_manual = self.cmb_frame_layout.findData("manual")
+        if idx_manual >= 0:
+            self._anim_syncing = True
+            self.cmb_frame_layout.setCurrentIndex(idx_manual)
+            self._anim_syncing = False
+        self.anim_timeline.set_frames(frames, select_index=len(frames) - 1)
+        self._on_timeline_frames_edited()
+
+    def _on_uniform_duration_changed(self, value: int) -> None:
+        if self._anim_syncing:
+            return
+        frames = self.anim_timeline.get_frames()
+        for f in frames:
+            f.duration_ms = max(1, int(value))
+        if frames:
+            self.anim_timeline.set_frames(frames)
+        self._on_animation_settings_changed()
+
+    def _on_animation_settings_changed(self, *args) -> None:
+        if self._anim_syncing:
+            return
+        auto_sz = bool(self.chk_anim_auto_size.isChecked())
+        self.spin_anim_frame_w.setEnabled(not auto_sz)
+        self.spin_anim_frame_h.setEnabled(not auto_sz)
+        if self.current_autotile is not None:
+            anim = self._build_animation_definition(self.current_autotile)
+            self.current_autotile.animation = anim
+            self.current_autotile._frame_atlas_cache.clear()
+            self._update_picker_animation_overlay(anim)
+            self.sandbox.update()
+        else:
+            anim = self._build_animation_definition(None)
+            self._update_picker_animation_overlay(anim)
+
+    def _apply_suggested_animation_layout(self) -> None:
+        sl = self._anim_last_slice
+        if sl is None:
+            return
+        self._anim_syncing = True
+        if sl.suggested_layout:
+            idx = self.cmb_frame_layout.findData(sl.suggested_layout)
+            if idx >= 0:
+                self.cmb_frame_layout.setCurrentIndex(idx)
+        if sl.suggested_frame_w is not None:
+            self.spin_anim_frame_w.setValue(max(1, int(sl.suggested_frame_w)))
+        if sl.suggested_frame_h is not None:
+            self.spin_anim_frame_h.setValue(max(1, int(sl.suggested_frame_h)))
+        if sl.suggested_count is not None:
+            self.spin_animation_frames.setValue(max(1, int(sl.suggested_count)))
+        self._anim_syncing = False
+        self._on_animation_settings_changed()
+
+    def _update_picker_animation_overlay(self, anim: Optional[AnimationDefinition]) -> None:
+        if not hasattr(self, "picker"):
+            return
+        if anim is not None and anim.enabled and anim.frames:
+            self.picker._anim_overlay_frames = list(anim.frames)
+            self.picker._anim_overlay_layout = anim.layout
+        else:
+            self.picker._anim_overlay_frames = []
+            self.picker._anim_overlay_active_idx = -1
+        self.picker.update()
+
+    def _build_animation_definition(
+        self,
+        autotile: Optional[RPGAutotile] = None,
+        *,
+        use_timeline_frames: bool = False,
+    ) -> AnimationDefinition:
+        enabled = bool(self.chk_animation.isChecked())
+        layout = str(self.cmb_frame_layout.currentData() or "auto")
+        asset_id = getattr(getattr(self, "selected_asset", None), "id", "")
+        ts_cfg = getattr(self.selected_asset, "tileset_config", None) if self.selected_asset else None
+        tw = max(8, int(getattr(autotile, "tile_size", 0) or getattr(ts_cfg, "tile_width", 32) or 32))
+        th = max(8, int(getattr(autotile, "tile_height", 0) or getattr(ts_cfg, "tile_height", tw) or tw))
+        pm = self.asset_manager.get_pixmap(asset_id) if asset_id else None
+        sheet_w = pm.width() if (pm and not pm.isNull()) else None
+        sheet_h = pm.height() if (pm and not pm.isNull()) else None
+
+        existing_durs = [f.duration_ms for f in self.anim_timeline.get_frames()] if hasattr(self, "anim_timeline") else []
+        if use_timeline_frames and self._anim_manual_frames:
+            frames = [f.clone() for f in self._anim_manual_frames]
+            fw = frames[0].frame_w_tiles if frames else 1
+            fh = frames[0].frame_h_tiles if frames else 1
+            valid = True
+        else:
+            auto_sz = bool(self.chk_anim_auto_size.isChecked())
+            req_fw = None if auto_sz else int(self.spin_anim_frame_w.value())
+            req_fh = None if auto_sz else int(self.spin_anim_frame_h.value())
+            req_cnt = None if (layout == "auto" and auto_sz) else int(self.spin_animation_frames.value())
+            sl = slice_spritesheet_frames(
+                asset_id=asset_id,
+                start_col=int(getattr(self, "selected_col", 0)),
+                start_row=int(getattr(self, "selected_row", 0)),
+                sel_w_tiles=max(1, int(getattr(self, "selected_w_tiles", 1))),
+                sel_h_tiles=max(1, int(getattr(self, "selected_h_tiles", 1))),
+                tile_w=tw,
+                tile_h=th,
+                layout=layout,
+                frame_w_tiles=req_fw,
+                frame_h_tiles=req_fh,
+                frame_count=req_cnt,
+                duration_ms=int(self.spin_uniform_duration.value()),
+                autotile_id=str(getattr(autotile, "id", "")) if autotile is not None else "",
+                sheet_width_px=sheet_w,
+                sheet_height_px=sheet_h,
+                existing_durations=existing_durs if len(existing_durs) > 1 else None,
+                manual_frames=self._anim_manual_frames if layout == "manual" else None,
+            )
+            self._anim_last_slice = sl
+            frames = sl.frames
+            fw = sl.frame_w_tiles
+            fh = sl.frame_h_tiles
+            valid = sl.valid
+            if hasattr(self, "lbl_anim_validation"):
+                if not enabled:
+                    self.lbl_anim_validation.setText("")
+                    self.btn_anim_apply_suggested.setVisible(False)
+                elif valid and frames:
+                    self.lbl_anim_validation.setStyleSheet("font-size: 11px; color: #22c55e;")
+                    self.lbl_anim_validation.setText(
+                        tr(
+                            "anim.slice_summary",
+                            count=len(frames),
+                            fw=fw,
+                            fh=fh,
+                            px_w=fw * tw,
+                            px_h=fh * th,
+                            layout=sl.detected_layout,
+                        )
+                    )
+                    self.btn_anim_apply_suggested.setVisible(False)
+                    if auto_sz and not self._anim_syncing:
+                        self._anim_syncing = True
+                        self.spin_anim_frame_w.setValue(fw)
+                        self.spin_anim_frame_h.setValue(fh)
+                        self.spin_animation_frames.setValue(len(frames))
+                        self._anim_syncing = False
+                else:
+                    self.lbl_anim_validation.setStyleSheet("font-size: 11px; color: #f59e0b;")
+                    self.lbl_anim_validation.setText(tr(sl.error_key, **sl.error_params))
+                    self.btn_anim_apply_suggested.setVisible(sl.suggested_layout is not None)
+            if hasattr(self, "anim_timeline") and not use_timeline_frames:
+                self.anim_timeline.set_frames(frames)
+
         definition = AnimationDefinition(
-            enabled=bool(self.chk_animation.isChecked()),
-            playback_mode=str(self.cmb_playback_mode.currentData()),
-            sync_mode=str(self.cmb_sync_mode.currentData()),
+            enabled=bool(enabled and valid and bool(frames)),
+            frames=frames,
+            playback_mode=str(self.cmb_playback_mode.currentData() or "loop"),
+            sync_mode=str(self.cmb_sync_mode.currentData() or "global"),
             speed=float(self.spin_animation_speed.value()),
             uniform_duration_ms=int(self.spin_uniform_duration.value()),
             preset_id=str(getattr(autotile, "id", "")) if autotile is not None else "",
+            frame_w_tiles=fw,
+            frame_h_tiles=fh,
+            layout=layout,
+            animation_kind="path",
         )
-        layout = str(self.cmb_frame_layout.currentData())
-        asset_id = getattr(getattr(self, "selected_asset", None), "id", "")
-        frames = []
-        for index in range(frame_count):
-            col, row = int(getattr(self, "selected_col", 0)), int(getattr(self, "selected_row", 0))
-            if layout == "horizontal":
-                col += index
-            elif layout == "vertical":
-                row += index
-            elif layout == "grid":
-                grid_w = max(1, int(frame_count ** 0.5))
-                col += index % grid_w
-                row += index // grid_w
-            ts = max(8, int(getattr(autotile, "tile_size", 32) or 32))
-            th = max(8, int(getattr(autotile, "tile_height", ts) or ts))
-            frames.append(AnimationFrame(
-                asset_id=asset_id,
-                source_x=col * ts,
-                source_y=row * th,
-                source_w=ts,
-                source_h=th,
-                duration_ms=definition.uniform_duration_ms,
-                autotile_id=str(getattr(autotile, "id", "")) if autotile is not None else "",
-            ))
-        definition.frames = frames
-        definition.apply_uniform_duration()
         return definition.normalize()
 
     def _regenerate_autotile(self) -> None:

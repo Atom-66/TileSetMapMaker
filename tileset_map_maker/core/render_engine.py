@@ -211,9 +211,10 @@ class RenderEngine:
         if isinstance(animation, dict):
             animation = AnimationDefinition.from_dict(animation)
         if isinstance(animation, AnimationDefinition) and animation.enabled:
+            sync_key = item.group_id if getattr(item, "group_id", None) else (item.col, item.row)
             frame = self.animation_scheduler.current_frame(
                 animation,
-                key=(item.col, item.row),
+                key=sync_key,
             )
             if frame is not None:
                 if frame.asset_id:
@@ -225,35 +226,26 @@ class RenderEngine:
                     source_y = frame.source_y
                     source_w = frame.source_w
                     source_h = frame.source_h
-
-        if not pixmap or pixmap.isNull():
-            if getattr(item, "properties", None):
-                autotile_id = item.properties.get("autotile_id")
-                if autotile_id and self.autotile_engine is not None:
-                    autotile = self.autotile_engine.get_rpg_autotile(autotile_id)
-                    if autotile is not None:
-                        animation = getattr(autotile, "animation", None)
-                        if isinstance(animation, dict):
-                            animation = AnimationDefinition.from_dict(animation)
-                        if isinstance(animation, AnimationDefinition) and animation.enabled:
-                            frame = self.animation_scheduler.current_frame(
-                                animation,
-                                key=(item.col, item.row),
-                            )
-                            if frame is not None:
-                                if frame.asset_id:
-                                    pixmap = self.asset_manager.get_pixmap(frame.asset_id)
-                                if frame.source_w > 0 and frame.source_h > 0:
-                                    source_x = frame.source_x
-                                    source_y = frame.source_y
-                                    source_w = frame.source_w
-                                    source_h = frame.source_h
-        if (not pixmap or pixmap.isNull()) and self.autotile_engine is not None:
-            autotile = self.autotile_engine.get_rpg_autotile(item.asset_id)
+        elif self.autotile_engine is not None:
+            props = getattr(item, "properties", None) or {}
+            autotile_id = props.get("autotile_id") or item.asset_id
+            autotile = self.autotile_engine.get_rpg_autotile(autotile_id) if autotile_id else None
             if autotile is not None:
-                pixmap = autotile.get_atlas_pixmap(self.asset_manager)
-                if pixmap and not pixmap.isNull():
-                    self.asset_manager.register_rpg_autotile(autotile)
+                at_anim = getattr(autotile, "animation", None)
+                if isinstance(at_anim, dict):
+                    at_anim = AnimationDefinition.from_dict(at_anim)
+                if isinstance(at_anim, AnimationDefinition) and at_anim.enabled and at_anim.frames:
+                    f_idx = self.animation_scheduler.frame_index(
+                        at_anim,
+                        key=(item.col, item.row),
+                    )
+                    frame_atlas = autotile.get_frame_atlas_pixmap(f_idx, self.asset_manager)
+                    if frame_atlas and not frame_atlas.isNull():
+                        pixmap = frame_atlas
+                elif not pixmap or pixmap.isNull():
+                    pixmap = autotile.get_atlas_pixmap(self.asset_manager)
+                    if pixmap and not pixmap.isNull():
+                        self.asset_manager.register_rpg_autotile(autotile)
         if not pixmap or pixmap.isNull():
             return
 
@@ -352,9 +344,9 @@ class RenderEngine:
                 return True
         elif isinstance(anim, AnimationDefinition) and anim.enabled:
             return True
-        props = getattr(item, "properties", None)
-        if props and self.autotile_engine is not None:
-            autotile_id = props.get("autotile_id")
+        if self.autotile_engine is not None:
+            props = getattr(item, "properties", None) or {}
+            autotile_id = props.get("autotile_id") or item.asset_id
             if autotile_id:
                 autotile = self.autotile_engine.get_rpg_autotile(autotile_id)
                 if autotile is not None:

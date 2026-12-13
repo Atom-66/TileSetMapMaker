@@ -22,6 +22,7 @@ class AutoTileSandboxWidget(QWidget):
     """
     coverage_changed = pyqtSignal()
     zoom_changed = pyqtSignal(float)
+    animation_frame_changed = pyqtSignal(int)
 
     def __init__(
         self,
@@ -53,7 +54,8 @@ class AutoTileSandboxWidget(QWidget):
         self._pan_last_pos: Optional[QPoint] = None
         self._mouse_button: Optional[Qt.MouseButton] = None
         self.animation_scheduler = AnimationScheduler(self)
-        self.animation_scheduler.tick.connect(self.update)
+        self.animation_scheduler.tick.connect(self._on_animation_tick)
+        self._last_anim_frame: int = -1
 
         self.setMouseTracking(True)
         self.setMinimumSize(240, 180)
@@ -61,6 +63,26 @@ class AutoTileSandboxWidget(QWidget):
 
     def set_active_rpg_autotile(self, autotile: Optional[Any]) -> None:
         self.active_rpg_autotile = autotile
+        self.update()
+
+    def _get_active_animation(self):
+        if self.active_rpg_autotile is None:
+            return None
+        anim = getattr(self.active_rpg_autotile, "animation", None)
+        if isinstance(anim, dict):
+            from ...core.animation import AnimationDefinition
+            anim = AnimationDefinition.from_dict(anim)
+        if anim is not None and getattr(anim, "enabled", False) and getattr(anim, "frames", None):
+            return anim
+        return None
+
+    def _on_animation_tick(self) -> None:
+        anim = self._get_active_animation()
+        if anim is not None:
+            idx = self.animation_scheduler.frame_index(anim)
+            if idx != self._last_anim_frame:
+                self._last_anim_frame = idx
+                self.animation_frame_changed.emit(idx)
         self.update()
 
     def play_animation(self) -> None:
@@ -73,17 +95,24 @@ class AutoTileSandboxWidget(QWidget):
         self.animation_scheduler.stop()
 
     def previous_animation_frame(self, frame_count: int = 1) -> None:
-        frame_count = max(1, int(frame_count))
-        current = int(self.animation_scheduler._preview_frame or 0)
-        self.animation_scheduler.set_preview_frame((current - 1) % frame_count)
+        anim = self._get_active_animation()
+        idx = self.animation_scheduler.step_previous(anim, fallback_count=frame_count)
+        self._last_anim_frame = idx
+        self.animation_frame_changed.emit(idx)
 
     def next_animation_frame(self, frame_count: int = 1) -> None:
-        frame_count = max(1, int(frame_count))
-        current = int(self.animation_scheduler._preview_frame or 0)
-        self.animation_scheduler.set_preview_frame((current + 1) % frame_count)
+        anim = self._get_active_animation()
+        idx = self.animation_scheduler.step_next(anim, fallback_count=frame_count)
+        self._last_anim_frame = idx
+        self.animation_frame_changed.emit(idx)
 
     def set_preview_animation_frame(self, frame_index: int) -> None:
         self.animation_scheduler.set_preview_frame(max(0, int(frame_index)))
+        self._last_anim_frame = max(0, int(frame_index))
+        self.animation_frame_changed.emit(self._last_anim_frame)
+
+    def set_preview_speed(self, speed: float) -> None:
+        self.animation_scheduler.preview_speed = speed
 
     def set_tool_mode(self, mode: str) -> None:
         if mode in ("brush", "eraser", "pan"):
@@ -344,11 +373,19 @@ class AutoTileSandboxWidget(QWidget):
                 asset_manager=self.asset_manager,
             )
             atlas_pm = self.active_rpg_autotile.atlas_pixmap
+            active_anim = self._get_active_animation()
             for (c, r), tile_info in evaluated_rpg.items():
                 rect = QRect(ox + c * cw, oy + r * ch, cw, ch)
                 aid, sx, sy, sw, sh = tile_info
                 src_pm = atlas_pm
-                if (
+                if active_anim is not None and aid == self.active_rpg_autotile.id:
+                    f_idx = self.animation_scheduler.frame_index(active_anim, key=(c, r))
+                    frame_pm = self.active_rpg_autotile.get_frame_atlas_pixmap(
+                        f_idx, self.asset_manager
+                    )
+                    if frame_pm and not frame_pm.isNull():
+                        src_pm = frame_pm
+                elif (
                     aid != self.active_rpg_autotile.id
                     and self.asset_manager is not None
                     and hasattr(self.asset_manager, "get_pixmap")

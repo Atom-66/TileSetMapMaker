@@ -4,6 +4,22 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.1.0] - 2026-12-13
+
+### Nowości i poprawki — Animowane spritesheety, oś czasu i wielokafelkowe animowane obiekty
+- **Wielokafelkowe dzielenie spritesheetów i walidacja (`slice_spritesheet_frames`):**
+  - Zastąpiono sztywne wycinanie klatek 1×1 deterministycznym mechanizmem dzielenia spritesheetów obsługującym dowolne rozmiary klatek (`1×1`, `1×2`, `2×1`, `2×2`, `2×3`, `W×H`) oraz prostokątne kafelki w układach `Automatyczny`, `Poziomy`, `Pionowy`, `Siatka` i `Ręczny`.
+  - Niezgodne układy nie generują już po cichu uciętych klatek — interfejs wyświetla czytelny komunikat i przycisk **Zastosuj propozycję**.
+- **Wizualny podział klatek i kompaktowy pasek osi czasu (`AnimationTimelineWidget`):**
+  - Dodano rysowane na żywo granice klatek z numerami (`1`, `2`, `3`, ...), strzałkami kierunku odtwarzania oraz wyróżnieniem aktywnej klatki bezpośrednio na podglądzie tilesetu.
+  - Dodano kompaktowy pasek miniaturek klatek z obsługą zmiany kolejności (Drag & Drop), kliknięcia klatki, dodawania/duplikowania/usuwania/odwracania kolejności, indywidualnego czasu każdej klatki (`ms`) oraz licznika `Klatka X/Y`.
+- **Dedykowana funkcja `Utwórz animowany kafelek / obiekt...` (`Podgląd tilesetu`):**
+  - Rozdzielono **Animowane kafelki / obiekty** (drzwi, bramy, skrzynie, pochodnie, flagi, fontanny) od **Animowanych ścieżek** (woda, lawa, rzeki): menu kontekstowe zaznaczenia w `Podglądzie tilesetu` otwiera `AnimatedTileDialog` z podglądem o stałym punkcie zakotwiczenia (`AnimatedSpritePreviewWidget`) i tworzy zsynchronizowany stempel gotowy do malowania na mapie bez generowania masek autotilingu.
+- **Naprawa silnika odtwarzania, podglądu i renderowania animacji na mapie:**
+  - Naprawiono odwrócone działanie `speed` w `AnimationScheduler` (`2.0×` przyspiesza teraz 2× zamiast spowalniać), naprawiono przyciski `Play`/`Pause`/`Stop`/`Poprzednia`/`Następna`, dodano tryb `Reverse`, naprawiono podwójne odbicie na krańcach w `Ping-Pong` oraz rozdzielono `Prędkość podglądu` od czasu zapisywanego w projekcie.
+  - Naprawiono `AutoTileSandboxWidget` i `RenderEngine`, dzięki czemu **Animowane ścieżki** prawidłowo animują wszystkie warianty Wang 47-blob z użyciem cache'owanych atlasów klatek (`RPGAutotile.get_frame_atlas_pixmap`) zarówno w podglądzie, jak i na mapie, a wielokafelkowe obiekty dzielą wspólny `group_id` bez rozrywania animacji.
+  - Zoptymalizowano tyknięcia timera w `MapCanvas`, aby nie odrysowywać statycznych map bez widocznych animacji.
+
 ## [9.0.0] - 2026-12-13
 
 ### Duża modernizacja architektury — Hybrydowy silnik Python + Rust Core i Chunk Rendering

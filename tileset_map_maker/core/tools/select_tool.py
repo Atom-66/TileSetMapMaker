@@ -929,6 +929,7 @@ class StampTool(BaseTool):
             context.stamp_manager.set_layer_mapping(context.project.id, stamp.id, mapping)
 
         placed_any = False
+        placement_anim_group = f"anim_{origin_c}_{origin_r}_{random.randint(1000, 999999)}"
         for idx, slayer in enumerate(stamp.layers):
             target_layer = resolved_layers.get(idx)
             if target_layer is None:
@@ -972,6 +973,8 @@ class StampTool(BaseTool):
                     new_item = template.clone()
                     new_item.col = tc
                     new_item.row = tr
+                    if getattr(new_item, "animation", None):
+                        new_item.group_id = placement_anim_group
                     target_layer.set_tile(tc, tr, new_item)
                     changes[(tc, tr)] = (orig_old, new_item.clone())
                     placed_any = True

@@ -2879,6 +2879,7 @@ class RPGAutotile:
         # Cached composite atlas: QImage of size (8 * tile_size, 6 * tile_size)
         self._atlas_image: Optional[QImage] = None
         self._atlas_pixmap: Optional[QPixmap] = None
+        self._frame_atlas_cache: Dict[int, QPixmap] = {}
         self._preview_pixmap: Optional[QPixmap] = None
         self._composite_preview_cache: Dict[int, QPixmap] = {}
         self._source_qimage: Optional[QImage] = None
@@ -2951,6 +2952,7 @@ class RPGAutotile:
     # SYNTHESIS & ATLAS GENERATION
     # --------------------------------------------------------------------------
     def rebuild_atlas(self, asset_manager: Optional[Any] = None) -> bool:
+        self._frame_atlas_cache.clear()
         """
         Synthesizes all 47 seamless full-tile combinations from the source
         autotile fragments into a single fast composite atlas.
@@ -3195,6 +3197,60 @@ class RPGAutotile:
         if not self._atlas_pixmap or self._atlas_pixmap.isNull():
             self.rebuild_atlas(asset_manager)
         return self._atlas_pixmap or QPixmap()
+
+    def get_frame_atlas_pixmap(
+        self, frame_index: int, asset_manager: Optional[Any] = None
+    ) -> QPixmap:
+        """Returns the cached synthesized 47-blob atlas QPixmap for animation `frame_index`."""
+        anim = self.animation
+        if isinstance(anim, dict):
+            from .animation import AnimationDefinition
+            anim = AnimationDefinition.from_dict(anim)
+        if not anim or not getattr(anim, "enabled", False) or not getattr(anim, "frames", None):
+            return self.get_atlas_pixmap(asset_manager)
+
+        idx = max(0, min(len(anim.frames) - 1, int(frame_index)))
+        cached = self._frame_atlas_cache.get(idx)
+        if cached is not None and not cached.isNull():
+            return cached
+
+        frame = anim.frames[idx]
+        # Frame 0 matching base source rect reuses the primary atlas directly
+        base_sx = self.source_col * self.tile_size
+        base_sy = self.source_row * self.tile_height
+        if (
+            idx == 0
+            and frame.source_x == base_sx
+            and frame.source_y == base_sy
+            and (not frame.asset_id or frame.asset_id == self.source_asset_id)
+        ):
+            pm = self.get_atlas_pixmap(asset_manager)
+            if pm and not pm.isNull():
+                self._frame_atlas_cache[0] = pm
+            return pm
+
+        # Build a lightweight frame-shifted copy sharing the source QImage (zero re-decoding)
+        data = self.to_dict()
+        data["animation"] = None
+        data["source_asset_id"] = frame.asset_id or self.source_asset_id
+        data["source_col"] = max(0, int(frame.source_x) // max(1, self.tile_size))
+        data["source_row"] = max(0, int(frame.source_y) // max(1, self.tile_height))
+        data["source_w_tiles"] = max(1, int(frame.frame_w_tiles or self.source_w_tiles))
+        data["source_h_tiles"] = max(1, int(frame.frame_h_tiles or self.source_h_tiles))
+        data["source_rect"] = (
+            int(frame.source_x),
+            int(frame.source_y),
+            max(1, int(frame.source_w or self.tile_size)),
+            max(1, int(frame.source_h or self.tile_height)),
+        )
+        frame_at = RPGAutotile.from_dict(data)
+        # Do NOT copy self._source_qimage (which is already cropped to frame 0);
+        # let frame_at slice its own frame rect from asset_manager's cached sheet image.
+        pm = frame_at.get_atlas_pixmap(asset_manager)
+        if pm and not pm.isNull():
+            self._frame_atlas_cache[idx] = pm
+            return pm
+        return self.get_atlas_pixmap(asset_manager)
 
     def has_valid_atlas(self, asset_manager: Optional[Any] = None) -> bool:
         pm = self.get_atlas_pixmap(asset_manager)
