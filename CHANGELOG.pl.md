@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.3.0] - 2026-12-14
+
+### Nowości — Wybór wielu warstw przy eksporcie kafelków i nakładek
+- **Dowolny wybór wielu warstw (`layer_mode='selected_layers'`):**
+  - Dodano `_resolve_layers_to_render()` w `tileset_exporter.py` obsługujące tryby `Wszystkie widoczne warstwy`, `Aktywna / pojedyncza warstwa` oraz `Wybrane warstwy` (dowolna kombinacja warstw, w tym niesąsiadujących oraz ręcznie zaznaczonych warstw ukrytych) łączone ściśle w oryginalnej kolejności mapy z zachowaniem krycia, kanału alfa, transformacji, `pixel_edits` i bieżącej klatki animacji — bez modyfikowania stanu warstw w projekcie.
+  - Pełna współpraca z trybami **Oddzielne kafelki** (np. 12 kafelków × 3 warstwy → 12 połączonych plików PNG) oraz **Jeden obraz** (12 kafelków × 3 warstwy → 1 gotowa nakładka PNG).
+- **Uporządkowane 4-sekcyjne okno eksportowania (`ExportSelectedTilesDialog`):**
+  - Podzielono okno na sekcje: **Tryb eksportowania**, **Warstwy do eksportu**, **Miejsce zapisu i nazewnictwo** oraz **Podgląd eksportu** (z odświeżanym z debouncingiem podglądem uwzględniającym wyłącznie wybrane warstwy).
+  - Dodano listę warstw z checkboxami i statusem widoczności, licznik wybranych warstw, przyciski **Zaznacz wszystko**, **Odznacz wszystko**, **Zaznacz widoczne**, **Odwróć**, blokadę eksportu przy 0 wybranych warstw oraz zapamiętywanie wybranych warstw po stabilnym ID w obrębie projektu.
+
 ## [9.2.0] - 2026-12-14
 
 ### Nowości — Tryby eksportowania kafelków (`Oddzielne kafelki` / `Jeden obraz`)

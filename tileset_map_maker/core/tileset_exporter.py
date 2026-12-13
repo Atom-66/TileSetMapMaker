@@ -465,6 +465,67 @@ def find_existing_map_tile_files(
     return existing
 
 
+def _resolve_layers_to_render(
+    project: object,
+    layer_mode: str,
+    *,
+    layer_id: Optional[str] = None,
+    layer_ids: Optional[Iterable[str]] = None,
+) -> List[Tuple[object, float]]:
+    """
+    Resolves `(layer, effective_opacity)` tuples in original ascending map order
+    without ever modifying project layer visibility, order, or properties.
+
+    Supported modes:
+    - 'all_visible': all visible non-group layers.
+    - 'active_layer': the active layer (or `layer_id` if explicitly passed).
+    - 'selected_layer': single layer matching `layer_id` (even if hidden).
+    - 'selected_layers': arbitrary subset matching `layer_ids` (even if hidden),
+      strictly preserved in ascending project layer order.
+    """
+    if layer_mode not in ("all_visible", "active_layer", "selected_layer", "selected_layers"):
+        raise TilesetExportError(f"Unsupported layer mode: {layer_mode}")
+
+    layers_to_render: List[Tuple[object, float]] = []
+    all_layers = [
+        lyr for lyr in getattr(project, "layers", []) if not getattr(lyr, "is_group", False)
+    ]
+
+    if layer_mode == "all_visible":
+        for lyr in all_layers:
+            if project.get_effective_visible(lyr):
+                layers_to_render.append((lyr, project.get_effective_opacity(lyr)))
+    elif layer_mode == "active_layer":
+        target = None
+        if layer_id:
+            target = next((l for l in all_layers if l.id == layer_id), None)
+        if target is None and hasattr(project, "get_active_layer"):
+            cand = project.get_active_layer()
+            if cand is not None and not getattr(cand, "is_group", False):
+                target = cand
+        if target is None:
+            raise TilesetExportError("Active layer not found.")
+        layers_to_render.append((target, project.get_effective_opacity(target)))
+    elif layer_mode == "selected_layer":
+        target = next((l for l in all_layers if l.id == layer_id), None)
+        if target is None:
+            raise TilesetExportError(f"Selected layer not found: {layer_id}")
+        layers_to_render.append((target, project.get_effective_opacity(target)))
+    else:  # selected_layers
+        wanted = {str(lid) for lid in (layer_ids or []) if lid}
+        if not wanted:
+            raise TilesetExportError("No layers selected for export.")
+        # Iterate project layers in original ascending order so selection order
+        # never alters compositing order.
+        for lyr in all_layers:
+            if lyr.id in wanted:
+                layers_to_render.append((lyr, project.get_effective_opacity(lyr)))
+        if not layers_to_render:
+            raise TilesetExportError("No matching layers found for export.")
+
+    return layers_to_render
+
+
 def render_map_selection_image(
     project: object,
     render_engine: object,
@@ -472,6 +533,7 @@ def render_map_selection_image(
     *,
     layer_mode: str = "all_visible",
     layer_id: Optional[str] = None,
+    layer_ids: Optional[Iterable[str]] = None,
 ) -> Tuple[object, int, int, int, int, int]:
     """
     Renders ONLY the selected map cells into a single tightly-bounded transparent
@@ -482,9 +544,6 @@ def render_map_selection_image(
     from PyQt6.QtCore import QRect, QRectF, Qt
     from PyQt6.QtGui import QImage, QPainter, QRegion
 
-    if layer_mode not in ("selected_layer", "all_visible"):
-        raise TilesetExportError(f"Unsupported layer mode: {layer_mode}")
-
     map_w = int(getattr(project, "map_width", 0))
     map_h = int(getattr(project, "map_height", 0))
     tile_w = int(getattr(project, "tile_width", getattr(project, "tile_size", 32)) or 32)
@@ -494,23 +553,9 @@ def render_map_selection_image(
     if not cells:
         raise TilesetExportError("No selected tiles to export.")
 
-    layers_to_render = []
-    if layer_mode == "selected_layer":
-        target_layer = None
-        for lyr in getattr(project, "layers", []):
-            if not getattr(lyr, "is_group", False) and lyr.id == layer_id:
-                target_layer = lyr
-                break
-        if target_layer is None:
-            raise TilesetExportError(f"Selected layer not found: {layer_id}")
-        layers_to_render.append((target_layer, project.get_effective_opacity(target_layer)))
-    else:
-        for lyr in getattr(project, "layers", []):
-            if getattr(lyr, "is_group", False):
-                continue
-            if not project.get_effective_visible(lyr):
-                continue
-            layers_to_render.append((lyr, project.get_effective_opacity(lyr)))
+    layers_to_render = _resolve_layers_to_render(
+        project, layer_mode, layer_id=layer_id, layer_ids=layer_ids
+    )
 
     min_c = min(c for c, _ in cells)
     max_c = max(c for c, _ in cells)
@@ -557,6 +602,7 @@ def export_map_selected_tiles(
     export_mode: str = EXPORT_MODE_INDIVIDUAL,
     layer_mode: str = "all_visible",
     layer_id: Optional[str] = None,
+    layer_ids: Optional[Iterable[str]] = None,
     filename_prefix: str = "tile",
     include_empty: bool = False,
     progress_callback: Optional[Callable[[int, int], None]] = None,
@@ -585,6 +631,7 @@ def export_map_selected_tiles(
             selected_cells,
             layer_mode=layer_mode,
             layer_id=layer_id,
+            layer_ids=layer_ids,
         )
         output_abs = os.path.abspath(output_path)
         parent_dir = os.path.dirname(output_abs)
@@ -625,8 +672,6 @@ def export_map_selected_tiles(
 
     if output_format not in ("folder", "zip"):
         raise TilesetExportError(f"Unsupported output format: {output_format}")
-    if layer_mode not in ("selected_layer", "all_visible"):
-        raise TilesetExportError(f"Unsupported layer mode: {layer_mode}")
 
     map_w = int(getattr(project, "map_width", 0))
     map_h = int(getattr(project, "map_height", 0))
@@ -638,23 +683,9 @@ def export_map_selected_tiles(
         raise TilesetExportError("No selected tiles to export.")
 
     # Resolve layers to render without modifying project state
-    layers_to_render = []
-    if layer_mode == "selected_layer":
-        target_layer = None
-        for lyr in getattr(project, "layers", []):
-            if not getattr(lyr, "is_group", False) and lyr.id == layer_id:
-                target_layer = lyr
-                break
-        if target_layer is None:
-            raise TilesetExportError(f"Selected layer not found: {layer_id}")
-        layers_to_render.append((target_layer, project.get_effective_opacity(target_layer)))
-    else:
-        for lyr in getattr(project, "layers", []):
-            if getattr(lyr, "is_group", False):
-                continue
-            if not project.get_effective_visible(lyr):
-                continue
-            layers_to_render.append((lyr, project.get_effective_opacity(lyr)))
+    layers_to_render = _resolve_layers_to_render(
+        project, layer_mode, layer_id=layer_id, layer_ids=layer_ids
+    )
 
     total_cells = len(cells_to_export)
     cols_span = max(c for c, _ in cells_to_export) - min(c for c, _ in cells_to_export) + 1

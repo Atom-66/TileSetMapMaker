@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.3.0] - 2026-12-14
+
+### New Features — Multi-Layer Selection for Tile & Overlay Exports
+- **Arbitrary Multi-Layer Export Selection (`layer_mode='selected_layers'`):**
+  - Added `_resolve_layers_to_render()` in `tileset_exporter.py` supporting `All Visible Layers`, `Active / Single Layer`, and `Selected Layers` (any arbitrary combination of map layers, including non-adjacent and manually checked hidden layers) composited strictly in original ascending map order with full opacity, alpha, transforms, `pixel_edits`, and current animation frames — without modifying project layer visibility or state.
+  - Works seamlessly with both **Individual Tiles** (e.g., 12 tiles × 3 layers → 12 composited PNGs) and **Single Image** (12 tiles × 3 layers → 1 combined overlay PNG).
+- **Organized 4-Section Export Dialog (`ExportSelectedTilesDialog`):**
+  - Structured into **Export Mode**, **Layers to Export**, **Output Settings**, and **Export Preview** (with debounced live thumbnail rendering only the selected layers).
+  - Added checkable layer list with visibility tags, selected-layer counter, quick-action buttons (**Select All**, **Deselect All**, **Select Visible**, **Invert**), empty-selection guard disabling export when 0 layers are chosen, and stable per-project layer ID persistence.
+
 ## [9.2.0] - 2026-12-14
 
 ### New Features — Tile Export Modes (`Individual Tiles` / `Single Image`)

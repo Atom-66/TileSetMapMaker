@@ -4,7 +4,7 @@ import os
 from typing import Iterable, List, Optional, Tuple
 
 from PIL import Image
-from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtCore import QSettings, Qt, QTimer
 from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
@@ -17,6 +17,8 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QProgressDialog,
     QPushButton,
@@ -51,7 +53,9 @@ class ExportSelectedTilesDialog(QDialog):
     """
     Unified dialog for exporting selected map cells OR tileset cells as either:
     - Individual Tiles (separate PNGs into a folder or ZIP archive), or
-    - Single Image (one combined lossless PNG preserving exact spatial layout).
+    - Single Image (one combined lossless PNG preserving exact spatial layout),
+    with full multi-layer selection (Active Layer, All Visible Layers, or
+    arbitrary Selected Layers including manually checked hidden layers).
     """
 
     _SETTINGS_MODE_KEY = "export_tiles/mode"
@@ -72,6 +76,8 @@ class ExportSelectedTilesDialog(QDialog):
         self.tileset_asset = tileset_asset
         self.tileset_selected_only = bool(tileset_selected_only)
         self._is_tileset_mode = tileset_asset is not None
+        self._syncing_layers = False
+        self._last_preview_qimage: Optional[QImage] = None
 
         if self._is_tileset_mode and tileset_asset is not None:
             cfg = tileset_asset.tileset_config or TilesetConfig(tile_width=32, tile_height=32)
@@ -106,10 +112,18 @@ class ExportSelectedTilesDialog(QDialog):
             )
 
         self.last_result: Optional[TilesetExportResult] = None
+
+        # Debounce timer so rapid checkbox toggling never lags preview compositing
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(50)
+        self._preview_timer.timeout.connect(self._refresh_thumbnail_preview)
+
         self.setWindowTitle(tr("dialog.export_selected_tiles.title"))
-        self.setMinimumWidth(500)
+        self.setMinimumWidth(540)
         self._init_ui()
         self._restore_last_export_mode()
+        self._restore_project_layer_selection()
         self._update_mode_ui()
         self._refresh_thumbnail_preview()
 
@@ -144,37 +158,48 @@ class ExportSelectedTilesDialog(QDialog):
     def _is_single_image_mode(self) -> bool:
         return self.radio_single_image.isChecked()
 
+    def _project_layers_key(self) -> Optional[str]:
+        if self._is_tileset_mode or self.project is None:
+            return None
+        pid = getattr(self.project, "id", None) or getattr(self.project, "name", "")
+        return f"export_tiles/project_{pid}/layer_ids" if pid else None
+
+    def get_selected_layer_ids(self) -> List[str]:
+        """Returns checked layer IDs in original ascending map order."""
+        if self._is_tileset_mode:
+            return []
+        ids: List[str] = []
+        for i in range(self.layer_list.count()):
+            item = self.layer_list.item(i)
+            if item is not None and item.checkState() == Qt.CheckState.Checked:
+                lid = item.data(Qt.ItemDataRole.UserRole)
+                if lid:
+                    ids.append(str(lid))
+        return ids
+
+    def _effective_layer_selection(self) -> Tuple[str, Optional[str], Optional[List[str]], int]:
+        """Returns `(layer_mode, layer_id, layer_ids, resolved_count)`."""
+        if self._is_tileset_mode or self.project is None:
+            return "all_visible", None, None, 0
+        if self.radio_selected_layers.isChecked():
+            ids = self.get_selected_layer_ids()
+            return "selected_layers", None, ids, len(ids)
+        if self.radio_selected_layer.isChecked():
+            lid = self.combo_layer.currentData()
+            return "selected_layer", lid, None, (1 if lid else 0)
+        vis_cnt = sum(
+            1
+            for lyr in self.project.layers
+            if not getattr(lyr, "is_group", False) and self.project.get_effective_visible(lyr)
+        )
+        return "all_visible", None, None, vis_cnt
+
     def _init_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 14, 14, 14)
         root.setSpacing(10)
 
-        # Header row: live summary + compact visual preview thumbnail
-        hdr_row = QHBoxLayout()
-        hdr_row.setSpacing(12)
-
-        info_col = QVBoxLayout()
-        info_col.setSpacing(4)
-        self.lbl_summary = QLabel("")
-        self.lbl_summary.setWordWrap(True)
-        self.lbl_dimensions = QLabel("")
-        self.lbl_dimensions.setObjectName("MutedLabel")
-        self.lbl_dimensions.setWordWrap(True)
-        info_col.addWidget(self.lbl_summary)
-        info_col.addWidget(self.lbl_dimensions)
-        info_col.addStretch(1)
-        hdr_row.addLayout(info_col, 1)
-
-        self.lbl_thumb = QLabel()
-        self.lbl_thumb.setFixedSize(88, 88)
-        self.lbl_thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_thumb.setStyleSheet(
-            "border: 1px solid rgba(128, 128, 128, 80); border-radius: 4px; background: #18181b;"
-        )
-        hdr_row.addWidget(self.lbl_thumb)
-        root.addLayout(hdr_row)
-
-        # 0. Export Mode section (Individual Tiles vs Single Image)
+        # 1. Export Mode section (Individual Tiles vs Single Image)
         grp_mode = QGroupBox(tr("dialog.export_selected_tiles.export_mode"))
         mode_layout = QHBoxLayout(grp_mode)
         mode_layout.setSpacing(14)
@@ -192,7 +217,7 @@ class ExportSelectedTilesDialog(QDialog):
         self.radio_single_image.toggled.connect(self._on_export_mode_changed)
         root.addWidget(grp_mode)
 
-        # 1. Layer mode section (Map export only)
+        # 2. Layers to Export section (Map export only)
         self.grp_layers = QGroupBox(tr("dialog.export_selected_tiles.layer_mode"))
         lay_layout = QVBoxLayout(self.grp_layers)
         lay_layout.setSpacing(6)
@@ -200,11 +225,14 @@ class ExportSelectedTilesDialog(QDialog):
         self.layer_mode_group = QButtonGroup(self)
         self.radio_all_visible = QRadioButton(tr("dialog.export_selected_tiles.mode_all_visible"))
         self.radio_all_visible.setToolTip(tr("dialog.export_selected_tiles.mode_all_visible_tooltip"))
-        self.radio_selected_layer = QRadioButton(tr("dialog.export_selected_tiles.mode_selected_layer"))
+        self.radio_selected_layer = QRadioButton(tr("dialog.export_selected_tiles.mode_active_or_single"))
         self.radio_selected_layer.setToolTip(tr("dialog.export_selected_tiles.mode_selected_layer_tooltip"))
+        self.radio_selected_layers = QRadioButton(tr("dialog.export_selected_tiles.mode_selected_layers"))
+        self.radio_selected_layers.setToolTip(tr("dialog.export_selected_tiles.mode_selected_layers_tooltip"))
 
         self.layer_mode_group.addButton(self.radio_all_visible)
         self.layer_mode_group.addButton(self.radio_selected_layer)
+        self.layer_mode_group.addButton(self.radio_selected_layers)
         self.radio_all_visible.setChecked(True)
 
         lay_layout.addWidget(self.radio_all_visible)
@@ -214,31 +242,80 @@ class ExportSelectedTilesDialog(QDialog):
         sel_row.addWidget(self.radio_selected_layer)
         self.combo_layer = QComboBox()
         self.combo_layer.setEnabled(False)
+        sel_row.addWidget(self.combo_layer, 1)
+        lay_layout.addLayout(sel_row)
+
+        lay_layout.addWidget(self.radio_selected_layers)
+
+        # Multi-layer checklist container
+        self.multi_layer_container = QWidget()
+        ml_layout = QVBoxLayout(self.multi_layer_container)
+        ml_layout.setContentsMargins(18, 2, 0, 2)
+        ml_layout.setSpacing(6)
+
+        btn_bar = QHBoxLayout()
+        btn_bar.setContentsMargins(0, 0, 0, 0)
+        btn_bar.setSpacing(4)
+        self.btn_layers_all = QPushButton(tr("dialog.export_selected_tiles.select_all"))
+        self.btn_layers_none = QPushButton(tr("dialog.export_selected_tiles.deselect_all"))
+        self.btn_layers_vis = QPushButton(tr("dialog.export_selected_tiles.select_visible"))
+        self.btn_layers_inv = QPushButton(tr("dialog.export_selected_tiles.invert_selection"))
+        for b in (self.btn_layers_all, self.btn_layers_none, self.btn_layers_vis, self.btn_layers_inv):
+            b.setStyleSheet("padding: 3px 8px; font-size: 11px;")
+            btn_bar.addWidget(b)
+        btn_bar.addStretch(1)
+        ml_layout.addLayout(btn_bar)
+
+        self.layer_list = QListWidget()
+        self.layer_list.setMaximumHeight(120)
+        self.layer_list.setAlternatingRowColors(True)
+        ml_layout.addWidget(self.layer_list)
+
+        self.lbl_layer_count = QLabel("")
+        self.lbl_layer_count.setObjectName("MutedLabel")
+        ml_layout.addWidget(self.lbl_layer_count)
+
         if not self._is_tileset_mode and self.project is not None:
             active_layer = self.project.get_active_layer()
             active_idx = 0
             for lyr in self.project.layers:
                 if getattr(lyr, "is_group", False):
                     continue
+                is_vis = bool(self.project.get_effective_visible(lyr))
                 label = lyr.name
-                if not self.project.get_effective_visible(lyr):
+                if not is_vis:
                     label = f"{label} ({tr('dialog.export_selected_tiles.layer_hidden')})"
                 idx = self.combo_layer.count()
                 self.combo_layer.addItem(label, lyr.id)
                 if active_layer is not None and lyr.id == active_layer.id:
                     active_idx = idx
+
+                li = QListWidgetItem(label)
+                li.setFlags(li.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                li.setCheckState(Qt.CheckState.Checked if is_vis else Qt.CheckState.Unchecked)
+                li.setData(Qt.ItemDataRole.UserRole, lyr.id)
+                li.setData(Qt.ItemDataRole.UserRole + 1, is_vis)
+                self.layer_list.addItem(li)
             if self.combo_layer.count() > 0:
                 self.combo_layer.setCurrentIndex(active_idx)
-        sel_row.addWidget(self.combo_layer, 1)
-        lay_layout.addLayout(sel_row)
 
-        self.radio_selected_layer.toggled.connect(self.combo_layer.setEnabled)
-        self.radio_selected_layer.toggled.connect(self._refresh_thumbnail_preview)
-        self.combo_layer.currentIndexChanged.connect(self._refresh_thumbnail_preview)
+        self.btn_layers_all.clicked.connect(self._select_all_layers)
+        self.btn_layers_none.clicked.connect(self._deselect_all_layers)
+        self.btn_layers_vis.clicked.connect(self._select_visible_layers)
+        self.btn_layers_inv.clicked.connect(self._invert_layer_selection)
+        self.layer_list.itemChanged.connect(self._on_layer_list_changed)
+
+        self.radio_all_visible.toggled.connect(self._on_layer_mode_changed)
+        self.radio_selected_layer.toggled.connect(self._on_layer_mode_changed)
+        self.radio_selected_layers.toggled.connect(self._on_layer_mode_changed)
+        self.combo_layer.currentIndexChanged.connect(self._on_layer_mode_changed)
+
+        self.multi_layer_container.setVisible(False)
+        lay_layout.addWidget(self.multi_layer_container)
         self.grp_layers.setVisible(not self._is_tileset_mode)
         root.addWidget(self.grp_layers)
 
-        # 2. Destination & naming section
+        # 3. Output Settings section
         grp_dest = QGroupBox(tr("dialog.export_selected_tiles.destination"))
         dest_layout = QVBoxLayout(grp_dest)
         dest_layout.setSpacing(8)
@@ -298,7 +375,37 @@ class ExportSelectedTilesDialog(QDialog):
         self.radio_zip.toggled.connect(self._on_output_format_changed)
         root.addWidget(grp_dest)
 
-        # 3. Dialog action buttons
+        # 4. Export Preview section (summary + dimensions + live checkerboard thumbnail)
+        grp_preview = QGroupBox(tr("dialog.export_selected_tiles.preview_section"))
+        prev_row = QHBoxLayout(grp_preview)
+        prev_row.setSpacing(12)
+
+        info_col = QVBoxLayout()
+        info_col.setSpacing(4)
+        self.lbl_summary = QLabel("")
+        self.lbl_summary.setWordWrap(True)
+        self.lbl_dimensions = QLabel("")
+        self.lbl_dimensions.setObjectName("MutedLabel")
+        self.lbl_dimensions.setWordWrap(True)
+        self.lbl_layers_summary = QLabel("")
+        self.lbl_layers_summary.setObjectName("MutedLabel")
+        self.lbl_layers_summary.setWordWrap(True)
+        info_col.addWidget(self.lbl_summary)
+        info_col.addWidget(self.lbl_dimensions)
+        info_col.addWidget(self.lbl_layers_summary)
+        info_col.addStretch(1)
+        prev_row.addLayout(info_col, 1)
+
+        self.lbl_thumb = QLabel()
+        self.lbl_thumb.setFixedSize(96, 96)
+        self.lbl_thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_thumb.setStyleSheet(
+            "border: 1px solid rgba(128, 128, 128, 80); border-radius: 4px; background: #18181b;"
+        )
+        prev_row.addWidget(self.lbl_thumb)
+        root.addWidget(grp_preview)
+
+        # 5. Dialog action buttons
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         self.btn_cancel = QPushButton(IconFactory.get_icon("close", 14), tr("button.cancel"))
@@ -321,6 +428,83 @@ class ExportSelectedTilesDialog(QDialog):
     def _save_export_mode(self) -> None:
         mode = EXPORT_MODE_SINGLE_IMAGE if self._is_single_image_mode() else EXPORT_MODE_INDIVIDUAL
         QSettings("TileSetMapMaker", "TileSetMapMaker").setValue(self._SETTINGS_MODE_KEY, mode)
+
+    def _restore_project_layer_selection(self) -> None:
+        key = self._project_layers_key()
+        if not key or self.layer_list.count() == 0:
+            return
+        saved = QSettings("TileSetMapMaker", "TileSetMapMaker").value(key)
+        if not isinstance(saved, list) or not saved:
+            return
+        wanted = {str(x) for x in saved}
+        valid_ids = {
+            str(self.layer_list.item(i).data(Qt.ItemDataRole.UserRole))
+            for i in range(self.layer_list.count())
+        }
+        if not (wanted & valid_ids):
+            return
+        self._syncing_layers = True
+        for i in range(self.layer_list.count()):
+            it = self.layer_list.item(i)
+            lid = str(it.data(Qt.ItemDataRole.UserRole))
+            it.setCheckState(Qt.CheckState.Checked if lid in wanted else Qt.CheckState.Unchecked)
+        self._syncing_layers = False
+
+    def _save_project_layer_selection(self) -> None:
+        key = self._project_layers_key()
+        if not key:
+            return
+        if self.radio_selected_layers.isChecked():
+            QSettings("TileSetMapMaker", "TileSetMapMaker").setValue(
+                key, self.get_selected_layer_ids()
+            )
+
+    def _select_all_layers(self) -> None:
+        self._syncing_layers = True
+        for i in range(self.layer_list.count()):
+            self.layer_list.item(i).setCheckState(Qt.CheckState.Checked)
+        self._syncing_layers = False
+        self._on_layer_list_changed()
+
+    def _deselect_all_layers(self) -> None:
+        self._syncing_layers = True
+        for i in range(self.layer_list.count()):
+            self.layer_list.item(i).setCheckState(Qt.CheckState.Unchecked)
+        self._syncing_layers = False
+        self._on_layer_list_changed()
+
+    def _select_visible_layers(self) -> None:
+        self._syncing_layers = True
+        for i in range(self.layer_list.count()):
+            it = self.layer_list.item(i)
+            is_vis = bool(it.data(Qt.ItemDataRole.UserRole + 1))
+            it.setCheckState(Qt.CheckState.Checked if is_vis else Qt.CheckState.Unchecked)
+        self._syncing_layers = False
+        self._on_layer_list_changed()
+
+    def _invert_layer_selection(self) -> None:
+        self._syncing_layers = True
+        for i in range(self.layer_list.count()):
+            it = self.layer_list.item(i)
+            it.setCheckState(
+                Qt.CheckState.Unchecked
+                if it.checkState() == Qt.CheckState.Checked
+                else Qt.CheckState.Checked
+            )
+        self._syncing_layers = False
+        self._on_layer_list_changed()
+
+    def _on_layer_list_changed(self, *args) -> None:
+        if self._syncing_layers:
+            return
+        self._update_mode_ui()
+        self._preview_timer.start()
+
+    def _on_layer_mode_changed(self, *args) -> None:
+        self.combo_layer.setEnabled(self.radio_selected_layer.isChecked())
+        self.multi_layer_container.setVisible(self.radio_selected_layers.isChecked())
+        self._update_mode_ui()
+        self._preview_timer.start()
 
     def _on_export_mode_changed(self, is_single: bool) -> None:
         self._save_export_mode()
@@ -388,10 +572,38 @@ class ExportSelectedTilesDialog(QDialog):
                     th=th,
                 )
             )
+
+        if self._is_tileset_mode:
+            self.lbl_layers_summary.setVisible(False)
+            self.btn_export.setEnabled(count > 0)
+        else:
+            total_layers = self.layer_list.count()
+            checked_cnt = len(self.get_selected_layer_ids())
+            self.lbl_layer_count.setText(
+                tr(
+                    "dialog.export_selected_tiles.layers_checked_count",
+                    selected=checked_cnt,
+                    total=total_layers,
+                )
+            )
+            _, _, _, resolved_cnt = self._effective_layer_selection()
+            self.lbl_layers_summary.setVisible(True)
+            if resolved_cnt <= 0:
+                self.lbl_layers_summary.setStyleSheet("color: #ef4444; font-weight: 600;")
+                self.lbl_layers_summary.setText(tr("dialog.export_selected_tiles.no_layers_selected"))
+                self.btn_export.setEnabled(False)
+            else:
+                self.lbl_layers_summary.setStyleSheet("")
+                self.lbl_layers_summary.setText(
+                    tr("dialog.export_selected_tiles.layers_to_export_count", count=resolved_cnt)
+                )
+                self.btn_export.setEnabled(count > 0)
+
         self._update_preview_label()
 
     def _refresh_thumbnail_preview(self) -> None:
         cols_span, rows_span = self._selection_bounds()
+        self._last_preview_qimage = None
         if not self.selected_cells or cols_span * rows_span > 256:
             self.lbl_thumb.setPixmap(QPixmap())
             return
@@ -420,38 +632,41 @@ class ExportSelectedTilesDialog(QDialog):
                         qimg = QImage(
                             raw_bytes, out_w, out_h, out_w * 4, QImage.Format.Format_RGBA8888
                         ).copy()
+                        self._last_preview_qimage = qimg
                         src_pm = QPixmap.fromImage(qimg)
             elif self.project is not None and self.render_engine is not None:
-                layer_mode = "selected_layer" if self.radio_selected_layer.isChecked() else "all_visible"
-                layer_id = self.combo_layer.currentData() if layer_mode == "selected_layer" else None
-                qimg, *_ = render_map_selection_image(
-                    self.project,
-                    self.render_engine,
-                    self.selected_cells,
-                    layer_mode=layer_mode,
-                    layer_id=layer_id,
-                )
-                src_pm = QPixmap.fromImage(qimg)
+                layer_mode, layer_id, layer_ids, resolved_cnt = self._effective_layer_selection()
+                if resolved_cnt > 0:
+                    qimg, *_ = render_map_selection_image(
+                        self.project,
+                        self.render_engine,
+                        self.selected_cells,
+                        layer_mode=layer_mode,
+                        layer_id=layer_id,
+                        layer_ids=layer_ids,
+                    )
+                    self._last_preview_qimage = qimg
+                    src_pm = QPixmap.fromImage(qimg)
         except Exception:
             src_pm = None
 
-        canvas = QPixmap(84, 84)
+        canvas = QPixmap(92, 92)
         canvas.fill(QColor("#1e1e24"))
         p = QPainter(canvas)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
-        for y in range(0, 84, 8):
-            for x in range(0, 84, 8):
+        for y in range(0, 92, 8):
+            for x in range(0, 92, 8):
                 if ((x // 8) + (y // 8)) % 2:
                     p.fillRect(x, y, 8, 8, QColor("#2a2a33"))
         if src_pm is not None and not src_pm.isNull():
             scaled = src_pm.scaled(
-                80,
-                80,
+                88,
+                88,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.FastTransformation,
             )
-            p.drawPixmap((84 - scaled.width()) // 2, (84 - scaled.height()) // 2, scaled)
+            p.drawPixmap((92 - scaled.width()) // 2, (92 - scaled.height()) // 2, scaled)
         p.end()
         self.lbl_thumb.setPixmap(canvas)
 
@@ -547,6 +762,18 @@ class ExportSelectedTilesDialog(QDialog):
             )
             return
 
+        if not self._is_tileset_mode:
+            layer_mode, layer_id, layer_ids, resolved_cnt = self._effective_layer_selection()
+            if resolved_cnt <= 0:
+                QMessageBox.warning(
+                    self,
+                    tr("dialog.export_selected_tiles.title"),
+                    tr("dialog.export_selected_tiles.no_layers_selected"),
+                )
+                return
+        else:
+            layer_mode, layer_id, layer_ids = "all_visible", None, None
+
         out_path = self.edit_path.text().strip()
         if not out_path:
             self._browse_destination()
@@ -555,6 +782,7 @@ class ExportSelectedTilesDialog(QDialog):
                 return
 
         self._save_export_mode()
+        self._save_project_layer_selection()
         is_single = self._is_single_image_mode()
         is_zip = (not is_single) and self.radio_zip.isChecked()
         prefix = sanitize_export_name(self.edit_prefix.text(), fallback="tile")
@@ -645,8 +873,6 @@ class ExportSelectedTilesDialog(QDialog):
                         cancel_check=_is_cancelled,
                     )
             else:
-                layer_mode = "selected_layer" if self.radio_selected_layer.isChecked() else "all_visible"
-                layer_id = self.combo_layer.currentData() if layer_mode == "selected_layer" else None
                 result = export_map_selected_tiles(
                     self.project,
                     self.render_engine,
@@ -656,6 +882,7 @@ class ExportSelectedTilesDialog(QDialog):
                     export_mode=EXPORT_MODE_SINGLE_IMAGE if is_single else EXPORT_MODE_INDIVIDUAL,
                     layer_mode=layer_mode,
                     layer_id=layer_id,
+                    layer_ids=layer_ids,
                     filename_prefix=prefix,
                     include_empty=include_empty,
                     progress_callback=_on_progress,
