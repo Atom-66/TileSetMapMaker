@@ -331,6 +331,8 @@ class DockManager(QObject):
         self._preferred_disconnected_state: Dict[str, Dict[str, Any]] = {}
         self._suppress_geometry_recording: bool = False
         self._connected_screens: set[int] = set()
+        self._restore_trace: List[Dict[str, Any]] = []
+        self._dock_restore_telemetry: Dict[str, Dict[str, Any]] = {}
 
         self._drag_finish_timer = QTimer(self)
         self._drag_finish_timer.setInterval(50)
@@ -866,6 +868,64 @@ class DockManager(QObject):
             data[key] = entry
         return data
 
+    def record_restore_step(self, step: str, detail: str = "") -> None:
+        """Appends a timestamped step to the workspace restoration trace for Export Diagnostics."""
+        self._restore_trace.append({"step": step, "detail": detail})
+        if len(self._restore_trace) > 64:
+            self._restore_trace = self._restore_trace[-64:]
+
+    def build_workspace_diagnostics(self) -> Dict[str, Any]:
+        """
+        Builds a comprehensive workspace & multi-monitor diagnostics snapshot
+        for Help/View -> Export Diagnostics (no separate competing system).
+        """
+        import os as _os
+        app = QGuiApplication.instance()
+        platform_name = (QGuiApplication.platformName() or "") if app is not None else ""
+        wayland = is_wayland_platform()
+        screens = [build_screen_descriptor(s) for s in (app.screens() if app is not None else []) if s is not None]
+
+        docks_report: Dict[str, Dict[str, Any]] = {}
+        for dock in self._docks:
+            key = dock.objectName()
+            if not key:
+                continue
+            cur_scr = dock.screen()
+            cur_geom = dock.geometry()
+            tel = dict(self._dock_restore_telemetry.get(key, {}))
+            tel["floating"] = dock.isFloating()
+            tel["visible"] = not dock.isHidden()
+            tel["actual_monitor"] = cur_scr.name() if cur_scr is not None else ""
+            tel["actual_geometry"] = [cur_geom.x(), cur_geom.y(), cur_geom.width(), cur_geom.height()]
+            tel["preferred_disconnected"] = key in self._preferred_disconnected_state
+            docks_report[key] = tel
+
+        mw = self.main_window
+        mw_scr = mw.screen()
+        mw_geom = mw.geometry()
+        return {
+            "qt_platform": platform_name,
+            "xdg_session_type": _os.environ.get("XDG_SESSION_TYPE", ""),
+            "xdg_current_desktop": _os.environ.get("XDG_CURRENT_DESKTOP", ""),
+            "wayland_display": _os.environ.get("WAYLAND_DISPLAY", ""),
+            "display": _os.environ.get("DISPLAY", ""),
+            "supports_programmatic_positioning": not wayland,
+            "wayland_note": (
+                "Standard Wayland (xdg-shell) does not allow applications to force top-level "
+                "window positions or target monitors; compositor placement rules apply."
+                if wayland
+                else ""
+            ),
+            "monitors": screens,
+            "main_window": {
+                "actual_monitor": mw_scr.name() if mw_scr is not None else "",
+                "actual_geometry": [mw_geom.x(), mw_geom.y(), mw_geom.width(), mw_geom.height()],
+                "maximized": mw.isMaximized(),
+            },
+            "restore_sequence": list(self._restore_trace),
+            "docks": docks_report,
+        }
+
     def apply_metadata(self, data: Optional[Dict[str, Any]]) -> None:
         """
         Restores floating dock windows, multi-monitor positions (using stable
@@ -882,6 +942,7 @@ class DockManager(QObject):
         dock_map = {d.objectName(): d for d in self._docks if d.objectName()}
         docks_to_raise_in_tabs: List[QDockWidget] = []
 
+        self.record_restore_step("apply_metadata.start", f"entries={len(data)}")
         self._suppress_geometry_recording = True
         try:
             for key, entry in data.items():
@@ -906,6 +967,7 @@ class DockManager(QObject):
 
                     target_screen = find_screen_by_descriptor(descriptor=monitor_desc, screen_name=scr_name)
                     had_saved_monitor = bool(scr_name or (monitor_desc and any(monitor_desc.values())))
+                    fallback_clamped = False
 
                     if target_screen is not None:
                         assign_widget_screen(dock, screen=target_screen)
@@ -913,6 +975,7 @@ class DockManager(QObject):
                         self._last_floating_monitors[key] = build_screen_descriptor(target_screen)
                         self._preferred_disconnected_state.pop(key, None)
                     elif had_saved_monitor:
+                        fallback_clamped = True
                         # Monitor is temporarily disconnected: remember user's original preference
                         self._preferred_disconnected_state[key] = {
                             "screen_name": scr_name,
@@ -921,6 +984,7 @@ class DockManager(QObject):
                             "geometry": list(raw_geom) if isinstance(raw_geom, (list, tuple)) else None,
                         }
 
+                    applied_rect: Optional[QRect] = None
                     if (
                         isinstance(raw_geom, (list, tuple))
                         and len(raw_geom) == 4
@@ -937,14 +1001,18 @@ class DockManager(QObject):
                                 max(MIN_FLOATING_W, saved_rect.width()),
                                 max(MIN_FLOATING_H, saved_rect.height()),
                             )
+                            applied_rect = QRect(dock.geometry())
                         elif target_screen is not None:
                             clamped = self._resolve_rect_on_screen(dock, target_screen, rel_pos, raw_geom)
                             dock.setGeometry(clamped)
+                            applied_rect = QRect(clamped)
                         else:
                             clamped = self._clamp_dock_rect(
                                 dock, saved_rect, preferred_screen_name=scr_name
                             )
                             dock.setGeometry(clamped)
+                            applied_rect = QRect(clamped)
+                            fallback_clamped = True
                         self._last_floating_geometries[key] = QRect(dock.geometry())
 
                     if want_max:
@@ -957,6 +1025,20 @@ class DockManager(QObject):
                         dock.raise_()
                     else:
                         dock.hide()
+
+                    self._dock_restore_telemetry[key] = {
+                        "saved_monitor": scr_name or str((monitor_desc or {}).get("name", "")),
+                        "saved_geometry": list(raw_geom) if isinstance(raw_geom, (list, tuple)) else None,
+                        "saved_relative_pos": list(rel_pos) if isinstance(rel_pos, (list, tuple)) else None,
+                        "target_monitor": target_screen.name() if target_screen is not None else "",
+                        "applied_geometry": (
+                            [applied_rect.x(), applied_rect.y(), applied_rect.width(), applied_rect.height()]
+                            if applied_rect is not None
+                            else None
+                        ),
+                        "fallback_clamped": fallback_clamped,
+                        "wayland_position_restricted": wayland,
+                    }
                 else:
                     # Explicitly docked: never float a panel just because a stale
                     # geometry exists or restoreState left it detached.
@@ -967,8 +1049,18 @@ class DockManager(QObject):
                         dock.hide()
                     elif want_visible and bool(entry.get("tab_active", False)):
                         docks_to_raise_in_tabs.append(dock)
+                    self._dock_restore_telemetry[key] = {
+                        "saved_monitor": "",
+                        "saved_geometry": None,
+                        "saved_relative_pos": None,
+                        "target_monitor": "",
+                        "applied_geometry": None,
+                        "fallback_clamped": False,
+                        "wayland_position_restricted": False,
+                    }
         finally:
             self._suppress_geometry_recording = False
+        self.record_restore_step("apply_metadata.done", f"docks={len(self._dock_restore_telemetry)}")
 
         for dock in docks_to_raise_in_tabs:
             if not dock.isFloating() and not dock.isHidden():

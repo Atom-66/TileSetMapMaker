@@ -148,7 +148,7 @@ class HistoryPanel(QWidget):
         self.list_history.clear()
         # Initial base state
         init_item = QListWidgetItem(tr("history.initial"))
-        init_item.setIcon(IconFactory.get_icon("fit", 16))
+        init_item.setIcon(IconFactory.get_icon("history", 16))
         if not self.history_manager.undo_stack:
             init_item.setSelected(True)
         self.list_history.addItem(init_item)

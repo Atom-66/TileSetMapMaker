@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [7.1.1] - 2026-12-13
+
+### Ulepszenia i poprawki błędów
+- **Jednolity system ikon i brak brakujących zasobów SVG:** Przeprowadzono pełny audyt 71 kluczy `IconFactory` w menu, paskach narzędzi, panelach i oknach dialogowych; dodano 10 spójnych wektorowych ikon SVG 24×24 w stylu Tabler (`panels`, `dock-all`, `bring-back`, `workspace`, `layout-reset`, `zoom-reset`, `import`, `move`, `play`, `terrain`) oraz zmapowano `center` → `target`.
+- **Naprawa znacznika widoczności `Podglądu tilesetu` w `Widok → Panele dokowalne`:** Rozdzielono opcjonalną akcję paska narzędzi (`act_palette`) od `tileset_preview_dock.toggleViewAction()`, dzięki czemu wszystkie 9 pozycji w `Widok → Panele dokowalne` wyświetla jednolity znacznik widoczności (bez ikony zasłaniającej zaznaczenie) przy zachowaniu pełnej dwukierunkowej synchronizacji stanu.
+- **Rozróżnienie powtarzających się ikon w menu `Widok / Układ / Przestrzeń robocza`:** Przypisano odrębne, czytelne ikony dla `Układ` (`layout`), `Panele dokowalne` (`panels`), `Przestrzeń robocza` (`workspace`), `Przywróć domyślny układ` (`layout-reset`), `Zadokuj wszystkie panele` (`dock-all`), `Przywróć wszystkie panele` (`bring-back`), `Dostosuj pasek narzędzi` (`adjustments`), `Powiększenie 100%` (`zoom-reset`) oraz presetu `Minimalistyczny` (`map`), a także poprawiono ikony stanu początkowego w `Historii` i `100%` w generatorze Paths.
+- **Rozszerzenie `Eksportuj diagnostykę` o dane monitorów i kolejność przywracania:** `DiagnosticService.build_report()` zawiera teraz sekcję `workspace_and_monitors` z backendem Qt, środowiskiem graficznym, listą monitorów (odciski + DPI), śladem kolejności przywracania oraz zapisanym/docelowym/rzeczywistym monitorem i geometrią każdego panelu (w tym jawną informacją o ograniczeniach Wayland `xdg-shell`).
+
 ## [7.1.0] - 2026-12-13
 
 ### Nowości i ulepszenia

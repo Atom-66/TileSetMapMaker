@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QApplication,
 )
-from PyQt6.QtGui import QAction, QKeySequence, QKeyEvent, QColor
+from PyQt6.QtGui import QAction, QIcon, QKeySequence, QKeyEvent, QColor
 
 from ..models.project import Project
 from ..models.asset import Asset, AssetType, SelectedSubTile
@@ -781,10 +781,17 @@ class MainWindow(QMainWindow):
         self.act_command_search.triggered.connect(self.open_command_search)
         self.addAction(self.act_command_search)
 
-        self.act_palette = self.tileset_dock.toggleViewAction()
-        self.act_palette.setIcon(IconFactory.get_icon("palette", 20))
-        self.act_palette.setText(tr("dock.tileset_preview"))
+        # Keep tileset_preview_dock.toggleViewAction() iconless so all 9 panels in
+        # View -> Dockable Panels render identical visibility checkmarks.
+        # Use a dedicated synced toolbar action for the optional toolbar button.
+        _preview_toggle = self.tileset_dock.toggleViewAction()
+        _preview_toggle.setIcon(QIcon())
+        self.act_palette = QAction(IconFactory.get_icon("palette", 20), tr("dock.tileset_preview"), self)
+        self.act_palette.setCheckable(True)
+        self.act_palette.setChecked(_preview_toggle.isChecked())
         self.act_palette.setToolTip(tr("tooltip.palette"))
+        self.act_palette.triggered.connect(lambda checked: self.tileset_dock.setVisible(checked))
+        _preview_toggle.toggled.connect(self.act_palette.setChecked)
         self.addAction(self.act_palette)
 
         # 4. Brush & Stamp
@@ -985,7 +992,7 @@ class MainWindow(QMainWindow):
         # Submenu: Interface Layout
         self.menu_layout = menu_view.addMenu(IconFactory.get_icon("layout", 16), tr("menu.layout"))
 
-        self.act_layout_default = QAction(IconFactory.get_icon("fit", 16), tr("action.layout_default"), self)
+        self.act_layout_default = QAction(IconFactory.get_icon("reset_ui", 16), tr("action.layout_default"), self)
         self.act_layout_default.setShortcut("Ctrl+Shift+D")
         self.act_layout_default.triggered.connect(self._reset_dock_layout)
         self.menu_layout.addAction(self.act_layout_default)
@@ -1011,7 +1018,7 @@ class MainWindow(QMainWindow):
         self.act_preset_tileset.triggered.connect(lambda: self.apply_layout_preset("tileset_studio"))
         self.menu_layout.addAction(self.act_preset_tileset)
 
-        self.act_preset_minimal = QAction(IconFactory.get_icon("arrows-maximize", 16), tr("action.preset_minimal"), self)
+        self.act_preset_minimal = QAction(IconFactory.get_icon("map", 16), tr("action.preset_minimal"), self)
         self.act_preset_minimal.triggered.connect(lambda: self.apply_layout_preset("minimalist"))
         self.menu_layout.addAction(self.act_preset_minimal)
 
@@ -1021,28 +1028,33 @@ class MainWindow(QMainWindow):
 
         self._rebuild_layout_menu()
 
-        # Submenu: Dockable Panels
-        self.menu_docks = menu_view.addMenu(IconFactory.get_icon("layout", 16), tr("menu.docks"))
-        self.menu_docks.addAction(self.tileset_preview_dock.toggleViewAction())
-        self.menu_docks.addAction(self.tileset_library_dock.toggleViewAction())
-        self.menu_docks.addAction(self.stamps_dock.toggleViewAction())
-        self.menu_docks.addAction(self.paths_dock.toggleViewAction())
-        self.menu_docks.addAction(self.layer_dock.toggleViewAction())
-        self.menu_docks.addAction(self.properties_dock.toggleViewAction())
-        self.menu_docks.addAction(self.history_dock.toggleViewAction())
-        self.menu_docks.addAction(self.minimap_dock.toggleViewAction())
-        self.menu_docks.addAction(self.tool_dock.toggleViewAction())
+        # Submenu: Dockable Panels (all 9 docks use native iconless checkmarks)
+        self.menu_docks = menu_view.addMenu(IconFactory.get_icon("panels", 16), tr("menu.docks"))
+        for _dock in (
+            self.tileset_preview_dock,
+            self.tileset_library_dock,
+            self.stamps_dock,
+            self.paths_dock,
+            self.layer_dock,
+            self.properties_dock,
+            self.history_dock,
+            self.minimap_dock,
+            self.tool_dock,
+        ):
+            _tva = _dock.toggleViewAction()
+            _tva.setIcon(QIcon())
+            self.menu_docks.addAction(_tva)
         self.menu_docks.addSeparator()
 
         self.act_bring_panels_back = QAction(
-            IconFactory.get_icon("fit", 16), tr("action.bring_panels_back"), self
+            IconFactory.get_icon("bring_panels_back", 16), tr("action.bring_panels_back"), self
         )
         self.act_bring_panels_back.setToolTip(tr("tooltip.bring_panels_back"))
         self.act_bring_panels_back.triggered.connect(self._bring_all_panels_back)
         self.menu_docks.addAction(self.act_bring_panels_back)
 
         self.act_dock_all_panels = QAction(
-            IconFactory.get_icon("layout", 16), tr("action.dock_all_panels"), self
+            IconFactory.get_icon("dock_all", 16), tr("action.dock_all_panels"), self
         )
         self.act_dock_all_panels.setToolTip(tr("tooltip.dock_all_panels"))
         self.act_dock_all_panels.triggered.connect(self._dock_all_panels)
@@ -1084,7 +1096,7 @@ class MainWindow(QMainWindow):
         menu_view.addAction(self.act_toolbar_edit)
         self.toolbar_manager.edit_mode_changed.connect(self.act_toolbar_edit.setChecked)
 
-        self.act_customize_toolbar = QAction(IconFactory.get_icon("settings", 16), tr("action.customize_toolbar"), self)
+        self.act_customize_toolbar = QAction(IconFactory.get_icon("adjustments", 16), tr("action.customize_toolbar"), self)
         self.act_customize_toolbar.setToolTip(tr("tooltip.customize_toolbar"))
         self.act_customize_toolbar.triggered.connect(lambda: self.toolbar_manager.open_customizer_dialog())
         menu_view.addAction(self.act_customize_toolbar)
@@ -1116,14 +1128,14 @@ class MainWindow(QMainWindow):
         self.act_zoom_out.triggered.connect(lambda: self.canvas.set_zoom(self.canvas.zoom / 1.25))
         menu_view.addAction(self.act_zoom_out)
 
-        self.act_zoom_reset = QAction(IconFactory.get_icon("fit", 16), tr("action.zoom_reset"), self)
+        self.act_zoom_reset = QAction(IconFactory.get_icon("zoom_reset", 16), tr("action.zoom_reset"), self)
         self.act_zoom_reset.setShortcut("Ctrl+0")
         self.act_zoom_reset.triggered.connect(lambda: self.canvas.set_zoom(1.0))
         menu_view.addAction(self.act_zoom_reset)
 
         menu_view.addSeparator()
         # Workspaces submenu inside View (keeps View as the single workspace/panel hub)
-        self.menu_workspace = menu_view.addMenu(IconFactory.get_icon("layout", 16), tr("menu.workspace"))
+        self.menu_workspace = menu_view.addMenu(IconFactory.get_icon("workspace", 16), tr("menu.workspace"))
         self.act_ws_standard = QAction(IconFactory.get_icon("layout", 16), tr("workspace.standard"), self)
         self.act_ws_standard.triggered.connect(lambda: self.apply_layout_preset("standard"))
         self.menu_workspace.addAction(self.act_ws_standard)
@@ -1141,7 +1153,7 @@ class MainWindow(QMainWindow):
         self.act_ws_save.triggered.connect(self.save_custom_layout_action)
         self.menu_workspace.addAction(self.act_ws_save)
 
-        self.act_ws_reset = QAction(IconFactory.get_icon("refresh", 16), tr("workspace.reset_default"), self)
+        self.act_ws_reset = QAction(IconFactory.get_icon("reset_ui", 16), tr("workspace.reset_default"), self)
         self.act_ws_reset.triggered.connect(self._reset_dock_layout)
         self.menu_workspace.addAction(self.act_ws_reset)
 
@@ -2536,7 +2548,10 @@ class MainWindow(QMainWindow):
             "JSON (*.json)",
         )
         if path:
-            self.diagnostics.export_report(path)
+            extra = {}
+            if hasattr(self, "dock_manager"):
+                extra["workspace_and_monitors"] = self.dock_manager.build_workspace_diagnostics()
+            self.diagnostics.export_report(path, extra=extra)
             self.notification_banner.show_message(
                 tr("dialog.diagnostics.saved"), "success"
             )
@@ -2932,14 +2947,21 @@ class MainWindow(QMainWindow):
         geom = settings.value("geometry")
         if geom:
             self.restoreGeometry(geom)
+            if hasattr(self, "dock_manager"):
+                self.dock_manager.record_restore_step("restoreGeometry", "applied")
         if hasattr(self, "dock_manager"):
             mw_meta = settings.value("main_window_metadata")
             if isinstance(mw_meta, dict):
                 self.dock_manager.apply_main_window_metadata(mw_meta)
+                self.dock_manager.record_restore_step(
+                    "apply_main_window_metadata", str(mw_meta.get("screen_name", ""))
+                )
         state = settings.value("windowState")
         saved_ver = settings.value("windowStateVersion", 0, type=int)
         if state and saved_ver == LAYOUT_VERSION:
             success = self.restoreState(state, LAYOUT_VERSION)
+            if hasattr(self, "dock_manager"):
+                self.dock_manager.record_restore_step("restoreState", f"ok={success}")
             if not success:
                 self._reset_dock_layout()
             elif hasattr(self, "dock_manager"):

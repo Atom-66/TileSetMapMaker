@@ -46,8 +46,8 @@ class DiagnosticService:
             "".join(traceback.format_exception(exc)),
         )
 
-    def build_report(self) -> Dict[str, Any]:
-        return {
+    def build_report(self, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        report: Dict[str, Any] = {
             "application": "TileSet Map Maker",
             "python": sys.version,
             "platform": platform.platform(),
@@ -55,11 +55,14 @@ class DiagnosticService:
             "executable": sys.executable,
             "log_path": self.log_path,
         }
+        if isinstance(extra, dict):
+            report.update(extra)
+        return report
 
-    def export_report(self, file_path: str) -> None:
+    def export_report(self, file_path: str, extra: Optional[Dict[str, Any]] = None) -> None:
         with open(file_path, "w", encoding="utf-8") as handle:
             json.dump(
-                self.build_report(),
+                self.build_report(extra=extra),
                 handle,
                 indent=2,
                 ensure_ascii=False,

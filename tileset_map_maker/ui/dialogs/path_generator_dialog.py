@@ -983,7 +983,7 @@ class PathGeneratorDialog(QDialog):
         sel_bar.addWidget(self.btn_zoom_out)
 
         self.btn_zoom_reset = QToolButton(left_container)
-        self.btn_zoom_reset.setIcon(IconFactory.get_icon("fit", 15))
+        self.btn_zoom_reset.setIcon(IconFactory.get_icon("zoom_reset", 15))
         self.btn_zoom_reset.setFixedSize(26, 26)
         self.btn_zoom_reset.setToolTip(tr("path_gen.zoom_reset_tooltip"))
         self.btn_zoom_reset.clicked.connect(lambda: self.sheet_canvas.set_zoom(1.0))

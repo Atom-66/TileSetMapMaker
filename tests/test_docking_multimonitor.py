@@ -586,6 +586,26 @@ class TestMultiMonitorDocking(unittest.TestCase):
                 direct_view_dock_actions = [a for a in view_menu.actions() if a in dock_toggle_set]
                 self.assertEqual(direct_view_dock_actions, [], "View menu must not duplicate Dockable Panels toggles")
 
+                # Check all 9 Dockable Panels actions have NO icon (uniform checkmarks)
+                for act in dock_actions:
+                    self.assertTrue(
+                        act.icon().isNull(),
+                        f"Dockable Panels toggle '{act.text()}' must not replace checkmark with an icon",
+                    )
+
+                # Verify Export Diagnostics includes workspace_and_monitors telemetry
+                diag = dm.build_workspace_diagnostics()
+                for field in (
+                    "qt_platform",
+                    "supports_programmatic_positioning",
+                    "monitors",
+                    "main_window",
+                    "restore_sequence",
+                    "docks",
+                ):
+                    self.assertIn(field, diag)
+                self.assertIn(dock.objectName(), diag["docks"])
+
                 # Check Polish labels too
                 win.localization.set_language("pl")
                 self.app.processEvents()

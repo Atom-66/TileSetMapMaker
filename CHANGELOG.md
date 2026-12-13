@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [7.1.1] - 2026-12-13
+
+### Improvements & Bug fixes
+- **Unified Icon System & Zero Missing SVGs:** Audited all 71 `IconFactory` keys across menus, toolbars, docks, and dialogs; added 10 matching Tabler-style 24×24 outline SVG icons (`panels`, `dock-all`, `bring-back`, `workspace`, `layout-reset`, `zoom-reset`, `import`, `move`, `play`, `terrain`) and mapped `center` → `target` so every action renders a crisp, consistent vector icon.
+- **Fixed `Tileset Preview` Checkmark in `View → Dockable Panels`:** Decoupled the optional toolbar toggle action (`act_palette`) from `tileset_preview_dock.toggleViewAction()` so all 9 dockable panel entries in `View → Dockable Panels` display uniform native visibility checkmarks without an icon replacing the checkmark, while keeping toolbar and menu states bidirectionally synchronized.
+- **Disambiguated View / Layout / Workspace Menu Icons:** Assigned distinct, purpose-matched icons to `Layout` (`layout`), `Dockable Panels` (`panels`), `Workspace` (`workspace`), `Restore Default Layout` (`layout-reset`), `Dock All Panels` (`dock-all`), `Bring All Panels Back` (`bring-back`), `Customize Toolbar` (`adjustments`), `Zoom 100%` (`zoom-reset`), and `Minimalist` preset (`map`), and fixed `History` initial-state and Path Generator `Zoom 100%` icons.
+- **Extended `Export Diagnostics` with Multi-Monitor & Restoration Telemetry:** `DiagnosticService.build_report()` now includes a `workspace_and_monitors` section with Qt platform backend, session/desktop environment, detected monitors (descriptors + DPI), restoration sequence trace, and per-dock saved/target/actual monitor & geometry data (including Wayland `xdg-shell` positioning restriction reporting).
+
 ## [7.1.0] - 2026-12-13
 
 ### New Features & Improvements
