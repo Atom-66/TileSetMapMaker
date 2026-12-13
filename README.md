@@ -6,7 +6,7 @@
 
 The interface combines ergonomic workflows inspired by professional creative tools (freely dockable panels, workspaces, custom themes, live accent picker, single adaptive top toolbar) while remaining an independent, purpose-built editor.
 
-It includes animated autotiles and stamped tiles with shared frame timing, Paths sandbox playback controls, project persistence, and GIF/APNG export.
+It includes animated autotiles and stamped tiles with shared frame timing, Paths sandbox playback controls, an integrated Pixel Editor (for both source tilesets and non-destructive per-tile map pixel editing), per-tile PNG/ZIP selection export with layer compositing, project persistence, and PNG/TMX/GIF/APNG export.
 
 ## Quick Links
 

@@ -107,6 +107,7 @@ class TilesetCanvas(QWidget):
     selection_changed = pyqtSignal(object)  # SelectedSubTile
     zoom_changed = pyqtSignal(float)
     create_stamp_from_selection_requested = pyqtSignal(object)  # StampPreset
+    edit_source_tiles_requested = pyqtSignal(str, object)       # (asset_id, QRect | None)
 
     def __init__(self, asset_manager: AssetManager, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -188,15 +189,37 @@ class TilesetCanvas(QWidget):
         return preset
 
     def contextMenuEvent(self, event) -> None:
-        if not self.current_asset or not self.has_selection:
+        if not self.current_asset:
             return
         menu = QMenu(self)
-        act_stamp = menu.addAction(tr("stamp.action.create_from_tileset"))
+        act_edit_sel = None
+        act_stamp = None
+        if self.has_selection:
+            act_edit_sel = menu.addAction(
+                IconFactory.get_icon("pencil", 16), tr("pixel_editor.context.edit_selected_tiles")
+            )
+            act_stamp = menu.addAction(tr("stamp.action.create_from_tileset"))
+            menu.addSeparator()
+        act_edit_all = menu.addAction(
+            IconFactory.get_icon("edit", 16), tr("pixel_editor.context.edit_entire_tileset")
+        )
         chosen = menu.exec(event.globalPos())
-        if chosen is act_stamp:
+        if chosen is not None and chosen is act_stamp:
             preset = self.build_stamp_from_selection()
             if preset is not None:
                 self.create_stamp_from_selection_requested.emit(preset)
+        elif chosen is not None and chosen is act_edit_sel:
+            cfg = self.current_asset.tileset_config or TilesetConfig(tile_width=32, tile_height=32)
+            c0 = min(self.sel_start_col, self.sel_end_col)
+            c1 = max(self.sel_start_col, self.sel_end_col)
+            r0 = min(self.sel_start_row, self.sel_end_row)
+            r1 = max(self.sel_start_row, self.sel_end_row)
+            x0, y0, tw, th = cfg.get_tile_rect(c0, r0)
+            x1, y1, tw2, th2 = cfg.get_tile_rect(c1, r1)
+            rect_px = QRect(x0, y0, (x1 + tw2) - x0, (y1 + th2) - y0)
+            self.edit_source_tiles_requested.emit(self.current_asset.id, rect_px)
+        elif chosen is act_edit_all:
+            self.edit_source_tiles_requested.emit(self.current_asset.id, None)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -1080,6 +1103,7 @@ class TilesetPaletteWidget(QWidget):
     """
     tileset_tab_changed = pyqtSignal(str)  # asset_id (signal retained for backwards compatibility)
     tileset_selected = pyqtSignal(str)     # asset_id
+    edit_source_tiles_requested = pyqtSignal(str, object)  # (asset_id, QRect | None)
 
     def __init__(
         self,
@@ -2214,6 +2238,9 @@ class TilesetPaletteWidget(QWidget):
                     act_slicer = menu.addAction(
                         IconFactory.get_icon("slicer", 16), tr("palette.folder_context_slicer")
                     )
+                    act_edit_ts = menu.addAction(
+                        IconFactory.get_icon("pencil", 16), tr("pixel_editor.context.edit_tileset")
+                    )
                     act_rename = menu.addAction(
                         IconFactory.get_icon("pencil", 16),
                         tr("palette.folder_context_rename_tileset"),
@@ -2235,6 +2262,8 @@ class TilesetPaletteWidget(QWidget):
                         self.toggle_favorite_asset(asset.id)
                     elif action == act_slicer:
                         self._open_slicer_dialog()
+                    elif action == act_edit_ts:
+                        self.edit_source_tiles_requested.emit(asset.id, None)
                     elif action == act_rename:
                         self._rename_action()
                     elif action == act_move:

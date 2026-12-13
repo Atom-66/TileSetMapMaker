@@ -4,6 +4,17 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [8.0.0] - 2026-12-13
+
+### Główne nowości
+- **Wbudowany edytor pikselowy i niedestrukcyjna edycja pikseli na mapie:**
+  - Dodano zintegrowany edytor pixel art (`PixelEditorEngine` + `PixelEditorDialog`) działający w dwóch trybach opartych na jednym silniku:
+    - **Edycja pikseli na mapie** (`Menu zaznaczenia → Edytuj piksele...` / `Narzędzia → Edytor pikselowy...`): precyzyjne edytowanie pikseli na pojedynczych lub wielu zaznaczonych kafelkach (prostokątnych i nieregularnych) na dowolnej odblokowanej warstwie z podglądem kompozycji wszystkich warstw (przełączanie warstw, tymczasowa widoczność, izolowanie warstwy, przyciemnianie warstw pomocniczych).
+    - **Edycja źródłowych kafelków** (`Podgląd tilesetu → Edytuj zaznaczone kafelki... / Edytuj cały tileset...`, `Biblioteka tilesetów → Edytuj tileset...`): bezpośrednia edycja plików PNG tilesetów (z jawnym ostrzeżeniem przed nadpisaniem) lub zapis jako nowy tileset dodawany prosto do `Biblioteki tilesetów`.
+  - **Niedestrukcyjne lokalne modyfikacje (`MapItem.pixel_edits`):** Kompaktowe maski przezroczystości (`mask_png`) i nadpisania RGBA (`paint_png`) przypisywane wyłącznie do zmodyfikowanych wystąpień `MapItem` — bez modyfikowania źródłowego tilesetu i pozostałych wystąpień tego samego kafelka, bez narzutu dla niezmienionych kafelków i z pełną kompatybilnością ze starszymi projektami `.tmmap`.
+  - **Pełny zestaw narzędzi pikselowych z dokładnym podglądem:** Ołówek pikselowy, Gumka pikselowa (1–32 px, kwadrat/okrąg, ciągłe rysowanie Bresenhamem bez przerw, usuwanie kanału alfa odsłaniające dolne warstwy), Przywracanie oryginalnych pikseli, Pipeta (aktywna warstwa lub kompozycja), Wypełnienie (z tolerancją i przycinaniem do zaznaczenia), Zaznaczenie prostokątne i odręczne (Lasso), Przesuwanie/Kopiowanie/Wycinanie/Wklejanie/Usuwanie zaznaczenia, Linia, Przesuwanie widoku, Odbicia H/V, Obrót 90°, Siatka pikselowa i kafelkowa, Podgląd 1:1 oraz historia Undo/Redo (zatwierdzana jako jedna atomowa operacja `TileBatchCommand` w głównym Undo/Redo).
+  - **Pełna integracja z renderowaniem i eksportem:** `RenderEngine` renderuje `pixel_edits` z cache'owaniem na MapCanvas, Minimapie, w eksporcie PNG oraz w `Eksportuj zaznaczone kafelki` (Wybrana warstwa i Wszystkie widoczne warstwy). `TiledTMX.export_project()` automatycznie generuje pomocniczy tileset `<mapa>_pixel_edits.png` kompatybilny z Tiled.
+
 ## [7.2.0] - 2026-12-13
 
 ### Nowości

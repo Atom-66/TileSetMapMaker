@@ -133,6 +133,7 @@ class MapItem:
         interaction_label: str = "",
         interaction_radius: float = 0.0,
         animation: Optional[Any] = None,
+        pixel_edits: Optional[Dict[str, Any]] = None,
     ):
         self.id = item_id or str(uuid.uuid4())
         self.asset_id = asset_id
@@ -166,6 +167,9 @@ class MapItem:
         self.interaction_label = interaction_label
         self.interaction_radius = max(0.0, float(interaction_radius))
         self.animation = copy.deepcopy(animation) if isinstance(animation, (dict, list)) else animation
+        self.pixel_edits: Optional[Dict[str, Any]] = (
+            copy.deepcopy(pixel_edits) if isinstance(pixel_edits, dict) and pixel_edits else None
+        )
 
     def get_pixel_pos(self, tile_size: int) -> Tuple[float, float]:
         """Returns pixel (x, y) accounting for free_x/y or grid alignment."""
@@ -207,10 +211,11 @@ class MapItem:
             interaction_label=self.interaction_label,
             interaction_radius=self.interaction_radius,
             animation=copy.deepcopy(self.animation),
+            pixel_edits=copy.deepcopy(self.pixel_edits) if self.pixel_edits else None,
         )
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        data = {
             "id": self.id,
             "asset_id": self.asset_id,
             "col": self.col,
@@ -244,6 +249,9 @@ class MapItem:
             "interaction_radius": self.interaction_radius,
             "animation": self.animation.to_dict() if hasattr(self.animation, "to_dict") else copy.deepcopy(self.animation),
         }
+        if self.pixel_edits:
+            data["pixel_edits"] = copy.deepcopy(self.pixel_edits)
+        return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "MapItem":
@@ -280,6 +288,7 @@ class MapItem:
             interaction_label=data.get("interaction_label", ""),
             interaction_radius=data.get("interaction_radius", 0.0),
             animation=data.get("animation"),
+            pixel_edits=data.get("pixel_edits"),
         )
 
 

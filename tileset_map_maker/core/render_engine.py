@@ -20,6 +20,11 @@ from ..models.layer import Layer, MapItem
 from .asset_manager import AssetManager
 from .performance_metrics import PerformanceMetrics
 from .animation import AnimationScheduler, AnimationDefinition
+from .pixel_editor import (
+    apply_pixel_edits_to_pixmap,
+    has_pixel_edits,
+    pixel_edits_cache_key,
+)
 
 
 class RenderOptions:
@@ -210,6 +215,10 @@ class RenderEngine:
         source_rect = QRectF(
             source_x, source_y, source_w, source_h
         )
+        pe = getattr(item, "pixel_edits", None)
+        has_pe = has_pixel_edits(pe)
+        pe_key = pixel_edits_cache_key(pe) if has_pe else ""
+
         cache_key = (
             item.asset_id,
             pixmap.cacheKey(),
@@ -217,6 +226,7 @@ class RenderEngine:
             source_y,
             source_w,
             source_h,
+            pe_key,
         )
 
         has_transform = (
@@ -227,39 +237,46 @@ class RenderEngine:
             or item.flip_y
         )
 
-        if has_transform:
-            painter.save()
-            anchor_px_x = px_x + item.dest_w * item.anchor_x
-            anchor_px_y = px_y + item.dest_h * item.anchor_y
-
-            painter.translate(anchor_px_x, anchor_px_y)
-            if item.rotation != 0.0:
-                painter.rotate(item.rotation)
-
-            sx = item.scale_x * (-1 if item.flip_x else 1)
-            sy = item.scale_y * (-1 if item.flip_y else 1)
-            painter.scale(sx, sy)
-
-            target = QRectF(
-                -item.dest_w * item.anchor_x,
-                -item.dest_h * item.anchor_y,
-                item.dest_w,
-                item.dest_h,
-            )
+        if has_transform or has_pe:
             if cache_key in self._tile_pixmap_cache:
                 tile_pixmap = self._tile_pixmap_cache.pop(cache_key)
                 self._tile_pixmap_cache[cache_key] = tile_pixmap
             else:
                 tile_pixmap = pixmap.copy(
-                    item.source_x,
-                    item.source_y,
-                    item.source_w,
-                    item.source_h,
+                    int(source_x),
+                    int(source_y),
+                    int(source_w),
+                    int(source_h),
                 )
+                if has_pe:
+                    tile_pixmap = apply_pixel_edits_to_pixmap(tile_pixmap, pe)
                 self._tile_pixmap_cache[cache_key] = tile_pixmap
                 self._evict_tile_cache()
-            painter.drawPixmap(target, tile_pixmap, QRectF(tile_pixmap.rect()))
-            painter.restore()
+
+            if has_transform:
+                painter.save()
+                anchor_px_x = px_x + item.dest_w * item.anchor_x
+                anchor_px_y = px_y + item.dest_h * item.anchor_y
+
+                painter.translate(anchor_px_x, anchor_px_y)
+                if item.rotation != 0.0:
+                    painter.rotate(item.rotation)
+
+                sx = item.scale_x * (-1 if item.flip_x else 1)
+                sy = item.scale_y * (-1 if item.flip_y else 1)
+                painter.scale(sx, sy)
+
+                target = QRectF(
+                    -item.dest_w * item.anchor_x,
+                    -item.dest_h * item.anchor_y,
+                    item.dest_w,
+                    item.dest_h,
+                )
+                painter.drawPixmap(target, tile_pixmap, QRectF(tile_pixmap.rect()))
+                painter.restore()
+            else:
+                dest_rect = QRectF(px_x, px_y, item.dest_w, item.dest_h)
+                painter.drawPixmap(dest_rect, tile_pixmap, QRectF(tile_pixmap.rect()))
         else:
             dest_rect = QRectF(px_x, px_y, item.dest_w, item.dest_h)
             painter.drawPixmap(dest_rect, pixmap, source_rect)

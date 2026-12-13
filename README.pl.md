@@ -6,7 +6,7 @@
 
 Interfejs łączy ergonomiczne rozwiązania inspirowane profesjonalnymi narzędziami graficznymi (swobodne dokowanie paneli, przestrzenie robocze, system motywów, wybór dowolnego koloru akcentu, pojedynczy dynamiczny pasek narzędzi), pozostając niezależnym, wyspecjalizowanym edytorem.
 
-Edytor obsługuje animowane autotile i kafelki stempli ze wspólnym zegarem klatek, sterowaniem odtwarzania w sandboxie Paths, zapisaniem w projektach oraz eksportem GIF/APNG.
+Edytor obsługuje animowane autotile i kafelki stempli ze wspólnym zegarem klatek, sterowaniem odtwarzania w sandboxie Paths, wbudowany Edytor pikselowy (edycja źródłowych tilesetów oraz niedestrukcyjna edycja pikseli na mapie), eksport zaznaczonych kafelków PNG/ZIP z łączeniem warstw, zapis projektów oraz eksport PNG/TMX/GIF/APNG.
 
 ## Szybkie odnośniki
 

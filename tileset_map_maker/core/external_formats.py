@@ -382,6 +382,84 @@ class TiledTMX:
                             tileid=str(frame_gid - frame_first_gid),
                             duration=str(max(1, int(frame.get("duration_ms", 250)))),
                         )
+        # Generate auxiliary tileset for any tiles with non-destructive pixel_edits
+        pixel_edit_gid_lookup: Dict[Tuple[str, int, int, int, int, str], int] = {}
+        try:
+            from .pixel_editor import (
+                apply_pixel_edits_to_qimage,
+                has_pixel_edits,
+                pixel_edits_cache_key,
+            )
+            from PyQt6.QtCore import Qt as _Qt
+            from PyQt6.QtGui import QImage as _QImage, QPainter as _QPainter
+
+            pe_entries: List[Tuple[Tuple[str, int, int, int, int, str], Any]] = []
+            seen_pe: set = set()
+            for lyr in map_model.layers:
+                if lyr.is_group:
+                    continue
+                for item in lyr.tiles.values():
+                    if has_pixel_edits(getattr(item, "pixel_edits", None)):
+                        sig = (
+                            item.asset_id,
+                            int(item.source_x),
+                            int(item.source_y),
+                            int(item.source_w),
+                            int(item.source_h),
+                            pixel_edits_cache_key(item.pixel_edits),
+                        )
+                        if sig not in seen_pe:
+                            seen_pe.add(sig)
+                            pe_entries.append((sig, item))
+
+            if pe_entries:
+                pe_tw = int(map_model.tile_size)
+                pe_th = int(map_model.tile_size)
+                pe_cols = min(8, len(pe_entries))
+                pe_rows = (len(pe_entries) + pe_cols - 1) // pe_cols
+                atlas = _QImage(pe_cols * pe_tw, pe_rows * pe_th, _QImage.Format.Format_ARGB32_Premultiplied)
+                atlas.fill(_Qt.GlobalColor.transparent)
+                p = _QPainter(atlas)
+                pe_first_gid = first_gid
+                for idx, (sig, item) in enumerate(pe_entries):
+                    pm = asset_manager.get_pixmap(item.asset_id)
+                    if pm and not pm.isNull():
+                        sub = pm.copy(int(item.source_x), int(item.source_y), int(item.source_w), int(item.source_h)).toImage()
+                        mod_img = apply_pixel_edits_to_qimage(sub, item.pixel_edits)
+                        if mod_img.width() != pe_tw or mod_img.height() != pe_th:
+                            mod_img = mod_img.scaled(pe_tw, pe_th, _Qt.AspectRatioMode.IgnoreAspectRatio, _Qt.TransformationMode.FastTransformation)
+                        col_i = idx % pe_cols
+                        row_i = idx // pe_cols
+                        p.drawImage(col_i * pe_tw, row_i * pe_th, mod_img)
+                    pixel_edit_gid_lookup[sig] = pe_first_gid + idx
+                p.end()
+
+                map_stem = os.path.splitext(os.path.basename(file_path))[0]
+                pe_png_name = f"{map_stem}_pixel_edits.png"
+                pe_png_path = os.path.join(assets_dir, pe_png_name)
+                atlas.save(pe_png_path, "PNG")
+
+                pe_ts = ET.SubElement(
+                    root,
+                    "tileset",
+                    firstgid=str(pe_first_gid),
+                    name=f"{map_stem}_pixel_edits",
+                    tilewidth=str(pe_tw),
+                    tileheight=str(pe_th),
+                    tilecount=str(len(pe_entries)),
+                    columns=str(pe_cols),
+                )
+                ET.SubElement(
+                    pe_ts,
+                    "image",
+                    source=f"assets/{pe_png_name}",
+                    width=str(atlas.width()),
+                    height=str(atlas.height()),
+                )
+                first_gid = pe_first_gid + len(pe_entries)
+        except Exception:
+            pass
+
         for layer in map_model.layers:
             if layer.is_group:
                 continue
@@ -408,7 +486,20 @@ class TiledTMX:
                     map_model.map_width * map_model.map_height
                 )
                 for (col, row), item in layer.tiles.items():
-                    gid = gid_lookup.get((item.asset_id, item.source_x, item.source_y), 0)
+                    gid = 0
+                    if pixel_edit_gid_lookup and getattr(item, "pixel_edits", None):
+                        from .pixel_editor import pixel_edits_cache_key as _pe_key
+                        pe_sig = (
+                            item.asset_id,
+                            int(item.source_x),
+                            int(item.source_y),
+                            int(item.source_w),
+                            int(item.source_h),
+                            _pe_key(item.pixel_edits),
+                        )
+                        gid = pixel_edit_gid_lookup.get(pe_sig, 0)
+                    if not gid:
+                        gid = gid_lookup.get((item.asset_id, item.source_x, item.source_y), 0)
                     tile_properties = item.properties.get("tiled_tile_properties")
                     if gid and isinstance(tile_properties, dict) and tile_properties:
                         existing = tile_properties_by_gid.get(gid)

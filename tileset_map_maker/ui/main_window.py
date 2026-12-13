@@ -816,6 +816,13 @@ class MainWindow(QMainWindow):
             self.open_terrain_generator_dialog
         )
 
+        self.act_pixel_editor = QAction(
+            IconFactory.get_icon("pencil", 20), tr("action.pixel_editor"), self
+        )
+        self.act_pixel_editor.setToolTip(tr("tooltip.pixel_editor"))
+        self.act_pixel_editor.triggered.connect(self.open_pixel_editor_smart)
+        self.addAction(self.act_pixel_editor)
+
         # 5. System actions
         self.act_settings = QAction(IconFactory.get_icon("settings", 20), tr("action.settings"), self)
         self.act_settings.setToolTip(tr("tooltip.settings"))
@@ -858,6 +865,7 @@ class MainWindow(QMainWindow):
         # Register Stamps & Generators items
         self.toolbar_manager.register_item("save_stamp", tr("action.save_stamp"), "stamps", action=self.act_save_stamp, icon_name="save_stamp")
         self.toolbar_manager.register_item("terrain_gen", tr("action.terrain_generator"), "paths", action=self.act_terrain_generator, icon_name="sparkles")
+        self.toolbar_manager.register_item("pixel_editor", tr("action.pixel_editor"), "brush", action=self.act_pixel_editor, icon_name="pencil")
 
         # Register Brush Options Bar modular items (brush size, paths, randomizer, transforms)
         for item_id, item_data in self.brush_options.get_toolbar_items().items():
@@ -1220,6 +1228,7 @@ class MainWindow(QMainWindow):
         menu_tools.addAction(self.act_path_gen)
         menu_tools.addAction(self.act_randomizer)
         menu_tools.addAction(self.act_terrain_generator)
+        menu_tools.addAction(self.act_pixel_editor)
         menu_tools.addAction(self.act_save_stamp)
 
         # 8. Help
@@ -1343,6 +1352,10 @@ class MainWindow(QMainWindow):
         )
         self.canvas.operation_error.connect(lambda message: self.statusBar().showMessage(message, 5000))
         self.canvas.export_selected_tiles_requested.connect(self.open_export_selected_tiles_dialog)
+        self.canvas.edit_pixels_requested.connect(self.open_pixel_editor_for_map)
+        if hasattr(self, "tileset_palette"):
+            self.tileset_palette.edit_source_tiles_requested.connect(self.open_pixel_editor_for_source)
+            self.tileset_palette.canvas.edit_source_tiles_requested.connect(self.open_pixel_editor_for_source)
         self.properties_panel.object_changed.connect(self.canvas.update)
 
         self.asset_manager.asset_selected.connect(self._on_asset_selected)
@@ -1533,6 +1546,7 @@ class MainWindow(QMainWindow):
             ("act_path_gen", "action.path_generator"),
             ("act_randomizer", "action.randomizer"),
             ("act_terrain_generator", "action.terrain_generator"),
+            ("act_pixel_editor", "action.pixel_editor"),
             ("act_settings", "action.settings"),
             ("act_shortcuts", "action.shortcuts"), ("act_reset_ui", "action.reset_ui"),
             ("act_layout_default", "action.layout_default"),
@@ -1586,6 +1600,7 @@ class MainWindow(QMainWindow):
             ("act_grid", "tooltip.grid"), ("act_fit", "tooltip.fit"),
             ("act_palette", "tooltip.palette"), ("act_save_stamp", "tooltip.save_stamp"),
             ("act_path_gen", "tooltip.path"), ("act_randomizer", "tooltip.randomizer"),
+            ("act_pixel_editor", "tooltip.pixel_editor"),
             ("act_settings", "tooltip.settings"), ("act_shortcuts", "tooltip.shortcuts"),
             ("act_reset_ui", "tooltip.reset_layout"),
             ("act_customize_toolbar", "tooltip.customize_toolbar"),
@@ -2345,6 +2360,61 @@ class MainWindow(QMainWindow):
                 tr("dialog.export.error_title"),
                 tr("dialog.project.save_error"),
             )
+
+    def open_pixel_editor_smart(self) -> None:
+        """Opens Pixel Editor in Map mode if a map selection exists, else Source mode for active tileset."""
+        tool = self.canvas._selection_tool()
+        cells = set(tool._selected_cells()) if tool is not None else set(self.canvas.tool_context.selected_cells)
+        if cells:
+            self.open_pixel_editor_for_map()
+            return
+        if hasattr(self, "tileset_palette") and self.tileset_palette.canvas.current_asset is not None:
+            self.open_pixel_editor_for_source(self.tileset_palette.canvas.current_asset.id, None)
+            return
+        self.statusBar().showMessage(tr("pixel_editor.no_target"), 4000)
+
+    def open_pixel_editor_for_map(self) -> None:
+        """Opens non-destructive Edit Map Pixels mode for the active map selection."""
+        from .dialogs.pixel_editor_dialog import PixelEditorDialog
+
+        tool = self.canvas._selection_tool()
+        cells = set(tool._selected_cells()) if tool is not None else set(self.canvas.tool_context.selected_cells)
+        if not cells:
+            self.statusBar().showMessage(tr("dialog.export_selected_tiles.no_selection"), 4000)
+            return
+        dlg = PixelEditorDialog.for_map_selection(
+            self.project, self.render_engine, self.asset_manager, self.history_manager, cells, self
+        )
+        if dlg is None:
+            return
+        if dlg.exec():
+            if dlg.saved_new_asset is not None and hasattr(self, "tileset_palette"):
+                self.tileset_palette.refresh_tilesets()
+            self.canvas.update()
+            if hasattr(self, "minimap_widget") and self.minimap_widget:
+                self.minimap_widget.update()
+            if hasattr(self, "history_panel") and self.history_panel:
+                self.history_panel.refresh()
+
+    def open_pixel_editor_for_source(self, asset_id: str, rect_px: Optional[object] = None) -> None:
+        """Opens Edit Source Tiles mode for a tileset or selected tile block."""
+        from .dialogs.pixel_editor_dialog import PixelEditorDialog
+
+        asset = self.asset_manager.get_asset(asset_id)
+        if asset is None:
+            return
+        dlg = PixelEditorDialog.for_source_asset(
+            asset, self.asset_manager, self.render_engine, rect_px, self
+        )
+        if dlg is None:
+            return
+        if dlg.exec():
+            if hasattr(self, "tileset_palette"):
+                self.tileset_palette.refresh_tilesets()
+                self.tileset_palette.canvas.update()
+            self.canvas.update()
+            if hasattr(self, "minimap_widget") and self.minimap_widget:
+                self.minimap_widget.update()
 
     def open_export_selected_tiles_dialog(self) -> None:
         """Opens Export Selected Tiles dialog for the active map selection."""

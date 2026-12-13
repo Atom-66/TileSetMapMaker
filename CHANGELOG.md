@@ -4,6 +4,17 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [8.0.0] - 2026-12-13
+
+### Major New Features
+- **Integrated Pixel Art Editor & Non-Destructive Map Pixel Editing:**
+  - Added a unified pixel editor (`PixelEditorEngine` + `PixelEditorDialog`) with two modes sharing one toolset:
+    - **Edit Map Pixels** (`Map Selection → Edit Pixels...` / `Tools → Pixel Editor...`): edit individual pixels across single or multi-tile map selections (rectangular or irregular) on any unlocked layer while viewing the live multi-layer composition (with layer switching, temporary preview visibility, isolate mode, and reference-layer dimming).
+    - **Edit Source Tiles** (`Tileset Preview → Edit Selected Tiles... / Edit Entire Tileset...`, `Tileset Library → Edit Tileset...`): edit source tileset PNGs directly (with explicit overwrite confirmation) or save modified graphics as new tilesets directly into `Tileset Library`.
+  - **Non-Destructive Per-Tile Pixel Storage (`MapItem.pixel_edits`):** Stores compact per-instance alpha masks (`mask_png`) and RGBA overrides (`paint_png`) only on modified `MapItem`s — never mutating source tilesets or other instances of the same tile, with zero overhead for unmodified tiles and full backward compatibility with older `.tmmap` projects.
+  - **Full Pixel Toolset & Exact Shared-Footprint Preview:** Pixel Pencil, Pixel Eraser (1–32 px, square/circle, gap-free Bresenham strokes, alpha-erasing to reveal lower layers), Restore Original Pixels, Eyedropper (active layer or composited), Flood Fill (with tolerance & selection clipping), Rectangular & Lasso Selection, Move/Copy/Cut/Paste/Delete Selection, Pixel Line, Pan, Flip H/V, Rotate 90°, Dual Pixel & Tile Grids, 1:1 Live Preview, and stroke-level Undo/Redo (committed as a single atomic `TileBatchCommand` in main project history).
+  - **Full Pipeline Integration:** `RenderEngine` composites `pixel_edits` with pixmap caching across MapCanvas, Minimap, Export PNG, and `Export Selected Tiles` (both Selected Layer & All Visible Layers). `TiledTMX.export_project()` automatically generates an auxiliary `<map>_pixel_edits.png` tileset for Tiled compatibility when modified tiles are present.
+
 ## [7.2.0] - 2026-12-13
 
 ### New Features

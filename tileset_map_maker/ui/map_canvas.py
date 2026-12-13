@@ -49,6 +49,7 @@ class MapCanvas(QWidget):
     object_selected = pyqtSignal(object)
     operation_error = pyqtSignal(str)
     export_selected_tiles_requested = pyqtSignal()
+    edit_pixels_requested = pyqtSignal()
 
     def __init__(
         self,
@@ -610,6 +611,9 @@ class MapCanvas(QWidget):
         delete = menu.addAction(tr("selection.delete"))
         fill = menu.addAction(tr("selection.fill"))
         menu.addSeparator()
+        edit_pixels = menu.addAction(
+            IconFactory.get_icon("pencil", 16), tr("selection.edit_pixels")
+        )
         export_tiles = menu.addAction(
             IconFactory.get_icon("export-zip", 16), tr("selection.export_tiles")
         )
@@ -627,6 +631,7 @@ class MapCanvas(QWidget):
             context.selected_asset or (context.asset_manager and context.asset_manager.selected_item)
         ))
         paste.setEnabled(editable and (not context.clipboard_region.isEmpty() or bool(context.clipboard_tiles)))
+        edit_pixels.setEnabled(has_selection)
         export_tiles.setEnabled(has_selection)
         action = menu.exec(pos)
         if action == copy:
@@ -647,6 +652,8 @@ class MapCanvas(QWidget):
         elif action == fill:
             if not tool.fill_selection(context):
                 self.operation_error.emit(tr("selection.invalid_fill"))
+        elif action == edit_pixels:
+            self.edit_pixels_requested.emit()
         elif action == export_tiles:
             self.export_selected_tiles_requested.emit()
         elif action == all_cells:
