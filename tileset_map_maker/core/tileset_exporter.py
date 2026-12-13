@@ -18,9 +18,13 @@ class TilesetExportError(Exception):
     """Raised when exporting a tileset to ZIP fails."""
 
 
+EXPORT_MODE_INDIVIDUAL = "individual"
+EXPORT_MODE_SINGLE_IMAGE = "single_image"
+
+
 @dataclass(frozen=True)
 class TilesetExportResult:
-    """Summary of a completed (or cancelled) tileset-to-ZIP export."""
+    """Summary of a completed (or cancelled) tile export."""
 
     output_path: str
     total_cells: int
@@ -31,6 +35,9 @@ class TilesetExportResult:
     tile_width: int
     tile_height: int
     cancelled: bool = False
+    export_mode: str = EXPORT_MODE_INDIVIDUAL
+    output_width: int = 0
+    output_height: int = 0
 
 
 _INVALID_FILENAME_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
@@ -62,6 +69,136 @@ def is_tile_completely_transparent(tile: Image.Image) -> bool:
         _, max_alpha = tile.getchannel("A").getextrema()
         return max_alpha == 0
     return False
+
+
+def default_png_filename(base_name: str, selected_only: bool = False) -> str:
+    """Returns the default single-image PNG filename (e.g. 'Forest_selected.png')."""
+    base = sanitize_export_name(base_name)
+    suffix = "_selected" if selected_only else ""
+    return f"{base}{suffix}.png"
+
+
+def export_tileset_single_image(
+    source_path: str,
+    tileset_name: str,
+    tileset_config: Optional[TilesetConfig],
+    output_png_path: str,
+    *,
+    selected_cells: Optional[Iterable[Tuple[int, int]]] = None,
+    progress_callback: Optional[Callable[[int, int], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> TilesetExportResult:
+    """
+    Combines selected tileset cells (or the entire tileset) into a single lossless
+    RGBA PNG preserving their exact spatial grid layout (no margins, no spacing,
+    unselected holes in irregular selections remain transparent).
+    """
+    if not source_path or not os.path.isfile(source_path):
+        raise TilesetExportError(f"Source tileset image not found: {source_path}")
+    if not output_png_path:
+        raise TilesetExportError("Output PNG path is empty.")
+
+    cfg = tileset_config or TilesetConfig(tile_width=32, tile_height=32)
+    tw = max(1, int(cfg.tile_width))
+    th = max(1, int(cfg.tile_height))
+
+    try:
+        with Image.open(source_path) as raw_img:
+            src_img = raw_img.convert("RGBA")
+    except Exception as exc:
+        raise TilesetExportError(f"Failed to open tileset image: {exc}") from exc
+
+    img_w, img_h = src_img.size
+    grid = cfg.compute_grid(img_w, img_h)
+    grid_cols, grid_rows = int(grid["cols"]), int(grid["rows"])
+    if grid_cols <= 0 or grid_rows <= 0:
+        raise TilesetExportError("Tileset image is smaller than a single tile.")
+
+    if selected_cells is not None:
+        cells = sorted(
+            {
+                (int(c), int(r))
+                for c, r in selected_cells
+                if 0 <= int(c) < grid_cols and 0 <= int(r) < grid_rows
+            },
+            key=lambda cr: (cr[1], cr[0]),
+        )
+    else:
+        cells = [(c, r) for r in range(grid_rows) for c in range(grid_cols)]
+
+    if not cells:
+        raise TilesetExportError("No selected tiles to export.")
+
+    min_c = min(c for c, _ in cells)
+    max_c = max(c for c, _ in cells)
+    min_r = min(r for _, r in cells)
+    max_r = max(r for _, r in cells)
+    cols_span = max_c - min_c + 1
+    rows_span = max_r - min_r + 1
+    out_w = cols_span * tw
+    out_h = rows_span * th
+
+    canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+    total = len(cells)
+    if progress_callback is not None:
+        progress_callback(0, total)
+
+    for idx, (c, r) in enumerate(cells, start=1):
+        if cancel_check is not None and cancel_check():
+            return TilesetExportResult(
+                output_path=os.path.abspath(output_png_path),
+                total_cells=total,
+                exported_count=0,
+                skipped_empty_count=0,
+                cols=cols_span,
+                rows=rows_span,
+                tile_width=tw,
+                tile_height=th,
+                cancelled=True,
+                export_mode=EXPORT_MODE_SINGLE_IMAGE,
+                output_width=out_w,
+                output_height=out_h,
+            )
+        sx, sy, sw, sh = cfg.get_tile_rect(c, r)
+        if sx + sw <= img_w and sy + sh <= img_h:
+            crop = src_img.crop((sx, sy, sx + sw, sy + sh))
+            canvas.paste(crop, ((c - min_c) * tw, (r - min_r) * th))
+        if progress_callback is not None and (idx == total or idx % 16 == 0):
+            progress_callback(idx, total)
+
+    output_abs = os.path.abspath(output_png_path)
+    parent_dir = os.path.dirname(output_abs)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+    tmp_path: Optional[str] = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=".tileset_single_",
+            suffix=".png.tmp",
+            dir=parent_dir or None,
+        )
+        os.close(fd)
+        canvas.save(tmp_path, format="PNG")
+        os.replace(tmp_path, output_abs)
+        tmp_path = None
+    except Exception as exc:
+        _safe_remove(tmp_path)
+        raise TilesetExportError(f"Failed to save PNG image: {exc}") from exc
+
+    return TilesetExportResult(
+        output_path=output_abs,
+        total_cells=total,
+        exported_count=1,
+        skipped_empty_count=0,
+        cols=cols_span,
+        rows=rows_span,
+        tile_width=tw,
+        tile_height=th,
+        cancelled=False,
+        export_mode=EXPORT_MODE_SINGLE_IMAGE,
+        output_width=out_w,
+        output_height=out_h,
+    )
 
 
 def export_tileset_to_zip(
@@ -328,6 +465,88 @@ def find_existing_map_tile_files(
     return existing
 
 
+def render_map_selection_image(
+    project: object,
+    render_engine: object,
+    selected_cells: Iterable[Tuple[int, int]],
+    *,
+    layer_mode: str = "all_visible",
+    layer_id: Optional[str] = None,
+) -> Tuple[object, int, int, int, int, int]:
+    """
+    Renders ONLY the selected map cells into a single tightly-bounded transparent
+    QImage preserving exact spatial placement (irregular holes stay transparent,
+    zero full-map rendering, zero grid/UI overlays).
+    Returns `(qimage, cols_span, rows_span, tile_w, tile_h, total_cells)`.
+    """
+    from PyQt6.QtCore import QRect, QRectF, Qt
+    from PyQt6.QtGui import QImage, QPainter, QRegion
+
+    if layer_mode not in ("selected_layer", "all_visible"):
+        raise TilesetExportError(f"Unsupported layer mode: {layer_mode}")
+
+    map_w = int(getattr(project, "map_width", 0))
+    map_h = int(getattr(project, "map_height", 0))
+    tile_w = int(getattr(project, "tile_width", getattr(project, "tile_size", 32)) or 32)
+    tile_h = int(getattr(project, "tile_height", getattr(project, "tile_size", 32)) or 32)
+
+    cells = _sorted_valid_map_cells(selected_cells, map_w, map_h)
+    if not cells:
+        raise TilesetExportError("No selected tiles to export.")
+
+    layers_to_render = []
+    if layer_mode == "selected_layer":
+        target_layer = None
+        for lyr in getattr(project, "layers", []):
+            if not getattr(lyr, "is_group", False) and lyr.id == layer_id:
+                target_layer = lyr
+                break
+        if target_layer is None:
+            raise TilesetExportError(f"Selected layer not found: {layer_id}")
+        layers_to_render.append((target_layer, project.get_effective_opacity(target_layer)))
+    else:
+        for lyr in getattr(project, "layers", []):
+            if getattr(lyr, "is_group", False):
+                continue
+            if not project.get_effective_visible(lyr):
+                continue
+            layers_to_render.append((lyr, project.get_effective_opacity(lyr)))
+
+    min_c = min(c for c, _ in cells)
+    max_c = max(c for c, _ in cells)
+    min_r = min(r for _, r in cells)
+    max_r = max(r for _, r in cells)
+    cols_span = max_c - min_c + 1
+    rows_span = max_r - min_r + 1
+    out_w = cols_span * tile_w
+    out_h = rows_span * tile_h
+
+    out_img = QImage(out_w, out_h, QImage.Format.Format_ARGB32_Premultiplied)
+    out_img.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(out_img)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+
+    # For irregular selections, clip strictly to the exact selected cells so unselected
+    # gaps inside the bounding box remain 100% transparent.
+    if len(cells) < cols_span * rows_span:
+        clip_region = QRegion()
+        for c, r in cells:
+            clip_region = clip_region.united(
+                QRect((c - min_c) * tile_w, (r - min_r) * tile_h, tile_w, tile_h)
+            )
+        painter.setClipRegion(clip_region)
+
+    painter.translate(-min_c * tile_w, -min_r * tile_h)
+    clip_rect = QRectF(min_c * tile_w, min_r * tile_h, out_w, out_h)
+    for lyr, eff_opacity in layers_to_render:
+        render_engine.render_layer(painter, lyr, project, eff_opacity, clip_rect=clip_rect)
+    painter.end()
+
+    return out_img, cols_span, rows_span, tile_w, tile_h, len(cells)
+
+
 def export_map_selected_tiles(
     project: object,
     render_engine: object,
@@ -335,6 +554,7 @@ def export_map_selected_tiles(
     output_path: str,
     *,
     output_format: str = "folder",
+    export_mode: str = EXPORT_MODE_INDIVIDUAL,
     layer_mode: str = "all_visible",
     layer_id: Optional[str] = None,
     filename_prefix: str = "tile",
@@ -343,24 +563,66 @@ def export_map_selected_tiles(
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> TilesetExportResult:
     """
-    Exports each selected map cell as an individual lossless PNG (to a folder
-    or an atomic ZIP archive), respecting exact irregular selection cells.
-
-    Layer modes:
-    - 'selected_layer': renders ONLY the specified layer (by `layer_id`).
-    - 'all_visible': composites all visible non-group layers in ascending order
-      with true opacity, transparency, transforms, Paths, stamps, and current
-      animation frames into a single PNG per cell.
-
-    Never renders the full map per cell, never stores all tiles in memory,
-    never renders grid/selection/background/UI overlays, and never modifies
-    project data, selection, layers, or undo history.
+    Exports selected map cells either as:
+    - `export_mode='individual'`: individual lossless PNGs (folder or ZIP archive).
+    - `export_mode='single_image'`: one combined lossless PNG preserving exact spatial
+      grid placement (with transparent holes for irregular selections).
     """
     from PyQt6.QtCore import QRectF, Qt
     from PyQt6.QtGui import QImage, QPainter
 
     if not output_path:
         raise TilesetExportError("Output path is empty.")
+    if export_mode not in (EXPORT_MODE_INDIVIDUAL, EXPORT_MODE_SINGLE_IMAGE):
+        raise TilesetExportError(f"Unsupported export mode: {export_mode}")
+
+    if export_mode == EXPORT_MODE_SINGLE_IMAGE:
+        if progress_callback is not None:
+            progress_callback(0, 1)
+        out_img, cols_span, rows_span, tile_w, tile_h, total_cells = render_map_selection_image(
+            project,
+            render_engine,
+            selected_cells,
+            layer_mode=layer_mode,
+            layer_id=layer_id,
+        )
+        output_abs = os.path.abspath(output_path)
+        parent_dir = os.path.dirname(output_abs)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        tmp_png: Optional[str] = None
+        try:
+            png_bytes = qimage_to_png_bytes(out_img)
+            fd, tmp_png = tempfile.mkstemp(
+                prefix=".map_single_export_",
+                suffix=".png.tmp",
+                dir=parent_dir or None,
+            )
+            os.close(fd)
+            with open(tmp_png, "wb") as f:
+                f.write(png_bytes)
+            os.replace(tmp_png, output_abs)
+            tmp_png = None
+        except Exception as exc:
+            _safe_remove(tmp_png)
+            raise TilesetExportError(f"Failed to export single PNG image: {exc}") from exc
+        if progress_callback is not None:
+            progress_callback(1, 1)
+        return TilesetExportResult(
+            output_path=output_abs,
+            total_cells=total_cells,
+            exported_count=1,
+            skipped_empty_count=0,
+            cols=cols_span,
+            rows=rows_span,
+            tile_width=tile_w,
+            tile_height=tile_h,
+            cancelled=False,
+            export_mode=EXPORT_MODE_SINGLE_IMAGE,
+            output_width=out_img.width(),
+            output_height=out_img.height(),
+        )
+
     if output_format not in ("folder", "zip"):
         raise TilesetExportError(f"Unsupported output format: {output_format}")
     if layer_mode not in ("selected_layer", "all_visible"):

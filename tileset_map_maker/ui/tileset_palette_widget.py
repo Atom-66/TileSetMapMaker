@@ -108,6 +108,7 @@ class TilesetCanvas(QWidget):
     zoom_changed = pyqtSignal(float)
     create_stamp_from_selection_requested = pyqtSignal(object)  # StampPreset
     create_animated_tile_requested = pyqtSignal(str, int, int, int, int)  # asset_id, col, row, w, h
+    export_selected_tiles_requested = pyqtSignal()
     edit_source_tiles_requested = pyqtSignal(str, object)       # (asset_id, QRect | None)
 
     def __init__(self, asset_manager: AssetManager, parent: Optional[QWidget] = None):
@@ -196,6 +197,7 @@ class TilesetCanvas(QWidget):
         act_edit_sel = None
         act_stamp = None
         act_anim_tile = None
+        act_export_sel = None
         if self.has_selection:
             act_edit_sel = menu.addAction(
                 IconFactory.get_icon("pencil", 16), tr("pixel_editor.context.edit_selected_tiles")
@@ -204,12 +206,17 @@ class TilesetCanvas(QWidget):
                 IconFactory.get_icon("play", 16), tr("anim.action.create_animated_tile")
             )
             act_stamp = menu.addAction(tr("stamp.action.create_from_tileset"))
+            act_export_sel = menu.addAction(
+                IconFactory.get_icon("export", 16), tr("selection.export_tiles")
+            )
             menu.addSeparator()
         act_edit_all = menu.addAction(
             IconFactory.get_icon("edit", 16), tr("pixel_editor.context.edit_entire_tileset")
         )
         chosen = menu.exec(event.globalPos())
-        if chosen is not None and chosen is act_anim_tile:
+        if chosen is not None and chosen is act_export_sel:
+            self.export_selected_tiles_requested.emit()
+        elif chosen is not None and chosen is act_anim_tile:
             c0 = min(self.sel_start_col, self.sel_end_col)
             c1 = max(self.sel_start_col, self.sel_end_col)
             r0 = min(self.sel_start_row, self.sel_end_row)
@@ -1304,6 +1311,9 @@ class TilesetPaletteWidget(QWidget):
         # Central 2D Interactive Canvas (full space dedicated to Tileset Preview; Paths live in PathsDock)
         self.canvas = TilesetCanvas(self.asset_manager, self.top_widget)
         self.canvas.selection_changed.connect(self._on_selection_changed)
+        self.canvas.export_selected_tiles_requested.connect(
+            lambda: self._export_tileset_zip_action(selected_only=True)
+        )
         top_layout.addWidget(self.canvas, 1)
 
         # Bottom Info Bar inside top preview section
@@ -2864,34 +2874,36 @@ class TilesetPaletteWidget(QWidget):
             if not selected_cells:
                 return
 
-        default_dir = (
-            os.path.dirname(asset.file_path)
-            if asset.file_path and os.path.isdir(os.path.dirname(asset.file_path))
-            else os.getcwd()
-        )
-        suggested_path = os.path.join(
-            default_dir,
-            default_zip_filename(asset.name, selected_only=selected_only),
-        )
-
-        save_path, _ = QFileDialog.getSaveFileName(
-            self,
-            tr("dialog.tileset_export.save_title"),
-            suggested_path,
-            tr("dialog.tileset_export.file_filter"),
-        )
-        if not save_path:
-            return
-        if not save_path.lower().endswith(".zip"):
-            save_path += ".zip"
-
-        include_empty = self.act_export_include_empty.isChecked()
-        self._start_tileset_zip_export(
+        from .dialogs.export_selected_tiles_dialog import ExportSelectedTilesDialog
+        dlg = ExportSelectedTilesDialog.for_tileset(
             asset,
-            save_path,
             selected_cells=selected_cells,
-            include_empty=include_empty,
+            parent=self,
         )
+        if dlg.exec() and dlg.last_result is not None and not dlg.last_result.cancelled:
+            res = dlg.last_result
+            if res.export_mode == "single_image":
+                QMessageBox.information(
+                    self,
+                    tr("dialog.export_selected_tiles.title"),
+                    tr(
+                        "dialog.export_selected_tiles.done_single",
+                        width=res.output_width,
+                        height=res.output_height,
+                        path=res.output_path,
+                    ),
+                )
+            else:
+                QMessageBox.information(
+                    self,
+                    tr("dialog.tileset_export.done_title"),
+                    tr(
+                        "dialog.tileset_export.done_message",
+                        exported=res.exported_count,
+                        path=res.output_path,
+                        skipped=res.skipped_empty_count,
+                    ),
+                )
 
     def _start_tileset_zip_export(
         self,

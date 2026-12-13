@@ -3,7 +3,9 @@
 import os
 from typing import Iterable, List, Optional, Tuple
 
-from PyQt6.QtCore import Qt
+from PIL import Image
+from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -26,12 +28,20 @@ from PyQt6.QtWidgets import (
 from ...core.localization import tr
 from ...core.render_engine import RenderEngine
 from ...core.tileset_exporter import (
+    EXPORT_MODE_INDIVIDUAL,
+    EXPORT_MODE_SINGLE_IMAGE,
     TilesetExportError,
     TilesetExportResult,
+    default_png_filename,
+    default_zip_filename,
     export_map_selected_tiles,
+    export_tileset_single_image,
+    export_tileset_to_zip,
     find_existing_map_tile_files,
+    render_map_selection_image,
     sanitize_export_name,
 )
+from ...models.asset import Asset, TilesetConfig
 from ...models.project import Project
 from ..icons import IconFactory
 from ..widgets.switch_toggle import SwitchToggle
@@ -39,61 +49,152 @@ from ..widgets.switch_toggle import SwitchToggle
 
 class ExportSelectedTilesDialog(QDialog):
     """
-    Dialog for exporting selected map cells as individual PNG files
-    (either into a target folder or a ZIP archive), supporting both
-    single-layer and composited all-visible-layers export modes.
+    Unified dialog for exporting selected map cells OR tileset cells as either:
+    - Individual Tiles (separate PNGs into a folder or ZIP archive), or
+    - Single Image (one combined lossless PNG preserving exact spatial layout).
     """
+
+    _SETTINGS_MODE_KEY = "export_tiles/mode"
 
     def __init__(
         self,
-        project: Project,
-        render_engine: RenderEngine,
+        project: Optional[Project],
+        render_engine: Optional[RenderEngine],
         selected_cells: Iterable[Tuple[int, int]],
         parent: Optional[QWidget] = None,
+        *,
+        tileset_asset: Optional[Asset] = None,
+        tileset_selected_only: bool = True,
     ):
         super().__init__(parent)
         self.project = project
         self.render_engine = render_engine
-        self.selected_cells: List[Tuple[int, int]] = sorted(
-            {
-                (int(c), int(r))
-                for c, r in selected_cells
-                if 0 <= int(c) < project.map_width and 0 <= int(r) < project.map_height
-            },
-            key=lambda cr: (cr[1], cr[0]),
-        )
-        self.last_result: Optional[TilesetExportResult] = None
+        self.tileset_asset = tileset_asset
+        self.tileset_selected_only = bool(tileset_selected_only)
+        self._is_tileset_mode = tileset_asset is not None
 
+        if self._is_tileset_mode and tileset_asset is not None:
+            cfg = tileset_asset.tileset_config or TilesetConfig(tile_width=32, tile_height=32)
+            self._tw = max(1, int(cfg.tile_width))
+            self._th = max(1, int(cfg.tile_height))
+            grid = cfg.compute_grid(
+                max(1, int(tileset_asset.width)), max(1, int(tileset_asset.height))
+            )
+            grid_cols, grid_rows = int(grid["cols"]), int(grid["rows"])
+            if tileset_selected_only:
+                self.selected_cells: List[Tuple[int, int]] = sorted(
+                    {
+                        (int(c), int(r))
+                        for c, r in selected_cells
+                        if 0 <= int(c) < grid_cols and 0 <= int(r) < grid_rows
+                    },
+                    key=lambda cr: (cr[1], cr[0]),
+                )
+            else:
+                self.selected_cells = [(c, r) for r in range(grid_rows) for c in range(grid_cols)]
+        else:
+            assert project is not None
+            self._tw = int(getattr(project, "tile_width", project.tile_size) or project.tile_size)
+            self._th = int(getattr(project, "tile_height", project.tile_size) or project.tile_size)
+            self.selected_cells = sorted(
+                {
+                    (int(c), int(r))
+                    for c, r in selected_cells
+                    if 0 <= int(c) < project.map_width and 0 <= int(r) < project.map_height
+                },
+                key=lambda cr: (cr[1], cr[0]),
+            )
+
+        self.last_result: Optional[TilesetExportResult] = None
         self.setWindowTitle(tr("dialog.export_selected_tiles.title"))
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(500)
         self._init_ui()
-        self._update_preview_label()
+        self._restore_last_export_mode()
+        self._update_mode_ui()
+        self._refresh_thumbnail_preview()
+
+    @classmethod
+    def for_tileset(
+        cls,
+        asset: Asset,
+        selected_cells: Optional[Iterable[Tuple[int, int]]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> "ExportSelectedTilesDialog":
+        return cls(
+            project=None,
+            render_engine=None,
+            selected_cells=selected_cells if selected_cells is not None else [],
+            parent=parent,
+            tileset_asset=asset,
+            tileset_selected_only=selected_cells is not None,
+        )
 
     def _tile_dimensions(self) -> Tuple[int, int]:
-        tw = int(getattr(self.project, "tile_width", self.project.tile_size) or self.project.tile_size)
-        th = int(getattr(self.project, "tile_height", self.project.tile_size) or self.project.tile_size)
-        return tw, th
+        return self._tw, self._th
+
+    def _selection_bounds(self) -> Tuple[int, int]:
+        if not self.selected_cells:
+            return 0, 0
+        min_c = min(c for c, _ in self.selected_cells)
+        max_c = max(c for c, _ in self.selected_cells)
+        min_r = min(r for _, r in self.selected_cells)
+        max_r = max(r for _, r in self.selected_cells)
+        return (max_c - min_c + 1), (max_r - min_r + 1)
+
+    def _is_single_image_mode(self) -> bool:
+        return self.radio_single_image.isChecked()
 
     def _init_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 14, 14, 14)
         root.setSpacing(10)
 
-        tw, th = self._tile_dimensions()
-        summary = QLabel(
-            tr(
-                "dialog.export_selected_tiles.summary",
-                count=len(self.selected_cells),
-                width=tw,
-                height=th,
-            )
-        )
-        summary.setWordWrap(True)
-        root.addWidget(summary)
+        # Header row: live summary + compact visual preview thumbnail
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(12)
 
-        # 1. Layer mode section
-        grp_layers = QGroupBox(tr("dialog.export_selected_tiles.layer_mode"))
-        lay_layout = QVBoxLayout(grp_layers)
+        info_col = QVBoxLayout()
+        info_col.setSpacing(4)
+        self.lbl_summary = QLabel("")
+        self.lbl_summary.setWordWrap(True)
+        self.lbl_dimensions = QLabel("")
+        self.lbl_dimensions.setObjectName("MutedLabel")
+        self.lbl_dimensions.setWordWrap(True)
+        info_col.addWidget(self.lbl_summary)
+        info_col.addWidget(self.lbl_dimensions)
+        info_col.addStretch(1)
+        hdr_row.addLayout(info_col, 1)
+
+        self.lbl_thumb = QLabel()
+        self.lbl_thumb.setFixedSize(88, 88)
+        self.lbl_thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_thumb.setStyleSheet(
+            "border: 1px solid rgba(128, 128, 128, 80); border-radius: 4px; background: #18181b;"
+        )
+        hdr_row.addWidget(self.lbl_thumb)
+        root.addLayout(hdr_row)
+
+        # 0. Export Mode section (Individual Tiles vs Single Image)
+        grp_mode = QGroupBox(tr("dialog.export_selected_tiles.export_mode"))
+        mode_layout = QHBoxLayout(grp_mode)
+        mode_layout.setSpacing(14)
+        self.export_mode_group = QButtonGroup(self)
+        self.radio_individual = QRadioButton(tr("dialog.export_selected_tiles.mode_individual"))
+        self.radio_individual.setToolTip(tr("dialog.export_selected_tiles.mode_individual_tooltip"))
+        self.radio_single_image = QRadioButton(tr("dialog.export_selected_tiles.mode_single_image"))
+        self.radio_single_image.setToolTip(tr("dialog.export_selected_tiles.mode_single_image_tooltip"))
+        self.export_mode_group.addButton(self.radio_individual)
+        self.export_mode_group.addButton(self.radio_single_image)
+        self.radio_individual.setChecked(True)
+        mode_layout.addWidget(self.radio_individual)
+        mode_layout.addWidget(self.radio_single_image)
+        mode_layout.addStretch()
+        self.radio_single_image.toggled.connect(self._on_export_mode_changed)
+        root.addWidget(grp_mode)
+
+        # 1. Layer mode section (Map export only)
+        self.grp_layers = QGroupBox(tr("dialog.export_selected_tiles.layer_mode"))
+        lay_layout = QVBoxLayout(self.grp_layers)
         lay_layout.setSpacing(6)
 
         self.layer_mode_group = QButtonGroup(self)
@@ -113,43 +214,53 @@ class ExportSelectedTilesDialog(QDialog):
         sel_row.addWidget(self.radio_selected_layer)
         self.combo_layer = QComboBox()
         self.combo_layer.setEnabled(False)
-        active_layer = self.project.get_active_layer()
-        active_idx = 0
-        for lyr in self.project.layers:
-            if getattr(lyr, "is_group", False):
-                continue
-            label = lyr.name
-            if not self.project.get_effective_visible(lyr):
-                label = f"{label} ({tr('dialog.export_selected_tiles.layer_hidden')})"
-            idx = self.combo_layer.count()
-            self.combo_layer.addItem(label, lyr.id)
-            if active_layer is not None and lyr.id == active_layer.id:
-                active_idx = idx
-        if self.combo_layer.count() > 0:
-            self.combo_layer.setCurrentIndex(active_idx)
+        if not self._is_tileset_mode and self.project is not None:
+            active_layer = self.project.get_active_layer()
+            active_idx = 0
+            for lyr in self.project.layers:
+                if getattr(lyr, "is_group", False):
+                    continue
+                label = lyr.name
+                if not self.project.get_effective_visible(lyr):
+                    label = f"{label} ({tr('dialog.export_selected_tiles.layer_hidden')})"
+                idx = self.combo_layer.count()
+                self.combo_layer.addItem(label, lyr.id)
+                if active_layer is not None and lyr.id == active_layer.id:
+                    active_idx = idx
+            if self.combo_layer.count() > 0:
+                self.combo_layer.setCurrentIndex(active_idx)
         sel_row.addWidget(self.combo_layer, 1)
         lay_layout.addLayout(sel_row)
 
         self.radio_selected_layer.toggled.connect(self.combo_layer.setEnabled)
-        root.addWidget(grp_layers)
+        self.radio_selected_layer.toggled.connect(self._refresh_thumbnail_preview)
+        self.combo_layer.currentIndexChanged.connect(self._refresh_thumbnail_preview)
+        self.grp_layers.setVisible(not self._is_tileset_mode)
+        root.addWidget(self.grp_layers)
 
         # 2. Destination & naming section
         grp_dest = QGroupBox(tr("dialog.export_selected_tiles.destination"))
         dest_layout = QVBoxLayout(grp_dest)
         dest_layout.setSpacing(8)
 
-        fmt_row = QHBoxLayout()
+        self.fmt_widget = QWidget()
+        fmt_row = QHBoxLayout(self.fmt_widget)
+        fmt_row.setContentsMargins(0, 0, 0, 0)
         fmt_row.setSpacing(12)
         self.output_fmt_group = QButtonGroup(self)
         self.radio_folder = QRadioButton(tr("dialog.export_selected_tiles.format_folder"))
         self.radio_zip = QRadioButton(tr("dialog.export_selected_tiles.format_zip"))
         self.output_fmt_group.addButton(self.radio_folder)
         self.output_fmt_group.addButton(self.radio_zip)
-        self.radio_folder.setChecked(True)
+        if self._is_tileset_mode:
+            self.radio_zip.setChecked(True)
+            self.radio_folder.setVisible(False)
+        else:
+            self.radio_folder.setChecked(True)
         fmt_row.addWidget(self.radio_folder)
         fmt_row.addWidget(self.radio_zip)
         fmt_row.addStretch()
-        dest_layout.addLayout(fmt_row)
+        dest_layout.addWidget(self.fmt_widget)
 
         path_row = QHBoxLayout()
         path_row.setSpacing(6)
@@ -163,7 +274,12 @@ class ExportSelectedTilesDialog(QDialog):
 
         form = QFormLayout()
         form.setSpacing(6)
-        self.edit_prefix = QLineEdit("tile")
+        default_prefix = (
+            sanitize_export_name(self.tileset_asset.name, fallback="tileset")
+            if self._is_tileset_mode and self.tileset_asset is not None
+            else "tile"
+        )
+        self.edit_prefix = QLineEdit(default_prefix)
         self.edit_prefix.textChanged.connect(self._update_preview_label)
         form.addRow(tr("dialog.export_selected_tiles.prefix"), self.edit_prefix)
 
@@ -194,7 +310,154 @@ class ExportSelectedTilesDialog(QDialog):
         btn_row.addWidget(self.btn_export)
         root.addLayout(btn_row)
 
+    def _restore_last_export_mode(self) -> None:
+        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        saved = str(settings.value(self._SETTINGS_MODE_KEY, EXPORT_MODE_INDIVIDUAL) or EXPORT_MODE_INDIVIDUAL)
+        if saved == EXPORT_MODE_SINGLE_IMAGE:
+            self.radio_single_image.setChecked(True)
+        else:
+            self.radio_individual.setChecked(True)
+
+    def _save_export_mode(self) -> None:
+        mode = EXPORT_MODE_SINGLE_IMAGE if self._is_single_image_mode() else EXPORT_MODE_INDIVIDUAL
+        QSettings("TileSetMapMaker", "TileSetMapMaker").setValue(self._SETTINGS_MODE_KEY, mode)
+
+    def _on_export_mode_changed(self, is_single: bool) -> None:
+        self._save_export_mode()
+        cur = self.edit_path.text().strip()
+        if cur:
+            prefix = sanitize_export_name(self.edit_prefix.text(), fallback="tile")
+            if is_single:
+                if os.path.isdir(cur):
+                    self.edit_path.setText(os.path.join(cur, f"{prefix}.png"))
+                elif cur.lower().endswith(".zip"):
+                    self.edit_path.setText(cur[:-4] + ".png")
+                elif not cur.lower().endswith(".png"):
+                    self.edit_path.setText(f"{cur}.png")
+            else:
+                if cur.lower().endswith(".png"):
+                    if self.radio_zip.isChecked():
+                        self.edit_path.setText(cur[:-4] + ".zip")
+                    else:
+                        self.edit_path.setText(os.path.dirname(cur))
+        self._update_mode_ui()
+
+    def _update_mode_ui(self) -> None:
+        is_single = self._is_single_image_mode()
+        self.fmt_widget.setVisible(not is_single)
+        self.chk_skip_empty.setVisible(not is_single)
+
+        tw, th = self._tile_dimensions()
+        cols_span, rows_span = self._selection_bounds()
+        out_w = cols_span * tw
+        out_h = rows_span * th
+        count = len(self.selected_cells)
+
+        if is_single:
+            self.lbl_summary.setText(
+                tr(
+                    "dialog.export_selected_tiles.summary_single",
+                    count=count,
+                    cols=cols_span,
+                    rows=rows_span,
+                )
+            )
+            self.lbl_dimensions.setText(
+                tr(
+                    "dialog.export_selected_tiles.dims_single",
+                    out_w=out_w,
+                    out_h=out_h,
+                    tw=tw,
+                    th=th,
+                )
+            )
+        else:
+            self.lbl_summary.setText(
+                tr(
+                    "dialog.export_selected_tiles.summary",
+                    count=count,
+                    width=tw,
+                    height=th,
+                )
+            )
+            self.lbl_dimensions.setText(
+                tr(
+                    "dialog.export_selected_tiles.dims_individual",
+                    files=count,
+                    tw=tw,
+                    th=th,
+                )
+            )
+        self._update_preview_label()
+
+    def _refresh_thumbnail_preview(self) -> None:
+        cols_span, rows_span = self._selection_bounds()
+        if not self.selected_cells or cols_span * rows_span > 256:
+            self.lbl_thumb.setPixmap(QPixmap())
+            return
+
+        src_pm: Optional[QPixmap] = None
+        try:
+            if self._is_tileset_mode and self.tileset_asset is not None:
+                if self.tileset_asset.file_path and os.path.isfile(self.tileset_asset.file_path):
+                    cfg = self.tileset_asset.tileset_config or TilesetConfig(self._tw, self._th)
+                    min_c = min(c for c, _ in self.selected_cells)
+                    min_r = min(r for _, r in self.selected_cells)
+                    with Image.open(self.tileset_asset.file_path) as raw:
+                        rgba = raw.convert("RGBA")
+                        out_w = cols_span * self._tw
+                        out_h = rows_span * self._th
+                        comp = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+                        iw, ih = rgba.size
+                        for c, r in self.selected_cells:
+                            sx, sy, sw, sh = cfg.get_tile_rect(c, r)
+                            if sx + sw <= iw and sy + sh <= ih:
+                                comp.paste(
+                                    rgba.crop((sx, sy, sx + sw, sy + sh)),
+                                    ((c - min_c) * self._tw, (r - min_r) * self._th),
+                                )
+                        raw_bytes = comp.tobytes("raw", "RGBA")
+                        qimg = QImage(
+                            raw_bytes, out_w, out_h, out_w * 4, QImage.Format.Format_RGBA8888
+                        ).copy()
+                        src_pm = QPixmap.fromImage(qimg)
+            elif self.project is not None and self.render_engine is not None:
+                layer_mode = "selected_layer" if self.radio_selected_layer.isChecked() else "all_visible"
+                layer_id = self.combo_layer.currentData() if layer_mode == "selected_layer" else None
+                qimg, *_ = render_map_selection_image(
+                    self.project,
+                    self.render_engine,
+                    self.selected_cells,
+                    layer_mode=layer_mode,
+                    layer_id=layer_id,
+                )
+                src_pm = QPixmap.fromImage(qimg)
+        except Exception:
+            src_pm = None
+
+        canvas = QPixmap(84, 84)
+        canvas.fill(QColor("#1e1e24"))
+        p = QPainter(canvas)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        for y in range(0, 84, 8):
+            for x in range(0, 84, 8):
+                if ((x // 8) + (y // 8)) % 2:
+                    p.fillRect(x, y, 8, 8, QColor("#2a2a33"))
+        if src_pm is not None and not src_pm.isNull():
+            scaled = src_pm.scaled(
+                80,
+                80,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.FastTransformation,
+            )
+            p.drawPixmap((84 - scaled.width()) // 2, (84 - scaled.height()) // 2, scaled)
+        p.end()
+        self.lbl_thumb.setPixmap(canvas)
+
     def _on_output_format_changed(self, is_zip: bool) -> None:
+        if self._is_single_image_mode():
+            return
         cur = self.edit_path.text().strip()
         if not cur:
             return
@@ -209,6 +472,9 @@ class ExportSelectedTilesDialog(QDialog):
 
     def _update_preview_label(self) -> None:
         prefix = sanitize_export_name(self.edit_prefix.text(), fallback="tile")
+        if self._is_single_image_mode():
+            self.lbl_filename_preview.setText(f"{prefix}.png")
+            return
         pad = max(3, len(str(max(1, len(self.selected_cells)))))
         ex1 = f"{prefix}_{1:0{pad}d}.png"
         ex2 = f"{prefix}_{2:0{pad}d}.png"
@@ -222,11 +488,37 @@ class ExportSelectedTilesDialog(QDialog):
         if start_dir and not os.path.isdir(start_dir):
             start_dir = os.path.dirname(start_dir)
         if not start_dir or not os.path.isdir(start_dir):
-            start_dir = os.path.expanduser("~")
+            if self._is_tileset_mode and self.tileset_asset and self.tileset_asset.file_path:
+                cand = os.path.dirname(self.tileset_asset.file_path)
+                start_dir = cand if os.path.isdir(cand) else os.path.expanduser("~")
+            else:
+                start_dir = os.path.expanduser("~")
 
-        if self.radio_zip.isChecked():
-            prefix = sanitize_export_name(self.edit_prefix.text(), fallback="tile")
-            default_zip = os.path.join(start_dir, f"{prefix}_tiles.zip")
+        prefix = sanitize_export_name(self.edit_prefix.text(), fallback="tile")
+        if self._is_single_image_mode():
+            default_png = os.path.join(
+                start_dir,
+                default_png_filename(prefix, selected_only=self.tileset_selected_only)
+                if self._is_tileset_mode
+                else f"{prefix}.png",
+            )
+            path, _ = QFileDialog.getSaveFileName(
+                self,
+                tr("dialog.export_selected_tiles.choose_png"),
+                default_png,
+                "PNG (*.png)",
+            )
+            if path:
+                if not path.lower().endswith(".png"):
+                    path += ".png"
+                self.edit_path.setText(path)
+        elif self.radio_zip.isChecked():
+            default_zip = os.path.join(
+                start_dir,
+                default_zip_filename(prefix, selected_only=self.tileset_selected_only)
+                if self._is_tileset_mode
+                else f"{prefix}_tiles.zip",
+            )
             path, _ = QFileDialog.getSaveFileName(
                 self,
                 tr("dialog.export_selected_tiles.choose_zip"),
@@ -262,18 +554,28 @@ class ExportSelectedTilesDialog(QDialog):
             if not out_path:
                 return
 
-        is_zip = self.radio_zip.isChecked()
-        output_format = "zip" if is_zip else "folder"
-        if is_zip and not out_path.lower().endswith(".zip"):
-            out_path += ".zip"
-
+        self._save_export_mode()
+        is_single = self._is_single_image_mode()
+        is_zip = (not is_single) and self.radio_zip.isChecked()
         prefix = sanitize_export_name(self.edit_prefix.text(), fallback="tile")
-        layer_mode = "selected_layer" if self.radio_selected_layer.isChecked() else "all_visible"
-        layer_id = self.combo_layer.currentData() if layer_mode == "selected_layer" else None
         include_empty = not self.chk_skip_empty.isChecked()
 
-        # Overwrite confirmation
-        if is_zip:
+        if is_single:
+            if not out_path.lower().endswith(".png"):
+                out_path += ".png"
+            if os.path.exists(out_path):
+                ans = QMessageBox.question(
+                    self,
+                    tr("dialog.export_selected_tiles.overwrite_title"),
+                    tr("dialog.export_selected_tiles.overwrite_png", path=os.path.basename(out_path)),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if ans != QMessageBox.StandardButton.Yes:
+                    return
+        elif is_zip:
+            if not out_path.lower().endswith(".zip"):
+                out_path += ".zip"
             if os.path.exists(out_path):
                 ans = QMessageBox.question(
                     self,
@@ -312,7 +614,7 @@ class ExportSelectedTilesDialog(QDialog):
 
         def _on_progress(done: int, total: int) -> None:
             if progress is not None:
-                progress.setMaximum(total)
+                progress.setMaximum(max(1, total))
                 progress.setValue(done)
                 QApplication.processEvents()
 
@@ -320,19 +622,45 @@ class ExportSelectedTilesDialog(QDialog):
             return progress is not None and progress.wasCanceled()
 
         try:
-            result = export_map_selected_tiles(
-                self.project,
-                self.render_engine,
-                self.selected_cells,
-                out_path,
-                output_format=output_format,
-                layer_mode=layer_mode,
-                layer_id=layer_id,
-                filename_prefix=prefix,
-                include_empty=include_empty,
-                progress_callback=_on_progress,
-                cancel_check=_is_cancelled,
-            )
+            if self._is_tileset_mode and self.tileset_asset is not None:
+                if is_single:
+                    result = export_tileset_single_image(
+                        source_path=self.tileset_asset.file_path,
+                        tileset_name=prefix,
+                        tileset_config=self.tileset_asset.tileset_config,
+                        output_png_path=out_path,
+                        selected_cells=self.selected_cells if self.tileset_selected_only else None,
+                        progress_callback=_on_progress,
+                        cancel_check=_is_cancelled,
+                    )
+                else:
+                    result = export_tileset_to_zip(
+                        source_path=self.tileset_asset.file_path,
+                        tileset_name=prefix,
+                        tileset_config=self.tileset_asset.tileset_config,
+                        output_zip_path=out_path,
+                        selected_cells=self.selected_cells if self.tileset_selected_only else None,
+                        include_empty=include_empty,
+                        progress_callback=_on_progress,
+                        cancel_check=_is_cancelled,
+                    )
+            else:
+                layer_mode = "selected_layer" if self.radio_selected_layer.isChecked() else "all_visible"
+                layer_id = self.combo_layer.currentData() if layer_mode == "selected_layer" else None
+                result = export_map_selected_tiles(
+                    self.project,
+                    self.render_engine,
+                    self.selected_cells,
+                    out_path,
+                    output_format="zip" if is_zip else "folder",
+                    export_mode=EXPORT_MODE_SINGLE_IMAGE if is_single else EXPORT_MODE_INDIVIDUAL,
+                    layer_mode=layer_mode,
+                    layer_id=layer_id,
+                    filename_prefix=prefix,
+                    include_empty=include_empty,
+                    progress_callback=_on_progress,
+                    cancel_check=_is_cancelled,
+                )
         except TilesetExportError as exc:
             if progress is not None:
                 progress.close()

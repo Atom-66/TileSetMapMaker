@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.2.0] - 2026-12-14
+
+### Nowości — Tryby eksportowania kafelków (`Oddzielne kafelki` / `Jeden obraz`)
+- **Eksport jako jeden połączony obraz PNG (`export_mode='single_image'`):**
+  - Rozbudowano wspólny eksporter kafelków (`tileset_exporter.py`: `export_map_selected_tiles`, `export_tileset_single_image`, `render_map_selection_image`) o wybór **Trybu eksportowania**: **Oddzielne kafelki** (dotychczasowy eksport do folderu lub ZIP) oraz **Jeden obraz** (jeden bezstratny plik PNG zachowujący oryginalne rozmieszczenie przestrzenne kafelków bez siatki, marginesów i odstępów).
+  - Obsługuje prostokątne kafelki, nieregularne zaznaczenia (niezaznaczone miejsca pozostają przezroczyste), eksport wybranej warstwy oraz wszystkich widocznych warstw połączonych, obroty/odbicia, lokalne modyfikacje `pixel_edits` oraz bieżącą klatkę animacji — bez renderowania całej mapy.
+- **Wspólne okno eksportowania dla mapy i Podglądu tilesetu (`ExportSelectedTilesDialog`):**
+  - Dodano wybór trybu (`Oddzielne kafelki` / `Jeden obraz`), automatycznie aktualizowane informacje o liczbie plików i wymiarach grafiki, kompaktowy podgląd eksportowanego obrazu, bezpośredni zapis pojedynczego pliku PNG (bez ZIP) oraz zapamiętywanie ostatnio wybranego trybu.
+  - Podpięto `ExportSelectedTilesDialog.for_tileset()` do eksportu z `Podglądu tilesetu` (w tym nowej akcji **Eksportuj zaznaczone kafelki...** w menu kontekstowym) oraz z `Biblioteki tilesetów`.
+
 ## [9.1.1] - 2026-12-13
 
 ### Poprawki błędów

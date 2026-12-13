@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.2.0] - 2026-12-14
+
+### New Features — Tile Export Modes (`Individual Tiles` / `Single Image`)
+- **Combined Single-Image PNG Export (`export_mode='single_image'`):**
+  - Extended the shared tile exporter (`tileset_exporter.py`: `export_map_selected_tiles`, `export_tileset_single_image`, `render_map_selection_image`) with an **Export Mode** selector offering both **Individual Tiles** (existing folder/ZIP behavior) and **Single Image** (one combined lossless RGBA PNG preserving exact spatial tile placement without grid, margins, or spacing).
+  - Supports rectangular tiles, irregular selections (unselected gaps remain 100% transparent), single-layer and composited all-visible-layers map exports, rotations/flips, non-destructive `pixel_edits`, and current animation frames — rendering only the selected region without rendering the full map.
+- **Unified Export Dialog Across Map & Tileset Preview (`ExportSelectedTilesDialog`):**
+  - Added **Export Mode** (`Individual Tiles` / `Single Image`), live output file count & pixel dimensions summary, compact checkerboard thumbnail preview, direct PNG save in `Single Image` mode (no ZIP required), and automatic persistence of the last chosen export mode.
+  - Wired `ExportSelectedTilesDialog.for_tileset()` into `Tileset Preview` (including a new right-click **Export Selected Tiles...** action) and `Tileset Library` export flows.
+
 ## [9.1.1] - 2026-12-13
 
 ### Bug fixes
