@@ -31,6 +31,7 @@ from PyQt6.QtWidgets import (
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
+    QSizePolicy,
 )
 
 from ..core.localization import get_localization, tr
@@ -48,6 +49,7 @@ from ..core.rpg_autotile import (
 from .dock_manager import configure_resizable_dialog
 from .icons import IconFactory
 from .theme_manager import get_theme_manager
+from .widgets.responsive_flow_layout import ResponsiveFlowLayout
 
 
 _ROLE_ITEM_TYPE = Qt.ItemDataRole.UserRole + 1  # "path" | "folder"
@@ -228,11 +230,13 @@ class PathsPanel(QWidget):
         root.setSpacing(5)
 
         # Row 1: Count + management toolbar
-        header = QHBoxLayout()
+        header = ResponsiveFlowLayout()
         header.setSpacing(3)
         self.lbl_title = QLabel(tr("paths_panel.title", count=0), self)
         self.lbl_title.setStyleSheet("font-weight: 600;")
-        header.addWidget(self.lbl_title, 1)
+        self.lbl_title.setMinimumWidth(0)
+        self.lbl_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        header.addWidget(self.lbl_title)
 
         self.btn_add = self._make_icon_btn("plus", tr("paths_panel.action.add"), self._on_add_clicked)
         self.btn_batch_import = self._make_icon_btn("import", tr("paths_panel.action.batch_import"), self._on_batch_import_clicked)
@@ -258,11 +262,15 @@ class PathsPanel(QWidget):
         self.edit_search = QLineEdit(self)
         self.edit_search.setClearButtonEnabled(True)
         self.edit_search.setPlaceholderText(tr("paths_panel.search_placeholder"))
+        self.edit_search.setMinimumWidth(0)
+        self.edit_search.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.edit_search.textChanged.connect(self.refresh)
         root.addWidget(self.edit_search)
 
         # Row 3: View toggle + Filter + Sort
-        controls = QHBoxLayout()
+        controls = ResponsiveFlowLayout()
         controls.setSpacing(3)
 
         self.btn_view_list = self._make_icon_btn(
@@ -276,13 +284,23 @@ class PathsPanel(QWidget):
 
         self.cmb_filter = QComboBox(self)
         self.cmb_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_filter.setMinimumWidth(0)
+        self.cmb_filter.setMinimumContentsLength(4)
+        self.cmb_filter.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.cmb_filter.currentIndexChanged.connect(self.refresh)
-        controls.addWidget(self.cmb_filter, 1)
+        controls.addWidget(self.cmb_filter)
 
         self.cmb_sort = QComboBox(self)
         self.cmb_sort.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_sort.setMinimumWidth(0)
+        self.cmb_sort.setMinimumContentsLength(4)
+        self.cmb_sort.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.cmb_sort.currentIndexChanged.connect(self.refresh)
-        controls.addWidget(self.cmb_sort, 1)
+        controls.addWidget(self.cmb_sort)
         root.addLayout(controls)
 
         self._populate_filter_combo()
@@ -295,6 +313,8 @@ class PathsPanel(QWidget):
         self.tree = QTreeWidget(self.stack)
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(16)
+        self.tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

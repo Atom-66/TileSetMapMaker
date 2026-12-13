@@ -72,10 +72,16 @@ from ..core.localization import init_localization, tr, retranslate_application
 LAYOUT_VERSION = 5
 
 
-def _scrollable_dock_content(widget: QWidget) -> QScrollArea:
+def _scrollable_dock_content(
+    widget: QWidget, *, horizontal_scroll: bool = True
+) -> QScrollArea:
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+    if not horizontal_scroll:
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        widget.setMinimumWidth(0)
+        widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
     scroll.setWidget(widget)
     return scroll
 
@@ -246,7 +252,11 @@ class MainWindow(QMainWindow):
         self.tileset_library_dock.setObjectName("TilesetLibraryDock")
         self.tileset_library_dock.setFeatures(dock_features)
         self.tileset_library_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
-        self.tileset_library_dock.setWidget(_scrollable_dock_content(self.tileset_palette.bottom_widget))
+        self.tileset_library_dock.setWidget(
+            _scrollable_dock_content(
+                self.tileset_palette.bottom_widget, horizontal_scroll=False
+            )
+        )
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tileset_library_dock)
 
         # 4b. Stamps Library Dock (tabbed next to Tileset Library by default — zero extra canvas space!)
@@ -262,7 +272,9 @@ class MainWindow(QMainWindow):
             get_project_tile_size=lambda: self.project.tile_size,
             parent=self.stamps_dock,
         )
-        self.stamps_dock.setWidget(_scrollable_dock_content(self.stamps_panel))
+        self.stamps_dock.setWidget(
+            _scrollable_dock_content(self.stamps_panel, horizontal_scroll=False)
+        )
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.stamps_dock)
 
         # 4c. Independent Paths Library Dock (tabbed alongside Tileset Library & Stamps by default)
@@ -292,7 +304,9 @@ class MainWindow(QMainWindow):
             if hasattr(self, "config_manager")
             else None
         )
-        self.paths_dock.setWidget(_scrollable_dock_content(self.paths_panel))
+        self.paths_dock.setWidget(
+            _scrollable_dock_content(self.paths_panel, horizontal_scroll=False)
+        )
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.paths_dock)
 
         # Wire StampTool multi-layer mapping resolver & Tileset Preview -> Create Stamp
@@ -311,7 +325,9 @@ class MainWindow(QMainWindow):
         self.layer_dock.setFeatures(dock_features)
         self.layer_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.layer_panel = LayerPanel(self.project, self.history_manager, self.layer_dock)
-        self.layer_dock.setWidget(_scrollable_dock_content(self.layer_panel))
+        self.layer_dock.setWidget(
+            _scrollable_dock_content(self.layer_panel, horizontal_scroll=False)
+        )
         self.right_dock = self.layer_dock  # Backward compatibility alias
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.layer_dock)
 
@@ -330,7 +346,9 @@ class MainWindow(QMainWindow):
         self.history_dock.setFeatures(dock_features)
         self.history_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.history_panel = HistoryPanel(self.history_manager, self.history_dock)
-        self.history_dock.setWidget(_scrollable_dock_content(self.history_panel))
+        self.history_dock.setWidget(
+            _scrollable_dock_content(self.history_panel, horizontal_scroll=False)
+        )
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.history_dock)
 
         # 8. Minimap Dock (TASK-505)

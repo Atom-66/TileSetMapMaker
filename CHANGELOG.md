@@ -4,6 +4,11 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [7.0.3] - 2026-12-13
+
+### Improvements
+- Made docked library controls responsive: action buttons and filters wrap at narrow widths, search fields use available space, and tileset/path/stamp lists no longer force horizontal scrolling. Applied the same layout behavior to Layers and kept the Tileset Preview's graphic scrolling intact.
+
 ## [7.0.2] - 2026-12-13
 
 ### Bug fixes

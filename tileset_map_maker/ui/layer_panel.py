@@ -5,7 +5,6 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QWidget,
     QVBoxLayout,
-    QHBoxLayout,
     QTreeWidget,
     QTreeWidgetItem,
     QLabel,
@@ -15,6 +14,7 @@ from PyQt6.QtWidgets import (
     QToolButton,
     QMenu,
     QComboBox,
+    QSizePolicy,
 )
 from PyQt6.QtGui import QIcon
 
@@ -29,6 +29,7 @@ from ..core.history import (
     LayerClearCommand,
 )
 from .icons import IconFactory
+from .widgets.responsive_flow_layout import ResponsiveFlowLayout
 
 
 class LayerTreeWidget(QTreeWidget):
@@ -94,24 +95,32 @@ class LayerPanel(QWidget):
         layout.setSpacing(6)
 
         # Header with Opacity Slider and Blend Mode
-        op_layout = QHBoxLayout()
+        op_layout = ResponsiveFlowLayout()
+        op_layout.setSpacing(3)
         lbl_op = QLabel(tr("layers.opacity_label"))
         lbl_op.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+        lbl_op.setMinimumWidth(0)
         op_layout.addWidget(lbl_op)
 
         self.slider_opacity = QSlider(Qt.Orientation.Horizontal)
         self.slider_opacity.setRange(0, 100)
         self.slider_opacity.setValue(100)
+        self.slider_opacity.setMinimumWidth(48)
+        self.slider_opacity.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.slider_opacity.valueChanged.connect(self._on_opacity_changed)
         op_layout.addWidget(self.slider_opacity)
 
         self.lbl_op_val = QLabel("100%")
         self.lbl_op_val.setStyleSheet("font-size: 11px; color: #a1a1aa; min-width: 35px;")
+        self.lbl_op_val.setMinimumWidth(35)
         op_layout.addWidget(self.lbl_op_val)
 
         # Blend Mode Dropdown (TASK-704)
         lbl_bm = QLabel(tr("layers.mode"))
         lbl_bm.setStyleSheet("font-size: 11px; color: #a1a1aa; margin-left: 4px;")
+        lbl_bm.setMinimumWidth(0)
         op_layout.addWidget(lbl_bm)
 
         self.combo_blend = QComboBox(self)
@@ -120,6 +129,14 @@ class LayerPanel(QWidget):
         self.combo_blend.addItem(tr("layers.screen"), "screen")
         self.combo_blend.addItem(tr("layers.overlay"), "overlay")
         self.combo_blend.addItem(tr("layers.additive"), "add")
+        self.combo_blend.setMinimumWidth(0)
+        self.combo_blend.setMinimumContentsLength(5)
+        self.combo_blend.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.combo_blend.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.combo_blend.setStyleSheet("""
             QComboBox {
                 background: #27272a;
@@ -160,6 +177,10 @@ class LayerPanel(QWidget):
             self.tree_widget.setColumnWidth(col, 26)
         self.tree_widget.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree_widget.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.tree_widget.setMinimumWidth(0)
+        self.tree_widget.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
 
         self.tree_widget.itemClicked.connect(self._on_item_clicked)
         self.tree_widget.itemDoubleClicked.connect(self._on_item_double_clicked)
@@ -169,7 +190,7 @@ class LayerPanel(QWidget):
         layout.addWidget(self.tree_widget)
 
         # Action Buttons Toolbar
-        btn_layout = QHBoxLayout()
+        btn_layout = ResponsiveFlowLayout()
         btn_layout.setContentsMargins(0, 0, 0, 0)
         btn_layout.setSpacing(3)
 
@@ -239,13 +260,14 @@ class LayerPanel(QWidget):
         btn_down.setToolTip(tr("layers.down_tooltip"))
         btn_down.setStyleSheet(btn_style)
         btn_down.clicked.connect(self._move_down)
+        for button in (btn_add, btn_add_grp, btn_dup, btn_del, btn_clear, btn_up, btn_down):
+            button.setFixedSize(28, 28)
 
         btn_layout.addWidget(btn_add)
         btn_layout.addWidget(btn_add_grp)
         btn_layout.addWidget(btn_dup)
         btn_layout.addWidget(btn_del)
         btn_layout.addWidget(btn_clear)
-        btn_layout.addStretch()
         btn_layout.addWidget(btn_up)
         btn_layout.addWidget(btn_down)
 

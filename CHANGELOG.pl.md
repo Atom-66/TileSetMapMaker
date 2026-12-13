@@ -4,6 +4,11 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [7.0.3] - 2026-12-13
+
+### Ulepszenia
+- Dostosowano kontrolki dokowalnych bibliotek do szerokości panelu: przyciski i filtry zawijają się w węższych panelach, wyszukiwarki wykorzystują dostępne miejsce, a listy tilesetów, ścieżek i stempli nie wymuszają przewijania poziomego. Ten sam układ zastosowano w panelu Warstwy, zachowując przewijanie grafiki w Podglądzie tilesetu.
+
 ## [7.0.2] - 2026-12-13
 
 ### Poprawki błędów

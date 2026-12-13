@@ -82,6 +82,8 @@ class HistoryPanel(QWidget):
         layout.addLayout(header)
 
         self.list_history = QListWidget(self)
+        self.list_history.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list_history.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.list_history.itemDoubleClicked.connect(self._on_item_double_clicked)
         layout.addWidget(self.list_history)
 

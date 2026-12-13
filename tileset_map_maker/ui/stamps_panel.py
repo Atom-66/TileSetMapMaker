@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
     QToolButton,
     QVBoxLayout,
     QWidget,
+    QSizePolicy,
 )
 
 from ..core.localization import get_localization, tr
@@ -30,6 +31,7 @@ from ..core.stamp_manager import StampManager
 from ..models.stamp import StampPreset
 from .dialogs.stamp_dialogs import MissingTilesetRemapDialog, StampEditorDialog
 from .icons import IconFactory
+from .widgets.responsive_flow_layout import ResponsiveFlowLayout
 
 
 class StampsLibraryPanel(QWidget):
@@ -79,11 +81,13 @@ class StampsLibraryPanel(QWidget):
         root.setSpacing(5)
 
         # Row 1: Title + quick action icon buttons
-        header = QHBoxLayout()
+        header = ResponsiveFlowLayout()
         header.setSpacing(3)
         self.lbl_title = QLabel(tr("stamp.library.title", count=0), self)
         self.lbl_title.setStyleSheet("font-weight: 600;")
-        header.addWidget(self.lbl_title, 1)
+        self.lbl_title.setMinimumWidth(0)
+        self.lbl_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        header.addWidget(self.lbl_title)
 
         self.btn_new_folder = self._make_icon_btn("folder", tr("stamp.action.new_folder"), self._create_folder)
         self.btn_import = self._make_icon_btn("import", tr("stamp.action.import"), self._import_stamps)
@@ -97,11 +101,15 @@ class StampsLibraryPanel(QWidget):
         self.edit_search = QLineEdit(self)
         self.edit_search.setClearButtonEnabled(True)
         self.edit_search.setPlaceholderText(tr("stamp.search.placeholder"))
+        self.edit_search.setMinimumWidth(0)
+        self.edit_search.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.edit_search.textChanged.connect(self.refresh)
         root.addWidget(self.edit_search)
 
         # Row 3: View mode toggle + Filter + Sort
-        controls = QHBoxLayout()
+        controls = ResponsiveFlowLayout()
         controls.setSpacing(3)
 
         self.btn_view_grid = self._make_icon_btn("grid", tr("stamp.view.grid"), lambda: self.set_view_mode("grid"), checkable=True)
@@ -114,15 +122,25 @@ class StampsLibraryPanel(QWidget):
 
         self.cmb_filter = QComboBox(self)
         self.cmb_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_filter.setMinimumWidth(0)
+        self.cmb_filter.setMinimumContentsLength(4)
+        self.cmb_filter.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self._populate_filter_combo()
         self.cmb_filter.currentIndexChanged.connect(self.refresh)
-        controls.addWidget(self.cmb_filter, 1)
+        controls.addWidget(self.cmb_filter)
 
         self.cmb_sort = QComboBox(self)
         self.cmb_sort.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_sort.setMinimumWidth(0)
+        self.cmb_sort.setMinimumContentsLength(4)
+        self.cmb_sort.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self._populate_sort_combo()
         self.cmb_sort.currentIndexChanged.connect(self.refresh)
-        controls.addWidget(self.cmb_sort, 1)
+        controls.addWidget(self.cmb_sort)
         root.addLayout(controls)
 
         # Row 4: Folder selector + thumbnail size slider
@@ -130,6 +148,11 @@ class StampsLibraryPanel(QWidget):
         folder_row.setSpacing(4)
         self.cmb_folder = QComboBox(self)
         self.cmb_folder.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_folder.setMinimumWidth(0)
+        self.cmb_folder.setMinimumContentsLength(4)
+        self.cmb_folder.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.cmb_folder.currentIndexChanged.connect(self.refresh)
         folder_row.addWidget(self.cmb_folder, 1)
 
@@ -148,6 +171,12 @@ class StampsLibraryPanel(QWidget):
         self.list_stamps.setResizeMode(QListView.ResizeMode.Adjust)
         self.list_stamps.setWordWrap(True)
         self.list_stamps.setUniformItemSizes(False)
+        self.list_stamps.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list_stamps.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.list_stamps.setMinimumWidth(0)
+        self.list_stamps.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
         self.list_stamps.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list_stamps.customContextMenuRequested.connect(self._show_context_menu)
         self.list_stamps.itemClicked.connect(self._on_item_clicked)

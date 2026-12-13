@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QDoubleSpinBox,
     QToolButton,
     QApplication,
+    QSizePolicy,
 )
 from PyQt6.QtCore import pyqtSignal
 from ..models.project import Project
@@ -150,8 +151,13 @@ class PropertiesPanel(QWidget):
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         container = QWidget()
+        container.setMinimumWidth(0)
+        container.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.MinimumExpanding
+        )
         c_layout = QVBoxLayout(container)
         c_layout.setContentsMargins(0, 0, 0, 0)
         c_layout.setSpacing(8)
@@ -167,6 +173,7 @@ class PropertiesPanel(QWidget):
         self.lbl_layers_cnt = QLabel()
         for lbl in (self.lbl_map_name, self.lbl_map_dim, self.lbl_tile_dim, self.lbl_layers_cnt):
             lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            lbl.setWordWrap(True)
         self.form_map.addRow(tr("properties.name"), self.lbl_map_name)
         self.form_map.addRow(tr("properties.map_dimensions"), self.lbl_map_dim)
         self.form_map.addRow(tr("properties.tile_size"), self.lbl_tile_dim)
@@ -183,6 +190,7 @@ class PropertiesPanel(QWidget):
         self.lbl_layer_opacity = QLabel()
         for lbl in (self.lbl_layer_name, self.lbl_layer_status, self.lbl_layer_opacity):
             lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            lbl.setWordWrap(True)
         self.form_layer.addRow(tr("properties.name"), self.lbl_layer_name)
         self.form_layer.addRow(tr("properties.status"), self.lbl_layer_status)
         self.form_layer.addRow(tr("properties.opacity"), self.lbl_layer_opacity)
@@ -218,10 +226,14 @@ class PropertiesPanel(QWidget):
         self.form_sel.addRow(tr("properties.source_size"), self.lbl_sel_size)
         self.txt_object_type = QLineEdit()
         self.txt_interaction = QLineEdit()
+        self.txt_object_type.setMinimumWidth(0)
+        self.txt_interaction.setMinimumWidth(0)
         self.spin_interaction_radius = QDoubleSpinBox()
+        self.spin_interaction_radius.setMinimumWidth(0)
         self.spin_interaction_radius.setRange(0.0, 10000.0)
         self.spin_interaction_radius.setSuffix(" px")
         self.txt_object_properties = QLineEdit()
+        self.txt_object_properties.setMinimumWidth(0)
         self.txt_object_properties.setPlaceholderText(
             "hp=100:integer, name=Goblin:string"
         )

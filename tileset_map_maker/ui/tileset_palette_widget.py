@@ -35,6 +35,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QApplication,
     QProgressDialog,
+    QSizePolicy,
 )
 from PyQt6.QtGui import (
     QAction,
@@ -68,6 +69,7 @@ from .styles import get_canvas_theme_colors
 from .tileset_slicer_dialog import TilesetSlicerDialog
 from .dialogs.tileset_import_dialog import TilesetImportDialog
 from .widgets.switch_toggle import SwitchToggle
+from .widgets.responsive_flow_layout import ResponsiveFlowLayout
 from .icons import IconFactory
 from ..core.localization import tr, get_localization
 
@@ -761,6 +763,11 @@ class TilesetTreeWidget(QTreeWidget):
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self._drag_items: List[Tuple[str, str]] = []
         self.setStyleSheet("""
             QTreeWidget {
@@ -1182,13 +1189,17 @@ class TilesetPaletteWidget(QWidget):
         top_layout.setSpacing(4)
 
         # Header: Active tileset title & Quick Action buttons (NO TABS!)
-        top_header = QHBoxLayout()
+        top_header = ResponsiveFlowLayout()
         top_header.setContentsMargins(2, 2, 2, 2)
         top_header.setSpacing(4)
 
         self.lbl_active_title = ElidedLabel(tr("palette.preview_empty"))
+        self.lbl_active_title.setMinimumWidth(0)
+        self.lbl_active_title.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
         self.lbl_active_title.setStyleSheet("color: #93c5fd; font-size: 11px; font-weight: bold;")
-        top_header.addWidget(self.lbl_active_title, 1)
+        top_header.addWidget(self.lbl_active_title)
 
         self.btn_config = QToolButton(self.top_widget)
         self.btn_config.setIcon(IconFactory.get_icon("settings", 16))
@@ -1259,7 +1270,7 @@ class TilesetPaletteWidget(QWidget):
         top_layout.addWidget(self.canvas, 1)
 
         # Bottom Info Bar inside top preview section
-        info_layout = QHBoxLayout()
+        info_layout = ResponsiveFlowLayout()
         info_layout.setContentsMargins(2, 2, 2, 2)
         info_layout.setSpacing(6)
 
@@ -1278,8 +1289,12 @@ class TilesetPaletteWidget(QWidget):
         info_layout.addWidget(self.preview_thumb)
 
         self.lbl_info = ElidedLabel(tr("palette.no_selection"))
+        self.lbl_info.setMinimumWidth(0)
+        self.lbl_info.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
         self.lbl_info.setStyleSheet("color: #a1a1aa; font-size: 11px;")
-        info_layout.addWidget(self.lbl_info, 1)
+        info_layout.addWidget(self.lbl_info)
 
         # Zoom Controls
         self.btn_zoom_out = QToolButton(self.top_widget)
@@ -1328,7 +1343,7 @@ class TilesetPaletteWidget(QWidget):
         bottom_layout.setSpacing(4)
 
         # Header for the library section
-        lib_header = QHBoxLayout()
+        lib_header = ResponsiveFlowLayout()
         lib_header.setContentsMargins(2, 2, 2, 2)
         lib_header.setSpacing(3)
 
@@ -1340,7 +1355,6 @@ class TilesetPaletteWidget(QWidget):
         )
         self.lbl_list_title.setStyleSheet("color: #e4e4e7; font-size: 11px; font-weight: 600;")
         lib_header.addWidget(self.lbl_list_title)
-        lib_header.addStretch(1)
 
         # Action buttons for library management - uniform 26x26 icon-only buttons
         self.btn_add_files = QToolButton(self.bottom_widget)
@@ -1395,6 +1409,10 @@ class TilesetPaletteWidget(QWidget):
         self.txt_library_search = QLineEdit(self.bottom_widget)
         self.txt_library_search.setPlaceholderText(tr("palette.search_placeholder"))
         self.txt_library_search.setClearButtonEnabled(True)
+        self.txt_library_search.setMinimumWidth(0)
+        self.txt_library_search.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.library_search_timer = QTimer(self)
         self.library_search_timer.setSingleShot(True)
         self.library_search_timer.setInterval(120)
@@ -1416,7 +1434,7 @@ class TilesetPaletteWidget(QWidget):
         self._grid_thumb_cache: Dict[Tuple[str, int], QIcon] = {}
         self._load_library_prefs()
 
-        lib_ctrl = QHBoxLayout()
+        lib_ctrl = ResponsiveFlowLayout()
         lib_ctrl.setContentsMargins(0, 0, 0, 0)
         lib_ctrl.setSpacing(3)
 
@@ -1447,6 +1465,14 @@ class TilesetPaletteWidget(QWidget):
 
         self.combo_lib_sort = QComboBox(self.bottom_widget)
         self.combo_lib_sort.setFixedHeight(22)
+        self.combo_lib_sort.setMinimumWidth(0)
+        self.combo_lib_sort.setMinimumContentsLength(4)
+        self.combo_lib_sort.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.combo_lib_sort.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         for label_key, sort_id in (
             ("palette.sort_name", "name"),
             ("palette.sort_tile_size", "tile_size"),
@@ -1454,10 +1480,18 @@ class TilesetPaletteWidget(QWidget):
         ):
             self.combo_lib_sort.addItem(tr(label_key), sort_id)
         self.combo_lib_sort.currentIndexChanged.connect(self._on_library_sort_changed)
-        lib_ctrl.addWidget(self.combo_lib_sort, 1)
+        lib_ctrl.addWidget(self.combo_lib_sort)
 
         self.combo_lib_filter = QComboBox(self.bottom_widget)
         self.combo_lib_filter.setFixedHeight(22)
+        self.combo_lib_filter.setMinimumWidth(0)
+        self.combo_lib_filter.setMinimumContentsLength(4)
+        self.combo_lib_filter.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.combo_lib_filter.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         for label_key, filter_id in (
             ("palette.filter_all", "all"),
             ("palette.filter_favorites", "favorites"),
@@ -1465,12 +1499,13 @@ class TilesetPaletteWidget(QWidget):
         ):
             self.combo_lib_filter.addItem(tr(label_key), filter_id)
         self.combo_lib_filter.currentIndexChanged.connect(self._on_library_filter_mode_changed)
-        lib_ctrl.addWidget(self.combo_lib_filter, 1)
+        lib_ctrl.addWidget(self.combo_lib_filter)
 
         self.slider_thumb_size = QSlider(Qt.Orientation.Horizontal, self.bottom_widget)
         self.slider_thumb_size.setRange(36, 96)
         self.slider_thumb_size.setValue(56)
         self.slider_thumb_size.setFixedWidth(48)
+        self.slider_thumb_size.setMinimumWidth(48)
         self.slider_thumb_size.setToolTip(tr("palette.thumb_size_tooltip"))
         self.slider_thumb_size.setVisible(False)
         self.slider_thumb_size.valueChanged.connect(self._on_thumb_size_changed)
@@ -1498,6 +1533,12 @@ class TilesetPaletteWidget(QWidget):
         self.grid_list.setWordWrap(True)
         self.grid_list.setSpacing(6)
         self.grid_list.setIconSize(QSize(56, 56))
+        self.grid_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.grid_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.grid_list.setMinimumWidth(0)
+        self.grid_list.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
         self.grid_list.setVisible(False)
         self.grid_list.itemClicked.connect(self._on_grid_item_clicked)
         self.grid_list.itemDoubleClicked.connect(lambda _it: self._open_slicer_dialog())
