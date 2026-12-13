@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [8.0.2] - 2026-12-13
+
+### Poprawki błędów
+- **Naprawa ściśniętej / pustej kontrolki `Brush Size` na Windowsie (wspólny styl `QSpinBox` / `QDoubleSpinBox`):**
+  - Dodano centralne reguły QSS `::up-button`, `::down-button`, `::up-arrow` i `::down-arrow` dla wszystkich `QSpinBox` i `QDoubleSpinBox` w `ThemeManager`, dzięki czemu Windows 11 (`QWindows11Style`) renderuje wyraźne, ułożone pionowo przyciski strzałek zamiast pustych sąsiadujących pól zajmujących ~40 px szerokości.
+  - Zastąpiono sztywne `setFixedWidth(44)` w `BrushOptionsBar.spin_size` (oraz sztywne szerokości pól numerycznych w `PathGeneratorDialog` i `TileRandomizerDialog`) dynamicznymi wymiarami minimalnymi opartymi o `QFontMetrics` i DPI, zapewniając pełną czytelność wartości przy skalowaniu 100%–200% i wszystkich rozmiarach czcionki.
+
 ## [8.0.1] - 2026-12-13
 
 ### Poprawki błędów

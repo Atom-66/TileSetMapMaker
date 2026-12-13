@@ -497,6 +497,10 @@ class MainWindow(QMainWindow):
             current_sz = bs.eraser_size if tool_key == "eraser" else bs.size
             spin_sz.setValue(max(1, min(16, int(current_sz))))
             spin_sz.setSuffix("×")
+            spin_sz.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            fm = spin_sz.fontMetrics()
+            spin_sz.setMinimumWidth(max(68, fm.horizontalAdvance("16×") + 38))
+            spin_sz.setMinimumHeight(max(26, fm.height() + 8))
             spin_sz.setToolTip(tr("brush.size"))
 
             def _on_size_changed(val: int, is_eraser: bool = (tool_key == "eraser")) -> None:

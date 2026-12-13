@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QFrame,
+    QSizePolicy,
 )
 from ..models.brush_preset import BrushSettings, can_rotate_selection_90
 from ..models.asset import SelectedSubTile
@@ -117,9 +118,9 @@ class BrushOptionsBar(QWidget):
         self.spin_size = QSpinBox()
         self.spin_size.setRange(1, 10)
         self.spin_size.setValue(self.settings.size)
-        self.spin_size.setFixedWidth(44)
-        self.spin_size.setFixedHeight(26)
-        self.spin_size.setStyleSheet(self._input_style())
+        self.spin_size.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.spin_size.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self._update_spin_size_metrics()
         self.spin_size.setToolTip(tr("brush.size_tooltip"))
         self.spin_size.valueChanged.connect(self._on_size_changed)
         lay_size.addWidget(self.spin_size)
@@ -367,6 +368,22 @@ class BrushOptionsBar(QWidget):
                 border: 1px solid #3b82f6;
             }
         """
+
+    def _update_spin_size_metrics(self) -> None:
+        """Computes DPI- and font-metric-aware minimum dimensions for Brush/Eraser Size."""
+        if not hasattr(self, "spin_size"):
+            return
+        fm = self.spin_size.fontMetrics()
+        min_w = max(62, fm.horizontalAdvance("100") + 36)
+        min_h = max(26, fm.height() + 8)
+        self.spin_size.setMinimumWidth(min_w)
+        self.spin_size.setMinimumHeight(min_h)
+
+    def changeEvent(self, event) -> None:
+        from PyQt6.QtCore import QEvent
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange, QEvent.Type.ApplicationFontChange):
+            self._update_spin_size_metrics()
+        super().changeEvent(event)
 
     def _on_size_changed(self, val: int) -> None:
         if getattr(self, "active_tool_name", "brush") == "eraser":

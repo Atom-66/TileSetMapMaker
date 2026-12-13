@@ -295,7 +295,7 @@ class TileRandomizerDialog(QDialog):
             spin_weight.setRange(0.1, 1000.0)
             spin_weight.setDecimals(1)
             spin_weight.setValue(var.weight)
-            spin_weight.setFixedWidth(75)
+            spin_weight.setMinimumWidth(80)
             spin_weight.valueChanged.connect(lambda val, v=var: self._on_weight_changed(v, val))
             self.table.setCellWidget(row_idx, 2, spin_weight)
 

@@ -4,6 +4,13 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [8.0.2] - 2026-12-13
+
+### Bug fixes
+- **Fixed Crushed / Blank `Brush Size` SpinBox on Windows (`QSpinBox` / `QDoubleSpinBox` Cross-Platform Styling):**
+  - Added unified `QSpinBox` and `QDoubleSpinBox` `::up-button`, `::down-button`, `::up-arrow`, and `::down-arrow` QSS rules in `ThemeManager` so Windows 11 (`QWindows11Style`) renders crisp stacked vertical step buttons with high-contrast arrows instead of blank side-by-side beveled boxes that consumed ~40 px of width.
+  - Replaced the hardcoded `setFixedWidth(44)` on `BrushOptionsBar.spin_size` (and fixed widths on spinboxes in `PathGeneratorDialog` and `TileRandomizerDialog`) with font-metric- and DPI-aware `setMinimumWidth()` / `setMinimumHeight()` sizing that scales cleanly across 100%–200% DPI and all font sizes without ever clipping the value.
+
 ## [8.0.1] - 2026-12-13
 
 ### Bug fixes

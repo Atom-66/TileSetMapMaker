@@ -1061,7 +1061,7 @@ class PathGeneratorDialog(QDialog):
         self.spin_path_width = QSpinBox(left_container)
         self.spin_path_width.setRange(1, 5)
         self.spin_path_width.setValue(1)
-        self.spin_path_width.setFixedWidth(96)
+        self.spin_path_width.setMinimumWidth(96)
         self.spin_path_width.setSuffix(tr("path_gen.tiles_suffix"))
         self.spin_path_width.valueChanged.connect(self._regenerate_autotile)
         self._add_form_row(core_form, "path_gen.width_label", self.spin_path_width)
@@ -1423,7 +1423,7 @@ class PathGeneratorDialog(QDialog):
         self.spin_variant_prio.setRange(1, 999)
         self.spin_variant_prio.setValue(10)
         self.spin_variant_prio.setPrefix("P: ")
-        self.spin_variant_prio.setFixedWidth(74)
+        self.spin_variant_prio.setMinimumWidth(78)
         insp_row1.addWidget(self.spin_variant_prio)
 
         self.spin_variant_weight = QDoubleSpinBox(self.sec_variants.content)
@@ -1431,7 +1431,7 @@ class PathGeneratorDialog(QDialog):
         self.spin_variant_weight.setSingleStep(0.5)
         self.spin_variant_weight.setValue(1.0)
         self.spin_variant_weight.setPrefix("W: ")
-        self.spin_variant_weight.setFixedWidth(82)
+        self.spin_variant_weight.setMinimumWidth(86)
         insp_row1.addWidget(self.spin_variant_weight)
         self.sec_variants.content_layout.addLayout(insp_row1)
 

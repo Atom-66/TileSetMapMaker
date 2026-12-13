@@ -1141,6 +1141,10 @@ QDockWidget::close-button:pressed, QDockWidget::float-button:pressed {{
     font-size: {small_px}px;
 }}
 
+#ContextToolBar QSpinBox {{
+    padding-right: 22px;
+}}
+
 #ContextToolBar QComboBox:hover,
 #ContextToolBar QSpinBox:hover {{
     border-color: {t["accent"]};
@@ -1310,6 +1314,64 @@ QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus,
 QTextEdit:focus, QPlainTextEdit:focus {{
     border: 1px solid {t["accent"]};
     background-color: {t["input_focus_bg"]};
+}}
+
+/* Unified cross-platform QSpinBox / QDoubleSpinBox step buttons (Windows 11 + Linux) */
+QSpinBox, QDoubleSpinBox {{
+    padding: 2px 22px 2px 6px;
+}}
+
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 18px;
+    border-left: 1px solid {btn_border};
+    border-bottom: 1px solid {btn_border};
+    border-top-right-radius: 3px;
+    background-color: {t["button_bg"]};
+}}
+
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 18px;
+    border-left: 1px solid {btn_border};
+    border-bottom-right-radius: 3px;
+    background-color: {t["button_bg"]};
+}}
+
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+    background-color: {t["button_hover_bg"]};
+}}
+
+QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed,
+QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {{
+    background-color: {t["accent"]};
+}}
+
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    width: 0px;
+    height: 0px;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-bottom: 5px solid {t["text_primary"]};
+}}
+
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    width: 0px;
+    height: 0px;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid {t["text_primary"]};
+}}
+
+QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled {{
+    border-bottom-color: {t["text_disabled"]};
+}}
+
+QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled {{
+    border-top-color: {t["text_disabled"]};
 }}
 
 QComboBox QAbstractItemView {{
