@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [8.0.1] - 2026-12-13
+
+### Bug fixes
+- **Hardened Windows Multi-Monitor Window, Dock & Modal Dialog Visibility Guards:**
+  - Added `DockManager.ensure_main_window_visible()` on startup, profile reload, and screen topology changes so `MainWindow` can never restore off-screen after a secondary monitor is disconnected or DPI changes.
+  - Added a lightweight `QDialog` `Show` visibility guard (`DockManager.ensure_dialog_visible()`) preventing any modal or non-modal dialog (including dialogs opened from floating panels or restored from stale geometry) from appearing invisible off-screen and blocking the application.
+  - Handled `Show`, `Hide`, and `Close` on floating `QDockWidget`s and `WindowStateChange` on `MainWindow` so re-opened floating panels are always clamped onto an active monitor (with 32 px top title-bar clearance for Win32 frames), un-minimized on taskbar restore, and never leave stale mouse/keyboard grabs behind when hidden or closed.
+  - Extended `Export Diagnostics` (`multi_monitor_workspace_diagnostics`) with `os_platform`, `input_state` (mouse/keyboard grabbers, active modal/popup widgets), `open_dialogs`, `safety_interventions`, and per-dock `minimized`/`window_modality`/`frame_geometry`/`reachable` telemetry.
+
 ## [8.0.0] - 2026-12-13
 
 ### Major New Features

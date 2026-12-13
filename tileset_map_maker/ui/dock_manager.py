@@ -285,9 +285,9 @@ def compute_clamped_floating_rect(
     w = rect.width() if rect.width() >= min_w else max(min_w, 280)
     h = rect.height() if rect.height() >= min_h else max(min_h, 320)
 
-    # Clamp dimensions so the window fits inside the target screen
+    # Clamp dimensions so the window fits inside the target screen (leaving space for native title bar)
     max_w = max(MIN_FLOATING_W, target_screen.width() - 24)
-    max_h = max(MIN_FLOATING_H, target_screen.height() - 24)
+    max_h = max(MIN_FLOATING_H, target_screen.height() - 44)
     w = min(w, max_w)
     h = min(h, max_h)
 
@@ -297,8 +297,10 @@ def compute_clamped_floating_rect(
         return candidate
 
     # Clamp position into target_screen while preserving relative intent
-    x = max(target_screen.left() + 12, min(rect.left(), target_screen.right() - w - 12))
-    y = max(target_screen.top() + 12, min(rect.top(), target_screen.bottom() - h - 12))
+    # Keep at least 32px top clearance so Win32 native title bar is always grabbable
+    top_margin = 32 if target_screen.height() > h + 44 else 12
+    x = max(target_screen.left() + 12, min(rect.left(), max(target_screen.left() + 12, target_screen.right() - w - 12)))
+    y = max(target_screen.top() + top_margin, min(rect.top(), max(target_screen.top() + top_margin, target_screen.bottom() - h - 12)))
     return QRect(x, y, w, h)
 
 
@@ -333,13 +335,18 @@ class DockManager(QObject):
         self._connected_screens: set[int] = set()
         self._restore_trace: List[Dict[str, Any]] = []
         self._dock_restore_telemetry: Dict[str, Dict[str, Any]] = {}
+        self._safety_interventions: List[Dict[str, Any]] = []
+        self._mw_was_minimized: bool = False
 
         self._drag_finish_timer = QTimer(self)
         self._drag_finish_timer.setInterval(50)
         self._drag_finish_timer.timeout.connect(self._poll_pending_visibility_check)
 
+        self.main_window.installEventFilter(self)
+
         app = QGuiApplication.instance()
         if app is not None:
+            app.installEventFilter(self)
             app.screenAdded.connect(self._on_screens_changed)
             app.screenRemoved.connect(self._on_screens_changed)
             for scr in app.screens():
@@ -426,6 +433,7 @@ class DockManager(QObject):
         for key in restored_keys:
             self._preferred_disconnected_state.pop(key, None)
 
+        self.ensure_main_window_visible()
         self.ensure_all_floating_docks_visible()
 
     def register_dock(self, dock: QDockWidget) -> None:
@@ -547,11 +555,163 @@ class DockManager(QObject):
         if QWidget.mouseGrabber() is dock:
             dock.releaseMouse()
 
+    def _record_safety_intervention(self, kind: str, target: str, detail: str = "") -> None:
+        self._safety_interventions.append({"kind": kind, "target": target, "detail": detail})
+        if len(self._safety_interventions) > 64:
+            self._safety_interventions = self._safety_interventions[-64:]
+
+    @staticmethod
+    def _release_grabs_owned_by(widget: QWidget) -> bool:
+        """Releases any stale mouse or keyboard grab held by `widget` or its descendants."""
+        released = False
+        try:
+            mg = QWidget.mouseGrabber()
+            if mg is not None and (mg is widget or widget.isAncestorOf(mg)):
+                mg.releaseMouse()
+                released = True
+            kg = QWidget.keyboardGrabber()
+            if kg is not None and (kg is widget or widget.isAncestorOf(kg)):
+                kg.releaseKeyboard()
+                released = True
+        except Exception:
+            pass
+        return released
+
+    def ensure_main_window_visible(self) -> bool:
+        """
+        Validates that MainWindow is reachable on an active monitor (accounting for
+        taskbars, negative coordinates, and DPI changes) without touching valid
+        multi-monitor placements. Returns True if adjusted.
+        """
+        mw = self.main_window
+        if mw.isMinimized() or is_wayland_platform():
+            return False
+        screens_info = get_available_screen_rects()
+        screen_rects = [r for _, r in screens_info]
+        if not screen_rects:
+            return False
+        geom = QRect(mw.frameGeometry() if mw.isVisible() else mw.geometry())
+        if geom.width() < 200 or geom.height() < 150 or not is_rect_reachable_on_screens(geom, screen_rects):
+            clamped = compute_clamped_floating_rect(
+                QRect(mw.geometry()),
+                screen_rects,
+                preferred_screen_rect=self._main_window_screen_rect(),
+                min_size=mw.minimumSize(),
+            )
+            mw.setGeometry(clamped)
+            self._record_safety_intervention(
+                "clamp_main_window",
+                mw.objectName() or "MainWindow",
+                f"from={geom.getRect()} to={clamped.getRect()}",
+            )
+            return True
+        return False
+
+    def ensure_dialog_visible(self, dialog: QDialog) -> bool:
+        """
+        Prevents invisible off-screen modal/non-modal QDialogs on Windows/X11
+        (e.g. opened from a floating panel near an edge or after monitor disconnect /
+        DPI change). Never modifies dialogs already validly positioned on any monitor.
+        """
+        if dialog is None or is_wayland_platform():
+            return False
+        try:
+            if dialog.windowState() & Qt.WindowState.WindowMinimized:
+                dialog.setWindowState(dialog.windowState() & ~Qt.WindowState.WindowMinimized)
+            screens_info = get_available_screen_rects()
+            screen_rects = [r for _, r in screens_info]
+            if not screen_rects:
+                return False
+            geom = QRect(dialog.geometry())
+            frame = QRect(dialog.frameGeometry()) if dialog.isVisible() else geom
+            check_rect = frame if frame.isValid() and frame.width() > 0 else geom
+            if (
+                geom.width() < MIN_FLOATING_W
+                or geom.height() < MIN_FLOATING_H
+                or not is_rect_reachable_on_screens(check_rect, screen_rects)
+            ):
+                parent_w = dialog.parentWidget()
+                pref_scr = parent_w.screen() if parent_w is not None else self.main_window.screen()
+                pref_rect = QRect(pref_scr.availableGeometry()) if pref_scr is not None else self._main_window_screen_rect()
+                clamped = compute_clamped_floating_rect(
+                    geom,
+                    screen_rects,
+                    preferred_screen_rect=pref_rect,
+                    min_size=dialog.minimumSize(),
+                )
+                dialog.setGeometry(clamped)
+                self._record_safety_intervention(
+                    "clamp_dialog",
+                    type(dialog).__name__,
+                    f"from={geom.getRect()} to={clamped.getRect()}",
+                )
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _on_floating_dock_shown(self, dock: QDockWidget) -> None:
+        """Ensures a newly shown floating dock (e.g. from View -> Dockable Panels) is reachable."""
+        if not dock.isFloating() or dock.isHidden():
+            return
+        if dock.windowState() & Qt.WindowState.WindowMinimized:
+            dock.setWindowState(dock.windowState() & ~Qt.WindowState.WindowMinimized)
+        if not is_wayland_platform() and not self._is_drag_in_progress():
+            screens_info = get_available_screen_rects()
+            screen_rects = [r for _, r in screens_info]
+            geom = QRect(dock.geometry())
+            if screen_rects and (
+                geom.width() < MIN_FLOATING_W
+                or geom.height() < MIN_FLOATING_H
+                or not is_rect_reachable_on_screens(geom, screen_rects)
+            ):
+                clamped = self._clamp_dock_rect(dock, geom)
+                dock.setGeometry(clamped)
+                self._record_safety_intervention(
+                    "clamp_shown_dock",
+                    dock.objectName() or dock.windowTitle(),
+                    f"from={geom.getRect()} to={clamped.getRect()}",
+                )
+
+    def _on_main_window_restored_from_minimize(self) -> None:
+        """Windows taskbar restore: ensure visible floating docks un-minimize and stay reachable."""
+        for dock in self._docks:
+            if dock.isFloating() and not dock.isHidden():
+                if dock.windowState() & Qt.WindowState.WindowMinimized:
+                    dock.setWindowState(dock.windowState() & ~Qt.WindowState.WindowMinimized)
+                dock.raise_()
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        etype = event.type()
+
+        # Global safety guard for QDialogs (prevents invisible off-screen modal dialogs on Windows)
+        if isinstance(watched, QDialog):
+            if etype == QEvent.Type.Show:
+                QTimer.singleShot(0, lambda d=watched: self.ensure_dialog_visible(d))
+            elif etype in (QEvent.Type.Hide, QEvent.Type.Close):
+                if self._release_grabs_owned_by(watched):
+                    self._record_safety_intervention("release_dialog_grab", type(watched).__name__)
+            return False
+
+        # MainWindow minimize -> restore tracking (Windows taskbar restore of floating docks)
+        if watched is self.main_window:
+            if etype == QEvent.Type.WindowStateChange:
+                is_min = bool(self.main_window.windowState() & Qt.WindowState.WindowMinimized)
+                if self._mw_was_minimized and not is_min:
+                    QTimer.singleShot(0, self._on_main_window_restored_from_minimize)
+                self._mw_was_minimized = is_min
+            return False
+
         if isinstance(watched, QDockWidget):
-            etype = event.type()
             if etype in (QEvent.Type.Move, QEvent.Type.Resize) and watched.isFloating():
                 self._record_dock_geometry(watched)
+            elif etype == QEvent.Type.Show and watched.isFloating():
+                QTimer.singleShot(0, lambda d=watched: self._on_floating_dock_shown(d))
+            elif etype in (QEvent.Type.Hide, QEvent.Type.Close):
+                if self._release_grabs_owned_by(watched):
+                    self._record_safety_intervention(
+                        "release_dock_grab_on_hide", watched.objectName() or watched.windowTitle()
+                    )
             elif etype in (
                 QEvent.Type.MouseButtonRelease,
                 QEvent.Type.NonClientAreaMouseButtonRelease,
@@ -924,12 +1084,14 @@ class DockManager(QObject):
         for Export Diagnostics (no separate competing system).
         """
         import os as _os
+        import platform as _platform
         from PyQt6.QtCore import QT_VERSION_STR, PYQT_VERSION_STR
 
         app = QGuiApplication.instance()
         platform_name = (QGuiApplication.platformName() or "") if app is not None else ""
         wayland = is_wayland_platform()
         screens = [build_screen_descriptor(s) for s in (app.screens() if app is not None else []) if s is not None]
+        screen_rects = [r for _, r in get_available_screen_rects()]
         plasma_ver, kwin_ver = self._detect_kde_kwin_versions()
 
         docks_report: Dict[str, Dict[str, Any]] = {}
@@ -939,12 +1101,18 @@ class DockManager(QObject):
                 continue
             cur_scr = dock.screen()
             cur_geom = dock.geometry()
+            cur_frame = dock.frameGeometry()
             actual_mon = cur_scr.name() if cur_scr is not None else ""
             tel = dict(self._dock_restore_telemetry.get(key, {}))
             tel["floating"] = dock.isFloating()
             tel["visible"] = not dock.isHidden()
+            tel["minimized"] = dock.isMinimized()
+            tel["maximized"] = dock.isMaximized()
+            tel["window_modality"] = str(dock.windowModality().name)
             tel["actual_monitor"] = actual_mon
             tel["actual_geometry"] = [cur_geom.x(), cur_geom.y(), cur_geom.width(), cur_geom.height()]
+            tel["frame_geometry"] = [cur_frame.x(), cur_frame.y(), cur_frame.width(), cur_frame.height()]
+            tel["reachable"] = is_rect_reachable_on_screens(cur_frame if dock.isVisible() else cur_geom, screen_rects)
             tel["preferred_disconnected"] = key in self._preferred_disconnected_state
             saved_mon = str(tel.get("saved_monitor", "") or "")
             tel["monitor_mismatch"] = bool(dock.isFloating() and saved_mon and actual_mon and saved_mon != actual_mon)
@@ -953,7 +1121,35 @@ class DockManager(QObject):
         mw = self.main_window
         mw_scr = mw.screen()
         mw_geom = mw.geometry()
+        mw_frame = mw.frameGeometry()
+
+        mg = QWidget.mouseGrabber()
+        kg = QWidget.keyboardGrabber()
+        qapp = QApplication.instance()
+        active_modal = qapp.activeModalWidget() if isinstance(qapp, QApplication) else None
+        active_popup = qapp.activePopupWidget() if isinstance(qapp, QApplication) else None
+
+        open_dialogs: List[Dict[str, Any]] = []
+        if isinstance(qapp, QApplication):
+            for w in qapp.topLevelWidgets():
+                if isinstance(w, QDialog) and w.isVisible():
+                    dg = w.geometry()
+                    df = w.frameGeometry()
+                    ds = w.screen()
+                    open_dialogs.append({
+                        "class": type(w).__name__,
+                        "title": w.windowTitle(),
+                        "modal": w.isModal(),
+                        "window_modality": str(w.windowModality().name),
+                        "minimized": w.isMinimized(),
+                        "maximized": w.isMaximized(),
+                        "monitor": ds.name() if ds is not None else "",
+                        "geometry": [dg.x(), dg.y(), dg.width(), dg.height()],
+                        "reachable": is_rect_reachable_on_screens(df, screen_rects),
+                    })
+
         return {
+            "os_platform": _platform.platform(),
             "qt_version": QT_VERSION_STR,
             "pyqt_version": PYQT_VERSION_STR,
             "kde_plasma_version": plasma_ver,
@@ -972,12 +1168,25 @@ class DockManager(QObject):
                 if wayland
                 else ""
             ),
+            "input_state": {
+                "mouse_grabber": f"{type(mg).__name__}({mg.objectName()})" if mg is not None else None,
+                "keyboard_grabber": f"{type(kg).__name__}({kg.objectName()})" if kg is not None else None,
+                "active_modal_widget": type(active_modal).__name__ if active_modal is not None else None,
+                "active_popup_widget": type(active_popup).__name__ if active_popup is not None else None,
+            },
             "monitors": screens,
             "main_window": {
                 "actual_monitor": mw_scr.name() if mw_scr is not None else "",
                 "actual_geometry": [mw_geom.x(), mw_geom.y(), mw_geom.width(), mw_geom.height()],
+                "frame_geometry": [mw_frame.x(), mw_frame.y(), mw_frame.width(), mw_frame.height()],
+                "visible": mw.isVisible(),
+                "minimized": mw.isMinimized(),
                 "maximized": mw.isMaximized(),
+                "window_modality": str(mw.windowModality().name),
+                "reachable": is_rect_reachable_on_screens(mw_frame if mw.isVisible() else mw_geom, screen_rects),
             },
+            "open_dialogs": open_dialogs,
+            "safety_interventions": list(self._safety_interventions),
             "last_shutdown_snapshot": last_shutdown_snapshot if isinstance(last_shutdown_snapshot, dict) else {},
             "restore_sequence": list(self._restore_trace),
             "docks": docks_report,
@@ -1213,6 +1422,7 @@ def restore_dialog_geometry(
             splitter.restoreState(sp_state)
 
     was_max = settings.value(f"{settings_key}/maximized", False, type=bool)
+    dialog.setWindowState(dialog.windowState() & ~Qt.WindowState.WindowMinimized)
     if was_max:
         dialog.setWindowState(dialog.windowState() | Qt.WindowState.WindowMaximized)
     return bool(was_max)

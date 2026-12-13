@@ -2618,6 +2618,8 @@ class MainWindow(QMainWindow):
                 )
             if hasattr(self, "dock_manager") and isinstance(data.get("main_window_metadata"), dict):
                 self.dock_manager.apply_main_window_metadata(data.get("main_window_metadata"))
+            if hasattr(self, "dock_manager"):
+                self.dock_manager.ensure_main_window_visible()
             if data.get("state"):
                 self.restoreState(
                     QByteArray.fromBase64(data.get("state", "").encode("ascii")),
@@ -2901,6 +2903,8 @@ class MainWindow(QMainWindow):
                 self.restoreGeometry(geom_bytes)
             if hasattr(self, "dock_manager") and isinstance(data.get("main_window_metadata"), dict):
                 self.dock_manager.apply_main_window_metadata(data.get("main_window_metadata"))
+            if hasattr(self, "dock_manager"):
+                self.dock_manager.ensure_main_window_visible()
             if "state" in data:
                 state_bytes = QByteArray.fromBase64(data["state"].encode("ascii"))
                 success = self.restoreState(state_bytes, version)
@@ -3055,6 +3059,7 @@ class MainWindow(QMainWindow):
                 self.dock_manager.record_restore_step(
                     "apply_main_window_metadata", str(mw_meta.get("screen_name", ""))
                 )
+            self.dock_manager.ensure_main_window_visible()
         state = settings.value("windowState")
         saved_ver = settings.value("windowStateVersion", 0, type=int)
         if state and saved_ver == LAYOUT_VERSION:

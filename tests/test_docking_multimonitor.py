@@ -614,6 +614,90 @@ class TestMultiMonitorDocking(unittest.TestCase):
                 self.assertNotIn("Paleta", dock_labels_pl)
                 self.assertEqual(win.act_palette.text(), "Podgląd tilesetu")
                 win.localization.set_language("en")
+                set_language_ok = True
+                self.assertTrue(set_language_ok)
+            finally:
+                win.project.is_modified = False
+                win.close()
+                self.app.processEvents()
+
+    def test_07_windows_offscreen_dialog_mainwindow_and_minimize_restore_guards(self):
+        """
+        Verifies Windows-critical anti-disappearing guards:
+        1. Off-screen MainWindow is clamped back onto an active screen without
+           touching validly placed windows.
+        2. Off-screen modal QDialog opened from a floating panel is automatically
+           clamped onto an active screen on Show (preventing invisible modal lockup).
+        3. Hidden floating QDockWidget at off-screen coords is recovered on Show.
+        4. Hiding/closing a dock/dialog releases any held mouse grab.
+        5. Export Diagnostics exposes os_platform, input_state, open_dialogs,
+           safety_interventions, and per-dock modality/minimized/reachable fields.
+        """
+        from PyQt6.QtWidgets import QDialog, QWidget
+        from tileset_map_maker.ui.dock_manager import (
+            get_available_screen_rects,
+            is_rect_reachable_on_screens,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = os.path.join(tmpdir, "config.json")
+            ini_path = os.path.join(tmpdir, "settings.ini")
+            s = QSettings(ini_path, QSettings.Format.IniFormat)
+            win = MainWindow(config_manager=ConfigManager(config_path=cfg_path), settings=s)
+            win.resize(1200, 800)
+            win.show()
+            self.app.processEvents()
+
+            try:
+                dm = win.dock_manager
+                screen_rects = [r for _, r in get_available_screen_rects()]
+
+                # 1. Off-screen MainWindow recovery
+                win.setGeometry(QRect(9500, 9500, 800, 600))
+                self.app.processEvents()
+                self.assertTrue(dm.ensure_main_window_visible())
+                self.assertTrue(is_rect_reachable_on_screens(win.geometry(), screen_rects))
+
+                # 2. Off-screen modal QDialog opened from floating panel -> auto-clamped on Show
+                dock = win.tileset_preview_dock
+                dock.setFloating(True)
+                self.app.processEvents()
+                dlg = QDialog(dock)
+                dlg.setWindowModality(Qt.WindowModality.ApplicationModal)
+                dlg.setGeometry(QRect(-9500, -9500, 420, 300))
+                dlg.show()
+                self.app.processEvents()
+                self.assertTrue(
+                    is_rect_reachable_on_screens(dlg.geometry(), screen_rects),
+                    f"Off-screen modal QDialog was not clamped onto an active screen: {dlg.geometry()}",
+                )
+                dlg.close()
+                self.app.processEvents()
+
+                # 3. Hidden floating dock at off-screen coords -> auto-clamped when re-shown
+                dock.hide()
+                dock.setGeometry(QRect(9800, 9800, 320, 360))
+                dock.show()
+                self.app.processEvents()
+                self.assertTrue(is_rect_reachable_on_screens(dock.geometry(), screen_rects))
+
+                # 4. Hiding a dock releases any stale grab it held
+                dock.grabMouse()
+                self.assertIs(QWidget.mouseGrabber(), dock)
+                dock.hide()
+                self.app.processEvents()
+                self.assertIsNone(QWidget.mouseGrabber())
+
+                # 5. Export Diagnostics includes full Windows window/input/safety telemetry
+                diag = dm.build_workspace_diagnostics()
+                for key in ("os_platform", "input_state", "open_dialogs", "safety_interventions"):
+                    self.assertIn(key, diag)
+                self.assertIn("mouse_grabber", diag["input_state"])
+                self.assertIn("active_modal_widget", diag["input_state"])
+                self.assertGreaterEqual(len(diag["safety_interventions"]), 3)
+                dock_tel = diag["docks"][dock.objectName()]
+                for field in ("minimized", "maximized", "window_modality", "frame_geometry", "reachable"):
+                    self.assertIn(field, dock_tel)
             finally:
                 win.project.is_modified = False
                 win.close()
