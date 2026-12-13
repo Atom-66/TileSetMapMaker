@@ -83,9 +83,8 @@ class BrushTool(BaseTool):
 
                             rpg_at = None
                             if context.autotile_engine:
-                                rpg_at = (
-                                    context.autotile_engine.get_rpg_autotile(item.asset_id)
-                                    or context.autotile_engine.get_rpg_autotile(item.terrain_type)
+                                rpg_at = context.autotile_engine.get_rpg_autotile_for_tile(
+                                    item
                                 )
                                 if rpg_at:
                                     # Transactional safety: never overwrite existing tiles if autotile cannot render
@@ -150,10 +149,7 @@ class BrushTool(BaseTool):
             sample_tile = context.active_layer.get_tile(*sample_coord)
             rpg_at = None
             if sample_tile:
-                rpg_at = (
-                    context.autotile_engine.get_rpg_autotile(sample_tile.asset_id)
-                    or context.autotile_engine.get_rpg_autotile(sample_tile.terrain_type)
-                )
+                rpg_at = context.autotile_engine.get_rpg_autotile_for_tile(sample_tile)
             if rpg_at:
                 autotile_changes = context.autotile_engine.apply_rpg_autotile_stroke(
                     context.active_layer,

@@ -156,26 +156,46 @@ class AutoTileEngine:
     def get_active_rpg_autotile(self) -> Optional[RPGAutotile]:
         return self.get_rpg_autotile(self.active_rpg_autotile_id)
 
-    def _resolve_autotile_for_tile(self, tile: Optional[MapItem]) -> Optional[RPGAutotile]:
+    def get_rpg_autotile_for_tile(self, tile: Optional[MapItem]) -> Optional[RPGAutotile]:
         if not tile:
             return None
-        at_id = tile.properties.get("autotile_id") if getattr(tile, "properties", None) else None
-        return (
-            self.get_rpg_autotile(at_id)
-            or self.get_rpg_autotile(tile.asset_id)
-            or self.get_rpg_autotile(tile.terrain_type)
-        )
 
-    @staticmethod
-    def _tile_belongs_to_autotile(tile: Optional[MapItem], autotile: RPGAutotile) -> bool:
+        properties = getattr(tile, "properties", None)
+        autotile_id = properties.get("autotile_id") if isinstance(properties, dict) else None
+        if autotile_id:
+            return self.rpg_autotiles.get(str(autotile_id))
+
+        autotile = self.rpg_autotiles.get(tile.asset_id)
+        if autotile is not None:
+            return autotile
+
+        matching = [
+            candidate
+            for candidate in self.rpg_autotiles.values()
+            if not candidate.archived and candidate.terrain_type == tile.terrain_type
+        ]
+        return matching[0] if len(matching) == 1 else None
+
+    def _tile_belongs_to_autotile(
+        self, tile: Optional[MapItem], autotile: RPGAutotile
+    ) -> bool:
         if not tile or not tile.is_auto_tiled:
             return False
-        props = getattr(tile, "properties", None) or {}
-        if props.get("autotile_id") == autotile.id:
-            return True
+        properties = getattr(tile, "properties", None)
+        props = properties if isinstance(properties, dict) else {}
+        tile_autotile_id = props.get("autotile_id")
+        if tile_autotile_id:
+            return tile_autotile_id == autotile.id
+        if tile.asset_id in self.rpg_autotiles:
+            return tile.asset_id == autotile.id
         return (
-            tile.asset_id == autotile.id
-            or tile.terrain_type == autotile.terrain_type
+            tile.terrain_type == autotile.terrain_type
+            and sum(
+                not candidate.archived
+                and candidate.terrain_type == autotile.terrain_type
+                for candidate in self.rpg_autotiles.values()
+            )
+            == 1
         )
 
     @staticmethod
@@ -536,7 +556,7 @@ class AutoTileEngine:
                     continue
                 tile = layer.get_tile(nc, nr)
                 if tile and tile.is_auto_tiled:
-                    autotile = self._resolve_autotile_for_tile(tile)
+                    autotile = self.get_rpg_autotile_for_tile(tile)
                     if autotile and not getattr(autotile, "is_multi_cell_composition", False):
                         if autotile.id not in per_autotile:
                             per_autotile[autotile.id] = (autotile, set())
@@ -608,7 +628,7 @@ class AutoTileEngine:
         for coord, tile in list(layer.tiles.items()):
             if not getattr(tile, "is_auto_tiled", False):
                 continue
-            autotile = self._resolve_autotile_for_tile(tile)
+            autotile = self.get_rpg_autotile_for_tile(tile)
             if not autotile:
                 continue
             if autotile.id not in per_autotile:
