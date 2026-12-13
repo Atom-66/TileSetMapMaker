@@ -48,22 +48,36 @@ class TileBatchCommand(Command):
         layer = self.project.get_layer(self.layer_id)
         if not layer:
             return
-        for (col, row), (_, after_item) in self.changes.items():
-            if after_item is None:
-                layer.remove_tile(col, row)
-            else:
-                layer.set_tile(col, row, after_item.clone(preserve_id=True))
+        if hasattr(layer, "set_tiles_batch") and len(self.changes) > 8:
+            batch = {
+                coord: (None if after_item is None else after_item.clone(preserve_id=True))
+                for coord, (_, after_item) in self.changes.items()
+            }
+            layer.set_tiles_batch(batch)
+        else:
+            for (col, row), (_, after_item) in self.changes.items():
+                if after_item is None:
+                    layer.remove_tile(col, row)
+                else:
+                    layer.set_tile(col, row, after_item.clone(preserve_id=True))
         self.project.is_modified = True
 
     def undo(self) -> None:
         layer = self.project.get_layer(self.layer_id)
         if not layer:
             return
-        for (col, row), (before_item, _) in self.changes.items():
-            if before_item is None:
-                layer.remove_tile(col, row)
-            else:
-                layer.set_tile(col, row, before_item.clone(preserve_id=True))
+        if hasattr(layer, "set_tiles_batch") and len(self.changes) > 8:
+            batch = {
+                coord: (None if before_item is None else before_item.clone(preserve_id=True))
+                for coord, (before_item, _) in self.changes.items()
+            }
+            layer.set_tiles_batch(batch)
+        else:
+            for (col, row), (before_item, _) in self.changes.items():
+                if before_item is None:
+                    layer.remove_tile(col, row)
+                else:
+                    layer.set_tile(col, row, before_item.clone(preserve_id=True))
         self.project.is_modified = True
 
 

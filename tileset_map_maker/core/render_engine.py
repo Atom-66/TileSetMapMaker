@@ -71,7 +71,7 @@ class RenderEngine:
     Supports layer groups, opacity hierarchies, freeform objects with rotation and scaling.
     """
 
-    CHUNK_SIZE = 32  # 32x32 tiles per cached layer chunk
+    CHUNK_SIZE = 16  # 16x16 tiles per cached layer chunk (4x faster dirty rebuilds)
 
     def __init__(self, asset_manager: AssetManager, autotile_engine: Optional[object] = None):
         self.asset_manager = asset_manager

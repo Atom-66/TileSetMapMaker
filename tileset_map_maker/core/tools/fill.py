@@ -103,9 +103,21 @@ class FillTool(BaseTool):
 
             use_random = bool(context.brush_settings.random_variant)
             avoid_adj = bool(context.brush_settings.avoid_adjacent)
-            for cx, cy in coords:
-                prev_tile = layer.get_tile(cx, cy)
-                if use_random:
+            if not use_random:
+                batch_items: Dict[Tuple[int, int], Optional[MapItem]] = {}
+                tiles_get = layer.tiles.get
+                tpl_clone = replacement_template.clone
+                for cx, cy in coords:
+                    prev_tile = tiles_get((cx, cy))
+                    new_tile = tpl_clone()
+                    new_tile.col = cx
+                    new_tile.row = cy
+                    batch_items[(cx, cy)] = new_tile
+                    changes[(cx, cy)] = (prev_tile, new_tile)
+                layer.set_tiles_batch(batch_items)
+            else:
+                for cx, cy in coords:
+                    prev_tile = layer.get_tile(cx, cy)
                     adj = None
                     if avoid_adj:
                         adj = [
@@ -119,13 +131,8 @@ class FillTool(BaseTool):
                     new_tile = items[0] if items else replacement_template.clone()
                     new_tile.col = cx
                     new_tile.row = cy
-                else:
-                    new_tile = replacement_template.clone()
-                    new_tile.col = cx
-                    new_tile.row = cy
-                layer.set_tile(cx, cy, new_tile)
-                # prev_tile was detached from layer.tiles; TileBatchCommand clones on undo/redo
-                changes[(cx, cy)] = (prev_tile, new_tile)
+                    layer.set_tile(cx, cy, new_tile)
+                    changes[(cx, cy)] = (prev_tile, new_tile)
 
         if changes:
             cmd = TileBatchCommand(

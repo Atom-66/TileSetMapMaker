@@ -7,6 +7,7 @@ from PyQt6.QtGui import QRegion
 from .base import BaseTool, ToolContext
 from ...models.layer import MapItem
 from ..history import TileBatchCommand
+from ..native_bridge import OperationTimer, get_native_module
 
 
 class WandTool(BaseTool):
@@ -33,29 +34,52 @@ class WandTool(BaseTool):
 
         target_tile = layer.get_tile(col, row)
 
-        def is_match(c: int, r: int) -> bool:
-            curr = layer.get_tile(c, r)
-            if target_tile is None:
-                return curr is None
-            if curr is None:
-                return False
-            return (
-                curr.asset_id == target_tile.asset_id
-                and curr.source_x == target_tile.source_x
-                and curr.source_y == target_tile.source_y
-            )
+        native = get_native_module()
+        with OperationTimer("wand_select"):
+            if native is not None:
+                grid = [0] * (w * h)
+                if target_tile is None:
+                    for tc, tr in layer.tiles.keys():
+                        if 0 <= tc < w and 0 <= tr < h:
+                            grid[tr * w + tc] = 1
+                else:
+                    t_aid = target_tile.asset_id
+                    t_sx = target_tile.source_x
+                    t_sy = target_tile.source_y
+                    for (tc, tr), curr in layer.tiles.items():
+                        if (
+                            0 <= tc < w
+                            and 0 <= tr < h
+                            and curr.asset_id == t_aid
+                            and curr.source_x == t_sx
+                            and curr.source_y == t_sy
+                        ):
+                            grid[tr * w + tc] = 1
+                visited: Set[Tuple[int, int]] = set(native.grid_flood_fill_i32(grid, w, h, col, row))
+            else:
+                def is_match(c: int, r: int) -> bool:
+                    curr = layer.get_tile(c, r)
+                    if target_tile is None:
+                        return curr is None
+                    if curr is None:
+                        return False
+                    return (
+                        curr.asset_id == target_tile.asset_id
+                        and curr.source_x == target_tile.source_x
+                        and curr.source_y == target_tile.source_y
+                    )
 
-        queue = deque([(col, row)])
-        visited: Set[Tuple[int, int]] = {(col, row)}
+                queue = deque([(col, row)])
+                visited = {(col, row)}
 
-        while queue:
-            cx, cy = queue.popleft()
-            for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
-                nx, ny = cx + dx, cy + dy
-                if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in visited:
-                    if is_match(nx, ny):
-                        visited.add((nx, ny))
-                        queue.append((nx, ny))
+                while queue:
+                    cx, cy = queue.popleft()
+                    for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                        nx, ny = cx + dx, cy + dy
+                        if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in visited:
+                            if is_match(nx, ny):
+                                visited.add((nx, ny))
+                                queue.append((nx, ny))
 
         self.selected_cells = visited
         context.selected_cells.clear()

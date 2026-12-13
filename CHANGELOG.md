@@ -4,6 +4,18 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.4.0] - 2026-12-14
+
+### Performance Optimizations & Rigorous Benchmark Suite v2
+- **`MapItem.__slots__`, Fast Monotonic IDs & Batch Chunk Dirtying:**
+  - Added `__slots__` and fast process-unique `_next_item_id()` to `MapItem`, plus `Layer.set_tiles_batch()` wired into `FillTool` and `TileBatchCommand` — cutting `map_flood_fill_128x128` Python heap from `26.7 MB` to **`14.5 MB`** (`-70%` vs `v8.0.2`) and time to **`245 ms`** (`4.5×` faster vs `v8.0.2`), with 16,384-tile Undo+Redo in **`83.9 ms`**.
+- **Rust-Accelerated Magic Wand (`WandTool`):**
+  - Wired `tmm_native.grid_flood_fill_i32` into `WandTool`, accelerating 256×256 contiguous selection by **4.4×** (`372.5 ms` → `84.7 ms`).
+- **Tuned `ChunkCache` Granularity (`16×16` tiles/chunk):**
+  - Tuned `CHUNK_SIZE` from `32×32` to **`16×16`**, reducing dirty 1-tile edit+render latency from `58.2 ms` to **`16.44 ms` (60+ FPS while painting)** and 50 animated objects on 256×256 from `114.2 ms` to **`42.95 ms`**.
+- **Rigorous Benchmark Suite v2 (`benchmarks/run_benchmarks_v2.py`) & PSS Memory Metrics:**
+  - Added cold-cache vs warm-cache vs dirty-chunk rendering tests, whole-process Linux **VmRSS & PSS** (`PerformanceMetrics.process_pss_mb()`), side-by-side Rust vs Python fallback runs, and large-map scalability tests (`512×512`, `1024×1024`, `2048×2048`), documented in `PERFORMANCE_ROADMAP.md` / `PERFORMANCE_ROADMAP.pl.md`.
+
 ## [9.3.0] - 2026-12-14
 
 ### New Features — Multi-Layer Selection for Tile & Overlay Exports

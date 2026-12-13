@@ -4,6 +4,18 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.4.0] - 2026-12-14
+
+### Optymalizacje wydajności i rygorystyczny zestaw benchmarków v2
+- **`MapItem.__slots__`, szybkie monotoniczne ID i wsadowe oznaczanie brudnych chunków:**
+  - Dodano `__slots__` oraz szybki generator `_next_item_id()` w `MapItem`, a także `Layer.set_tiles_batch()` wpięte w `FillTool` i `TileBatchCommand` — zmniejszając stertę Pythona w `map_flood_fill_128x128` z `26,7 MB` do **`14,5 MB`** (`-70%` względem `v8.0.2`) i czas do **`245 ms`** (`4,5×` szybciej niż `v8.0.2`), przy Undo+Redo 16 384 kafelków w **`83,9 ms`**.
+- **Przyspieszona Różdżka (`WandTool`) w Rust:**
+  - Podpięto `tmm_native.grid_flood_fill_i32` do `WandTool`, przyspieszając zaznaczanie obszaru 256×256 **4,4×** (`372,5 ms` → `84,7 ms`).
+- **Dostrojenie rozmiaru chunka `ChunkCache` (`16×16` kafelków/chunk):**
+  - Zmieniono `CHUNK_SIZE` z `32×32` na **`16×16`**, skracając czas przebudowy po edycji 1 kafelka z `58,2 ms` do **`16,44 ms` (60+ FPS podczas malowania)** oraz 50 animowanych obiektów na 256×256 z `114,2 ms` do **`42,95 ms`**.
+- **Rygorystyczny zestaw benchmarków v2 (`benchmarks/run_benchmarks_v2.py`) i pomiar PSS:**
+  - Dodano oddzielne pomiary cold/warm/dirty, pamięć całego procesu **VmRSS i PSS** (`PerformanceMetrics.process_pss_mb()`), porównanie Rust vs Python fallback oraz testy skalowalności (`512×512`, `1024×1024`, `2048×2048`), udokumentowane w `PERFORMANCE_ROADMAP.md` / `PERFORMANCE_ROADMAP.pl.md`.
+
 ## [9.3.0] - 2026-12-14
 
 ### Nowości — Wybór wielu warstw przy eksporcie kafelków i nakładek

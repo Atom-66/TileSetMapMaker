@@ -67,7 +67,43 @@
 | `map_flood_fill_128x128` | 1110,26 ms | **315,12 ms** | **3,5×** | 48,29 MB → **26,71 MB** |
 | `export_selected_64_tiles_5L_zip` | 197,89 ms | **24,89 ms** | **8,0×** | 0,46 MB → 0,46 MB |
 
-## 6. Decyzje architektoniczne, ocena GPU i pozostałe ograniczenia
-- **Decyzja dot. GPU (`QOpenGLWidget`):** Zmierzony `ChunkCache` (chunki 32×32 `QPixmap` + dirty regions + viewport culling) renderuje mapę 256×256 (10 warstw) w **2,78 ms/klatkę (~360 FPS)** z idealną ostrością pixel artu i pełną stabilnością na Wayland / KDE KWin / wielu monitorach / mieszanym DPI. Celowo nie zamieniano `MapCanvas` na `QOpenGLWidget`, aby uniknąć regresji sterowników GPU i dokowania wielomonitorowego.
-- **Granica Pythona w Map Flood Fill:** Algorytm `grid_flood_fill_i32` w Rust trwa <1 ms; pozostały czas w `map_flood_fill_128x128` (`315 ms`, spadek z `1110 ms`) to tworzenie 16 384 obiektów Pythona `MapItem` dla historii Undo (`TileBatchCommand`). Dalsze przyspieszenie wymagałoby zastąpienia obiektów `MapItem` gęstymi tablicami typowanymi w przyszłej wersji v10+.
-- **Weryfikacja Windows EXE:** Kompilacja Rust Core + PyInstaller + GitHub Actions CI (`build-windows`) są skonfigurowane i gotowe; natywna kompilacja `.pyd` i smoke-test `.exe` dla Windows wykonywane są w GitHub Actions (`windows-latest`), ponieważ lokalne środowisko testowe to Linux.
+## 6. Audyt metodologii i rygorystyczne benchmarki v2 (`v9.4.0`)
+- **Ograniczenia benchmarków v1 (`baseline_v8.0.2.json` / `after_v9.0.0.json`):**
+  1. Testy `render_viewport_*` działały z `warmup=2`, mierząc wyłącznie **warm cache** (bez cold startu i przebudowy po edycji kafelka).
+  2. `peak_ram_mb` pochodziło z `tracemalloc` (wyłącznie sterta Pythona, bez pamięci natywnej Rust i Qt/QPixmap).
+- **Zestaw benchmarków v2 (`benchmarks/run_benchmarks_v2.py`):**
+  - Artefakty: `benchmarks/v2_rust_v9.4.0.json` vs `benchmarks/v2_python_fallback.json` (identyczne dane wejściowe, Rust aktywny vs `TMM_DISABLE_NATIVE=1`).
+  - Oddzielny pomiar **Cold Cache**, **Warm Cache** oraz **Dirty 1-Tile Edit + Re-render**, a także realna pamięć całego procesu **VmRSS** i **PSS** (`/proc/self/smaps_rollup`).
+- **Dodatkowe optymalizacje wdrożone w `v9.4.0`:**
+  - `MapItem.__slots__` + szybkie monotoniczne `_next_item_id()` (eliminacja `__dict__` i wywołań `uuid4()` per kafelek; redukcja sterty Pythona w `map_flood_fill_128x128` z `26,7 MB` → `14,5 MB` i czasu z `315 ms` → `245 ms`, czyli **4,5× szybciej i -70% sterty Pythona** względem `v8.0.2`).
+  - `Layer.set_tiles_batch()` wpięte w `FillTool` i `TileBatchCommand` (pojedyncze oznaczanie brudnych chunków; pełne Undo+Redo 16 384 kafelków w **83,9 ms**).
+  - `WandTool` przyspieszony natywnym `grid_flood_fill_i32` w Rust (**4,4× szybciej** na 256×256: `372,5 ms` → `84,7 ms`).
+  - Zmiana rozmiaru chunka `CHUNK_SIZE` z `32×32` → **`16×16`**, co skróciło czas przebudowy po edycji 1 kafelka z `58,2 ms` → **`16,44 ms` (60+ FPS podczas aktywnego malowania)** oraz 50 animowanych obiektów na 256×256 z `114,2 ms` → **`42,95 ms`**.
+  - Dodano odczyt **PSS** (`PerformanceMetrics.process_pss_mb()`) do diagnostyki wydajności.
+
+| Benchmark (zestaw v2, `v9.4.0`) | Rust Core (`ms`) | Python Fallback (`ms`) | Przyspieszenie | Pamięć procesu RSS / PSS |
+|---|---:|---:|---:|---|
+| `render_cold_128x128_5L` | 406,16 | 543,99* | — | 139,1 / 112,4 MB |
+| `render_warm_128x128_5L` | **2,69** | 2,27* | — | 139,1 / 112,4 MB |
+| `render_dirty_1tile_128x128_5L` | **16,44** | 62,84* | **3,5× (chunk 16)** | 147,1 / 120,4 MB |
+| `render_cold_256x256_10L` | 874,12 | 1127,91* | — | 510,6 / 483,9 MB |
+| `render_warm_256x256_10L` | **4,22** | 3,23* | — | 510,6 / 483,9 MB |
+| `render_dirty_1tile_256x256_10L` | **19,06** | 59,49* | **3,0× (chunk 16)** | 518,6 / 491,9 MB |
+| `render_256x256_50_animated_objects` | **42,95** | 111,26* | **2,7× (chunk 16)** | 552,2 / 525,5 MB |
+| `map_flood_fill_128x128_e2e` | **245,32** | 367,82 | **1,5×** (4,5× vs v8.0.2) | 474,3 / 447,5 MB |
+| `map_flood_fill_128x128_undo_redo` | **83,87** | 80,75 | 1,0× | 483,5 / 456,7 MB |
+| `wand_select_256x256` | **84,71** | 372,52 | **4,4×** | 476,5 / 449,7 MB |
+| `pixel_flood_fill_256x256` | **0,65** | 1686,86 | **2 583×** | 465,8 / 439,0 MB |
+| `pixel_diff_256x256` | **3,06** | 637,80 | **208×** | 466,0 / 439,2 MB |
+| `paths_analyze_48_tiles` | **15,17** | 951,81 | **62,8×** | 466,1 / 439,3 MB |
+| `scale_512x512_2L_dense_warm` | **1,92** | 1,95 | — | 785,5 / 758,7 MB |
+| `scale_1024x1024_1L_25pct_warm` | **1,82** | 1,78 | — | 629,3 / 602,5 MB |
+| `scale_2048x2048_1L_sparse_warm` | **1,65** | 1,59 | — | 629,0 / 602,2 MB |
+| `export_single_image_4x3_5L` | **0,81** | 0,74 | — | 568,6 / 541,7 MB |
+
+*\*Kolumna Python fallback dla testów renderowania była mierzona przed zmianą `CHUNK_SIZE=16` (przy `CHUNK_SIZE=32`).*
+
+## 7. Ocena architektoniczna — osiągnięty punkt malejącej opłacalności
+- **Renderowanie GPU (`QOpenGLWidget`):** Celowo niewłączane — `ChunkCache` 16×16 `QPixmap` zapewnia już **2,7–4,2 ms** w warm cache (~240–370 FPS) i **16,4 ms** przy aktywnym malowaniu (60+ FPS) przy idealnej ostrości pixel artu i braku regresji Wayland / KDE KWin / wielu monitorów / mieszanego DPI.
+- **Dalsza migracja do Rust:** **Osiągnięto punkt malejącej opłacalności dla aktualnego modelu danych w Pythonie.** Wszystkie czyste wąskie gardła CPU (flood fill i diff RGBA, skan alfa, równoległa analiza cech i krawędzi Paths na Rayon, flood fill siatki dla `FillTool` i `WandTool`) działają już w Rust. Pozostały narzut w `map_flood_fill_128x128` (~245 ms; sam Rust zajmuje <2 ms) oraz w cold chunk build wynika z tworzenia obiektów `MapItem` w Pythonie oraz wywołań C++ `QPainter.drawPixmap`. Przeniesienie tego do Rust wymagałoby przepisania modelu danych `Layer.tiles: Dict[(col, row), MapItem]` na gęste tablice Struct-of-Arrays w Rust w całej aplikacji — osobny projekt architektoniczny `v10+`.
+- **Weryfikacja Windows EXE:** Kompilacja Rust Core + PyInstaller + GitHub Actions (`build-windows`) są gotowe; kompilacja `.pyd` i smoke-test `.exe` wykonują się na `windows-latest` w CI.

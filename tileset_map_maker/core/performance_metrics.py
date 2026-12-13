@@ -102,6 +102,18 @@ class PerformanceMetrics:
         except Exception:
             return 0.0
 
+    @staticmethod
+    def process_pss_mb() -> float:
+        """Returns Proportional Set Size (PSS) in MB on Linux (0.0 if unavailable)."""
+        try:
+            with open("/proc/self/smaps_rollup", "r", encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith("Pss:"):
+                        return round(int(line.split()[1]) / 1024.0, 2)
+        except (OSError, ValueError):
+            pass
+        return 0.0
+
     def summary(self) -> Dict[str, float | int]:
         return {
             "last_render_ms": round(self.last_render_ms, 3),
@@ -109,6 +121,7 @@ class PerformanceMetrics:
             "estimated_fps": round(self.estimated_fps, 1),
             "last_visible_items": self.visible_items[-1] if self.visible_items else 0,
             "memory_mb": self.process_memory_mb(),
+            "pss_mb": self.process_pss_mb(),
             "samples": len(self.render_ms),
             "pid": os.getpid(),
         }

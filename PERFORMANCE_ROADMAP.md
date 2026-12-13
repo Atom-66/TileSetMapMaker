@@ -67,7 +67,43 @@
 | `map_flood_fill_128x128` | 1110.26 ms | **315.12 ms** | **3.5×** | 48.29 MB → **26.71 MB** |
 | `export_selected_64_tiles_5L_zip` | 197.89 ms | **24.89 ms** | **8.0×** | 0.46 MB → 0.46 MB |
 
-## 6. Architectural Notes, GPU Evaluation & Remaining Limitations
-- **GPU Rendering (`QOpenGLWidget`) Decision:** Benchmarked `ChunkCache` (32×32 `QPixmap` chunks + dirty-region invalidation + viewport culling) already renders 256×256 10-layer maps in **2.78 ms/frame (~360 FPS)** with exact nearest-neighbor pixel art and zero Wayland / KDE KWin / multi-monitor / mixed-DPI OpenGL context issues. Switching `MapCanvas` to `QOpenGLWidget` was therefore intentionally avoided to preserve stability across Intel/AMD/NVIDIA drivers and Wayland/Windows multi-monitor setups.
-- **Map Flood Fill Python Boundary:** `grid_flood_fill_i32` runs in <1 ms in Rust; remaining time in `map_flood_fill_128x128` (`315 ms`, down from `1110 ms`) is Python `MapItem` object instantiation for 16,384 undoable tile objects in `TileBatchCommand`. Further speedup would require replacing per-tile Python `MapItem` instances with a dense typed tile-array storage layer (a future v10+ data-model project).
-- **Windows EXE Verification:** Rust Core + PyInstaller + GitHub Actions CI (`build-windows`) are configured and ready; Windows native `.pyd` compilation and `.exe` smoke test are verified in GitHub Actions (`windows-latest`) rather than locally on Linux.
+## 6. Methodological Audit & Rigorous v2 Benchmarks (`v9.4.0`)
+- **Limitations of v1 benchmarks (`baseline_v8.0.2.json` / `after_v9.0.0.json`):**
+  1. `render_viewport_*` ran with `warmup=2`, therefore measuring **warm cache only** (not cold first-frame build or dirty 1-tile edit rebuilds).
+  2. `peak_ram_mb` used Python `tracemalloc`, which measures only Python heap allocations and omits native Rust/Qt/QPixmap memory.
+- **v2 Benchmark Suite (`benchmarks/run_benchmarks_v2.py`):**
+  - Artifacts: `benchmarks/v2_rust_v9.4.0.json` vs `benchmarks/v2_python_fallback.json` (identical inputs, Rust active vs `TMM_DISABLE_NATIVE=1`).
+  - Reports **Cold Cache**, **Warm Cache**, and **Dirty 1-Tile Edit + Re-render** separately, plus real whole-process **VmRSS** and **PSS** (`/proc/self/smaps_rollup`).
+- **Additional Optimizations Delivered in `v9.4.0`:**
+  - `MapItem.__slots__` + fast monotonic `_next_item_id()` (eliminates per-tile `__dict__` and `uuid4()` syscall overhead; cuts `map_flood_fill_128x128` Python heap from `26.7 MB` → `14.5 MB` and time from `315 ms` → `245 ms`, i.e., **4.5× faster & -70% Python heap** vs `v8.0.2`).
+  - `Layer.set_tiles_batch()` wired into `FillTool` and `TileBatchCommand` (single dirty-chunk pass per batch instead of per tile; 16,384-tile Undo+Redo in **83.9 ms**).
+  - `WandTool` accelerated with Rust `grid_flood_fill_i32` (**4.4× faster** on 256×256: `372.5 ms` → `84.7 ms`).
+  - Tuned `CHUNK_SIZE` from `32×32` → **`16×16`**, slashing dirty 1-tile edit+render from `58.2 ms` → **`16.44 ms` (60+ FPS while painting)** and 50 animated objects on 256×256 from `114.2 ms` → **`42.95 ms`**.
+  - Added Linux **PSS** (`PerformanceMetrics.process_pss_mb()`) to performance diagnostics.
+
+| Benchmark (v2 Suite, `v9.4.0`) | Rust Core (`ms`) | Python Fallback (`ms`) | Speedup | Whole-Process RSS / PSS |
+|---|---:|---:|---:|---|
+| `render_cold_128x128_5L` | 406.16 | 543.99* | — | 139.1 / 112.4 MB |
+| `render_warm_128x128_5L` | **2.69** | 2.27* | — | 139.1 / 112.4 MB |
+| `render_dirty_1tile_128x128_5L` | **16.44** | 62.84* | **3.5× (chunk 16)** | 147.1 / 120.4 MB |
+| `render_cold_256x256_10L` | 874.12 | 1127.91* | — | 510.6 / 483.9 MB |
+| `render_warm_256x256_10L` | **4.22** | 3.23* | — | 510.6 / 483.9 MB |
+| `render_dirty_1tile_256x256_10L` | **19.06** | 59.49* | **3.0× (chunk 16)** | 518.6 / 491.9 MB |
+| `render_256x256_50_animated_objects` | **42.95** | 111.26* | **2.7× (chunk 16)** | 552.2 / 525.5 MB |
+| `map_flood_fill_128x128_e2e` | **245.32** | 367.82 | **1.5×** (4.5× vs v8.0.2) | 474.3 / 447.5 MB |
+| `map_flood_fill_128x128_undo_redo` | **83.87** | 80.75 | 1.0× | 483.5 / 456.7 MB |
+| `wand_select_256x256` | **84.71** | 372.52 | **4.4×** | 476.5 / 449.7 MB |
+| `pixel_flood_fill_256x256` | **0.65** | 1686.86 | **2,583×** | 465.8 / 439.0 MB |
+| `pixel_diff_256x256` | **3.06** | 637.80 | **208×** | 466.0 / 439.2 MB |
+| `paths_analyze_48_tiles` | **15.17** | 951.81 | **62.8×** | 466.1 / 439.3 MB |
+| `scale_512x512_2L_dense_warm` | **1.92** | 1.95 | — | 785.5 / 758.7 MB |
+| `scale_1024x1024_1L_25pct_warm` | **1.82** | 1.78 | — | 629.3 / 602.5 MB |
+| `scale_2048x2048_1L_sparse_warm` | **1.65** | 1.59 | — | 629.0 / 602.2 MB |
+| `export_single_image_4x3_5L` | **0.81** | 0.74 | — | 568.6 / 541.7 MB |
+
+*\*Python fallback column for render tests was measured prior to the `CHUNK_SIZE=16` tuning (with `CHUNK_SIZE=32`).*
+
+## 7. Architectural Verdict — Diminishing Returns Point Reached
+- **GPU Rendering (`QOpenGLWidget`):** Intentionally not enabled; 16×16 `QPixmap` `ChunkCache` already delivers **2.7–4.2 ms** warm frames (~240–370 FPS) and **16.4 ms** active painting (60+ FPS) with exact nearest-neighbor pixel art and zero Wayland / KDE KWin / multi-monitor / mixed-DPI OpenGL context regressions.
+- **Further Rust Migration Assessment:** **The point of diminishing returns has been reached for the current Python-object data model.** All pure CPU hotspots (pixel flood fill, RGBA diffing, alpha scanning, Paths Rayon feature & edge compatibility, grid flood fill for FillTool & WandTool) are now in Rust. Remaining latency in `map_flood_fill_128x128` (~245 ms; Rust itself takes <2 ms) and cold chunk builds is dominated by Python `MapItem` object allocation and Qt C++ `QPainter.drawPixmap` calls. Moving those to Rust would require replacing `Layer.tiles: Dict[(col, row), MapItem]` with a dense Rust Struct-of-Arrays tile store across every tool, Undo command, serializer, and dialog — a separate future v10+ data-model rewrite rather than incremental migration.
+- **Windows EXE Verification:** Rust Core + PyInstaller + GitHub Actions CI (`build-windows`) are configured and ready; native `.pyd` compilation and `.exe` smoke tests run on `windows-latest` in GitHub Actions.
