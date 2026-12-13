@@ -4,6 +4,11 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [7.1.2] - 2026-12-13
+
+### Bug fixes
+- **Added Dynamic Eraser Footprint Preview on Map Canvas:** `EraserTool` now exposes a shared footprint calculation (`compute_footprint_cells()` / `get_footprint_cells()`) used identically by both actual erasing and `MapCanvas` hover rendering, guaranteeing zero-offset accuracy across all eraser sizes (1×1, even, odd, up to 10×10), map edges, zoom levels, layer offsets, and right-click erasing. The live overlay renders a soft semi-transparent red fill, optional inner cell dividers for multi-tile erasers, and a high-contrast dual border readable on both light and dark surfaces even when the map grid is hidden, clearing immediately on cursor leave.
+
 ## [7.1.1] - 2026-12-13
 
 ### Improvements & Bug fixes

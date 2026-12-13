@@ -28,7 +28,6 @@ class EraserTool(BaseTool):
         self.session_changes.clear()
         self.removed_objects.clear()
         self.erased_coords.clear()
-        self.erased_coords.clear()
         self._erase_at(col, row, context)
 
     def on_drag(self, col: int, row: int, context: ToolContext) -> None:
@@ -99,6 +98,53 @@ class EraserTool(BaseTool):
                     return alpha > 10
         return True
 
+    @staticmethod
+    def compute_footprint_cells(
+        col: int,
+        row: int,
+        eraser_size: int,
+        map_width: int,
+        map_height: int,
+    ) -> List[Tuple[int, int]]:
+        """
+        Single source of truth for the exact grid cells covered by the eraser
+        at `(col, row)` with `eraser_size`, clipped to `[0..map_width-1, 0..map_height-1]`.
+        Shared by both `_erase_at()` and `MapCanvas` hover preview so the visual
+        outline can never diverge from actual tile removal by even a single cell.
+        """
+        size = max(1, int(eraser_size))
+        radius = (size - 1) // 2
+        extra = 1 if (size % 2 == 0) else 0
+        cells: List[Tuple[int, int]] = []
+        for dr in range(-radius, radius + extra + 1):
+            tr = row + dr
+            if not (0 <= tr < map_height):
+                continue
+            for dc in range(-radius, radius + extra + 1):
+                tc = col + dc
+                if 0 <= tc < map_width:
+                    cells.append((tc, tr))
+        return cells
+
+    def get_footprint_cells(self, col: int, row: int, context: ToolContext) -> List[Tuple[int, int]]:
+        """Returns the exact grid cells that would be erased for `context` at `(col, row)`."""
+        layer = context.active_layer
+        if (
+            not layer
+            or layer.locked
+            or context.project.get_effective_locked(layer)
+            or not context.project.get_effective_visible(layer)
+        ):
+            return []
+        eraser_size = getattr(context.brush_settings, "eraser_size", 1)
+        return self.compute_footprint_cells(
+            col,
+            row,
+            eraser_size,
+            context.project.map_width,
+            context.project.map_height,
+        )
+
     def _erase_at(self, col: int, row: int, context: ToolContext) -> None:
         layer = context.active_layer
         if not layer:
@@ -107,12 +153,8 @@ class EraserTool(BaseTool):
         ts = context.project.tile_size
         px = context.cursor_pixel_x
         py = context.cursor_pixel_y
-        w = context.project.map_width
-        h = context.project.map_height
-        eraser_size = getattr(context.brush_settings, "eraser_size", 1)
-
-        radius = (eraser_size - 1) // 2
-        extra = 1 if (eraser_size % 2 == 0) else 0
+        eraser_size = max(1, int(getattr(context.brush_settings, "eraser_size", 1)))
+        footprint_cells = self.get_footprint_cells(col, row, context)
 
         # 1. Check and remove freeform objects within the eraser footprint
         if eraser_size == 1:
@@ -129,30 +171,25 @@ class EraserTool(BaseTool):
                 return
         else:
             # Multi-tile eraser footprint object removal
-            for dr in range(-radius, radius + extra + 1):
-                for dc in range(-radius, radius + extra + 1):
-                    cur_px = (col + dc + 0.5) * ts
-                    cur_py = (row + dr + 0.5) * ts
-                    for obj in list(reversed(layer.objects)):
-                        if self.is_point_inside_object(obj, cur_px, cur_py, ts, context.asset_manager):
-                            layer.remove_object(obj.id)
-                            self.removed_objects.append(obj)
-                            context.project.is_modified = True
+            for tc, tr in footprint_cells:
+                cur_px = (tc + 0.5) * ts
+                cur_py = (tr + 0.5) * ts
+                for obj in list(reversed(layer.objects)):
+                    if self.is_point_inside_object(obj, cur_px, cur_py, ts, context.asset_manager):
+                        layer.remove_object(obj.id)
+                        self.removed_objects.append(obj)
+                        context.project.is_modified = True
 
-        # 2. Erase grid tiles within the eraser footprint
-        for dr in range(-radius, radius + extra + 1):
-            for dc in range(-radius, radius + extra + 1):
-                tc = col + dc
-                tr = row + dr
-                if 0 <= tc < w and 0 <= tr < h:
-                    coord = (tc, tr)
-                    if coord not in self.session_changes:
-                        prev = layer.get_tile(tc, tr)
-                        if prev:
-                            layer.remove_tile(tc, tr)
-                            self.session_changes[coord] = (prev.clone(), None)
-                            self.erased_coords.append(coord)
-                            context.project.is_modified = True
+        # 2. Erase grid tiles within the exact shared eraser footprint
+        for tc, tr in footprint_cells:
+            coord = (tc, tr)
+            if coord not in self.session_changes:
+                prev = layer.get_tile(tc, tr)
+                if prev:
+                    layer.remove_tile(tc, tr)
+                    self.session_changes[coord] = (prev.clone(), None)
+                    self.erased_coords.append(coord)
+                    context.project.is_modified = True
 
     def on_release(self, col: int, row: int, context: ToolContext) -> None:
         if not self.is_active:

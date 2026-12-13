@@ -325,6 +325,61 @@ class MapCanvas(QWidget):
             painter.setPen(pen)
             painter.drawRect(rect_px)
 
+        # Draw dynamic eraser footprint preview (exact match with EraserTool._erase_at)
+        if isinstance(effective_tool, EraserTool) and self.underMouse():
+            self.tool_context.active_layer = self.project.get_active_layer()
+            eraser_cells = effective_tool.get_footprint_cells(
+                self.tool_context.cursor_col,
+                self.tool_context.cursor_row,
+                self.tool_context,
+            )
+            if eraser_cells:
+                layer = self.tool_context.active_layer
+                off_x = float(layer.offset_x) if layer is not None else 0.0
+                off_y = float(layer.offset_y) if layer is not None else 0.0
+                tw = float(getattr(self.project, "tile_width", self.project.tile_size) or self.project.tile_size)
+                th = float(getattr(self.project, "tile_height", self.project.tile_size) or self.project.tile_size)
+
+                min_c = min(c for c, _ in eraser_cells)
+                max_c = max(c for c, _ in eraser_cells)
+                min_r = min(r for _, r in eraser_cells)
+                max_r = max(r for _, r in eraser_cells)
+
+                rect_px = QRectF(
+                    off_x + min_c * tw,
+                    off_y + min_r * th,
+                    (max_c - min_c + 1) * tw,
+                    (max_r - min_r + 1) * th,
+                )
+
+                # Soft semi-transparent red fill preserving underlying tile visibility
+                painter.fillRect(rect_px, QColor(239, 68, 68, 46))
+
+                # Subtle inner cell dividers for multi-tile erasers (helpful when grid is hidden)
+                z_scale = max(0.25, self.zoom)
+                if len(eraser_cells) > 1:
+                    sub_pen = QPen(QColor(239, 68, 68, 90))
+                    sub_pen.setWidthF(max(0.75, 1.0 / z_scale))
+                    painter.setPen(sub_pen)
+                    for c in range(min_c + 1, max_c + 1):
+                        x = off_x + c * tw
+                        painter.drawLine(QPointF(x, rect_px.top()), QPointF(x, rect_px.bottom()))
+                    for r in range(min_r + 1, max_r + 1):
+                        y = off_y + r * th
+                        painter.drawLine(QPointF(rect_px.left(), y), QPointF(rect_px.right(), y))
+
+                # High-contrast dual stroke (dark halo + bright red outline) readable on light & dark maps
+                halo_pen = QPen(QColor(0, 0, 0, 150))
+                halo_pen.setWidthF(max(1.5, 3.0 / z_scale))
+                painter.setPen(halo_pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(rect_px)
+
+                border_pen = QPen(QColor(239, 68, 68, 240))
+                border_pen.setWidthF(max(1.0, 1.75 / z_scale))
+                painter.setPen(border_pen)
+                painter.drawRect(rect_px)
+
         painter.restore()
 
         # TASK-203: Floating HUD Overlay
@@ -624,7 +679,7 @@ class MapCanvas(QWidget):
         if self.is_right_erasing and not (QApplication.mouseButtons() & Qt.MouseButton.RightButton):
             self.is_right_erasing = False
             self.eraser_tool.on_release(self.tool_context.cursor_col, self.tool_context.cursor_row, self.tool_context)
-            self.update()
+        self.update()
         super().leaveEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:

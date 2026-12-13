@@ -4,6 +4,11 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [7.1.2] - 2026-12-13
+
+### Poprawki błędów
+- **Dynamiczny podgląd obszaru działania gumki na mapie:** `EraserTool` udostępnia teraz wspólną funkcję wyznaczania kafelków (`compute_footprint_cells()` / `get_footprint_cells()`) wykorzystywaną jednocześnie przez usuwanie oraz podgląd na `MapCanvas`, co gwarantuje idealną zgodność co do kafelka dla wszystkich rozmiarów gumki (1×1, parzyste, nieparzyste, do 10×10), krawędzi mapy, przybliżeń, przesunięć warstw i gumki pod prawym przyciskiem myszy. Podgląd renderuje delikatne półprzezroczyste czerwone wypełnienie, wewnętrzne linie podziału przy większych rozmiarach oraz kontrastowy podwójny obrys czytelny na jasnych i ciemnych mapach także przy wyłączonej siatce, znikając natychmiast po opuszczeniu mapy.
+
 ## [7.1.1] - 2026-12-13
 
 ### Ulepszenia i poprawki błędów
