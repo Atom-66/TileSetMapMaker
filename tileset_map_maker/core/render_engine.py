@@ -19,6 +19,7 @@ from ..models.project import Project
 from ..models.layer import Layer, MapItem
 from .asset_manager import AssetManager
 from .performance_metrics import PerformanceMetrics
+from .animation import AnimationScheduler, AnimationDefinition
 
 
 class RenderOptions:
@@ -68,12 +69,17 @@ class RenderEngine:
     def __init__(self, asset_manager: AssetManager, autotile_engine: Optional[object] = None):
         self.asset_manager = asset_manager
         self.autotile_engine = autotile_engine
+        self.animation_scheduler = AnimationScheduler()
         self.metrics = PerformanceMetrics()
         self._tile_pixmap_cache: OrderedDict[
             Tuple[str, int, int, int, int], QPixmap
         ] = OrderedDict()
         self._tile_cache_limit = 2048
         self._tile_cache_limit_bytes = 64 * 1024 * 1024
+
+    def set_animation_preview_enabled(self, enabled: bool) -> None:
+        """Enables or pauses all application animations without deleting definitions."""
+        self.animation_scheduler.enabled = bool(enabled)
 
     def get_map_dimensions_px(self, project: Project) -> Tuple[int, int]:
         w_px = project.map_width * project.tile_size
@@ -147,6 +153,50 @@ class RenderEngine:
         if item.source_w <= 0 or item.source_h <= 0:
             return
         pixmap = self.asset_manager.get_pixmap(item.asset_id)
+        source_x, source_y = item.source_x, item.source_y
+        source_w, source_h = item.source_w, item.source_h
+
+        animation = getattr(item, "animation", None)
+        if isinstance(animation, dict):
+            animation = AnimationDefinition.from_dict(animation)
+        if isinstance(animation, AnimationDefinition) and animation.enabled:
+            frame = self.animation_scheduler.current_frame(
+                animation,
+                key=(item.col, item.row),
+            )
+            if frame is not None:
+                if frame.asset_id:
+                    frame_pixmap = self.asset_manager.get_pixmap(frame.asset_id)
+                    if frame_pixmap and not frame_pixmap.isNull():
+                        pixmap = frame_pixmap
+                if frame.source_w > 0 and frame.source_h > 0:
+                    source_x = frame.source_x
+                    source_y = frame.source_y
+                    source_w = frame.source_w
+                    source_h = frame.source_h
+
+        if not pixmap or pixmap.isNull():
+            if getattr(item, "properties", None):
+                autotile_id = item.properties.get("autotile_id")
+                if autotile_id and self.autotile_engine is not None:
+                    autotile = self.autotile_engine.get_rpg_autotile(autotile_id)
+                    if autotile is not None:
+                        animation = getattr(autotile, "animation", None)
+                        if isinstance(animation, dict):
+                            animation = AnimationDefinition.from_dict(animation)
+                        if isinstance(animation, AnimationDefinition) and animation.enabled:
+                            frame = self.animation_scheduler.current_frame(
+                                animation,
+                                key=(item.col, item.row),
+                            )
+                            if frame is not None:
+                                if frame.asset_id:
+                                    pixmap = self.asset_manager.get_pixmap(frame.asset_id)
+                                if frame.source_w > 0 and frame.source_h > 0:
+                                    source_x = frame.source_x
+                                    source_y = frame.source_y
+                                    source_w = frame.source_w
+                                    source_h = frame.source_h
         if (not pixmap or pixmap.isNull()) and self.autotile_engine is not None:
             autotile = self.autotile_engine.get_rpg_autotile(item.asset_id)
             if autotile is not None:
@@ -158,15 +208,15 @@ class RenderEngine:
 
         px_x, px_y = item.get_pixel_pos(tile_size)
         source_rect = QRectF(
-            item.source_x, item.source_y, item.source_w, item.source_h
+            source_x, source_y, source_w, source_h
         )
         cache_key = (
             item.asset_id,
             pixmap.cacheKey(),
-            item.source_x,
-            item.source_y,
-            item.source_w,
-            item.source_h,
+            source_x,
+            source_y,
+            source_w,
+            source_h,
         )
 
         has_transform = (

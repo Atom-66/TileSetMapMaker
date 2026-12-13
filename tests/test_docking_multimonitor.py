@@ -1,0 +1,329 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
+"""
+Focused verification tests for DockManager, floating QDockWidgets, and
+multi-monitor geometry recovery (including negative coordinates, vertical
+monitors, monitor disconnect, and Tileset Preview interaction while floating).
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtCore import QRect, QSettings, QSize, Qt
+from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtWidgets import QApplication
+
+from tileset_map_maker.core.config_manager import ConfigManager
+from tileset_map_maker.models.asset import TilesetConfig
+from tileset_map_maker.ui.dock_manager import (
+    compute_clamped_floating_rect,
+    is_rect_reachable_on_screens,
+)
+from tileset_map_maker.ui.main_window import MainWindow
+
+
+def _ensure_qapp() -> QApplication:
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication(sys.argv)
+    return app
+
+
+class TestMultiMonitorDocking(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = _ensure_qapp()
+
+    def test_01_multi_monitor_negative_and_vertical_coordinates(self) -> None:
+        # Left monitor (negative X), primary center, vertical right monitor, top monitor (negative Y)
+        screens = [
+            QRect(-1920, 0, 1920, 1080),   # Left secondary
+            QRect(0, 0, 2560, 1440),       # Primary
+            QRect(2560, -200, 1080, 1920), # Vertical right
+            QRect(0, -1080, 1920, 1080),   # Top secondary
+        ]
+
+        # Panel on left monitor (negative X) must remain reachable and untouched
+        left_panel = QRect(-1400, 120, 360, 540)
+        self.assertTrue(is_rect_reachable_on_screens(left_panel, screens))
+        self.assertEqual(compute_clamped_floating_rect(left_panel, screens), left_panel)
+
+        # Panel on top monitor (negative Y) must remain reachable and untouched
+        top_panel = QRect(400, -800, 420, 500)
+        self.assertTrue(is_rect_reachable_on_screens(top_panel, screens))
+        self.assertEqual(compute_clamped_floating_rect(top_panel, screens), top_panel)
+
+        # Panel on vertical right monitor must remain reachable and untouched
+        vert_panel = QRect(2640, 100, 400, 900)
+        self.assertTrue(is_rect_reachable_on_screens(vert_panel, screens))
+        self.assertEqual(compute_clamped_floating_rect(vert_panel, screens), vert_panel)
+
+        # Simulate disconnecting right & left monitors -> only primary remains
+        only_primary = [QRect(0, 0, 1920, 1080)]
+        self.assertFalse(is_rect_reachable_on_screens(vert_panel, only_primary))
+        recovered = compute_clamped_floating_rect(vert_panel, only_primary)
+        self.assertTrue(is_rect_reachable_on_screens(recovered, only_primary))
+        self.assertEqual(recovered.width(), 400)
+        self.assertEqual(recovered.height(), 900)
+        self.assertGreaterEqual(recovered.left(), 0)
+        self.assertLessEqual(recovered.right(), 1920)
+
+        # Degenerate 0x0 floating panel is repaired to a usable size
+        tiny = QRect(9999, 9999, 0, 0)
+        repaired = compute_clamped_floating_rect(tiny, only_primary, min_size=QSize(160, 120))
+        self.assertTrue(is_rect_reachable_on_screens(repaired, only_primary))
+        self.assertGreaterEqual(repaired.width(), 160)
+        self.assertGreaterEqual(repaired.height(), 120)
+
+    def test_02_floating_dock_lifecycle_visibility_recovery_and_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = ConfigManager(config_path=os.path.join(tmpdir, "config.json"))
+            iso_settings = QSettings(os.path.join(tmpdir, "settings.ini"), QSettings.Format.IniFormat)
+            win = MainWindow(config_manager=cfg, settings=iso_settings)
+            win.show()
+            self.app.processEvents()
+
+            try:
+                # All 8 docks must be registered with DockManager
+                self.assertEqual(len(win.dock_manager.registered_docks()), 9)
+
+                # Float Tileset Preview & Layers simultaneously
+                preview = win.tileset_preview_dock
+                layers = win.layer_dock
+                preview.setFloating(True)
+                layers.setFloating(True)
+                self.app.processEvents()
+
+                self.assertTrue(preview.isFloating())
+                self.assertFalse(preview.isHidden())
+                self.assertEqual(
+                    preview.windowFlags() & Qt.WindowType.WindowType_Mask,
+                    Qt.WindowType.Window,
+                )
+                self.assertFalse(preview.testAttribute(Qt.WidgetAttribute.WA_DeleteOnClose))
+
+                # Switching tools, active map, and language must NOT hide floating panels
+                win.tool_panel.select_tool_by_key("eraser")
+                win.tool_panel.select_tool_by_key("brush")
+                win.project.add_map(name="Map 2", width=20, height=15, tile_size=32)
+                win._apply_language("pl")
+                win._apply_language("en")
+                self.app.processEvents()
+
+                self.assertTrue(preview.isFloating())
+                self.assertFalse(preview.isHidden())
+                self.assertTrue(layers.isFloating())
+                self.assertFalse(layers.isHidden())
+
+                # Closing a floating dock hides it without destroying it, and View toggle restores it
+                preview.close()
+                self.app.processEvents()
+                self.assertTrue(preview.isHidden())
+                preview.toggleViewAction().trigger()
+                self.app.processEvents()
+                self.assertFalse(preview.isHidden())
+
+                # Simulate off-screen lost panel & recover via Bring All Panels Back
+                preview.setGeometry(QRect(9500, 9500, 320, 400))
+                self.app.processEvents()
+                win._bring_all_panels_back()
+                self.app.processEvents()
+                self.assertTrue(preview.isFloating())
+                self.assertFalse(preview.isHidden())
+                self.assertLess(preview.x(), 4000)
+
+                # Export & re-apply floating metadata (simulating restart)
+                meta = win.dock_manager.export_metadata()
+                self.assertTrue(meta["TilesetPreviewDock"]["floating"])
+                self.assertTrue(meta["RightDockLayers"]["floating"])
+
+                # Dock All Panels re-docks both without losing widgets
+                win._dock_all_panels()
+                self.app.processEvents()
+                self.assertFalse(preview.isFloating())
+                self.assertFalse(layers.isFloating())
+                self.assertFalse(preview.isHidden())
+
+                # Re-applying saved metadata restores floating state cleanly
+                win.dock_manager.apply_metadata(meta)
+                self.app.processEvents()
+                self.assertTrue(preview.isFloating())
+                self.assertTrue(layers.isFloating())
+                self.assertFalse(preview.isHidden())
+
+                # Repeated float/dock cycles produce zero duplicate docks
+                for _ in range(5):
+                    preview.setFloating(False)
+                    self.app.processEvents()
+                    preview.setFloating(True)
+                    self.app.processEvents()
+                self.assertEqual(len(win.dock_manager.registered_docks()), 9)
+
+                # Tileset Preview stays fully functional while floating
+                img_path = os.path.join(tmpdir, "ts_48.png")
+                img = QImage(96, 96, QImage.Format.Format_ARGB32)
+                img.fill(QColor("#22c55e"))
+                img.save(img_path)
+                asset, _, _ = win.asset_manager.import_single_file(
+                    img_path, default_tileset_config=TilesetConfig(tile_width=48, tile_height=48)
+                )
+                win.tileset_palette.set_active_asset(asset)
+                win.tileset_palette.canvas.select_all()
+                self.app.processEvents()
+                self.assertEqual(len(win.tileset_palette.canvas.get_selected_cells()), 4)
+            finally:
+                win.project.is_modified = False
+                win.close()
+                self.app.processEvents()
+
+    def test_03_path_generator_zoom_buttons_maximize_and_persistence(self) -> None:
+        from PyQt6.QtCore import QSettings
+        from tileset_map_maker.core.asset_manager import AssetManager
+        from tileset_map_maker.core.autotile_engine import AutoTileEngine
+        from tileset_map_maker.core.localization import get_localization
+        from tileset_map_maker.ui.dialogs.path_generator_dialog import PathGeneratorDialog
+
+        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        settings.remove("dialogs/path_generator")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            am = AssetManager()
+            img_path = os.path.join(tmpdir, "sheet.png")
+            img = QImage(96, 96, QImage.Format.Format_ARGB32)
+            img.fill(QColor("#16a34a"))
+            img.save(img_path)
+            asset, _, _ = am.import_single_file(
+                img_path, default_tileset_config=TilesetConfig(tile_width=32, tile_height=32)
+            )
+            engine = AutoTileEngine(asset_manager=am)
+
+            get_localization().set_language("en")
+            dlg = PathGeneratorDialog(engine, am, initial_asset_id=asset.id)
+            dlg.show()
+            self.app.processEvents()
+            try:
+                # 1. Windows/Linux maximize & resize flags
+                flags = dlg.windowFlags()
+                self.assertTrue(bool(flags & Qt.WindowType.WindowMaximizeButtonHint))
+                self.assertTrue(bool(flags & Qt.WindowType.WindowMinimizeButtonHint))
+                self.assertFalse(bool(flags & Qt.WindowType.MSWindowsFixedSizeDialogHint))
+                self.assertTrue(dlg.isSizeGripEnabled())
+
+                # 2. All 3 zoom buttons have valid icons, readable size, tooltips & work
+                for btn in (dlg.btn_zoom_out, dlg.btn_zoom_reset, dlg.btn_zoom_in):
+                    self.assertFalse(btn.icon().isNull())
+                    self.assertGreaterEqual(btn.width(), 26)
+                    self.assertGreaterEqual(btn.height(), 26)
+                    self.assertTrue(bool(btn.toolTip().strip()))
+
+                z0 = dlg.sheet_canvas.zoom
+                dlg.btn_zoom_in.click()
+                self.assertGreater(dlg.sheet_canvas.zoom, z0)
+                dlg.btn_zoom_reset.click()
+                self.assertAlmostEqual(dlg.sheet_canvas.zoom, 1.0)
+                dlg.btn_zoom_out.click()
+                self.assertLess(dlg.sheet_canvas.zoom, 1.0)
+
+                # 3. English UI must NOT show hardcoded Polish "Pojedynczy kafelek"
+                self.assertNotIn("Pojedynczy kafelek", dlg.lbl_status.text())
+
+                # 4. Enlarging dialog scales sandbox tile size responsively
+                ts_small = dlg.sandbox._effective_tile_size()
+                dlg.resize(1500, 960)
+                self.app.processEvents()
+                self.assertGreaterEqual(dlg.sandbox._effective_tile_size(), ts_small)
+            finally:
+                dlg.close()
+                self.app.processEvents()
+
+            # 5. Saved geometry is persisted & clamped cleanly to available screen on reopen
+            saved_rect = settings.value("dialogs/path_generator/rect")
+            self.assertIsNotNone(saved_rect)
+            self.assertEqual(len(saved_rect), 4)
+            self.assertGreaterEqual(int(saved_rect[2]), 1400)
+            self.assertGreaterEqual(int(saved_rect[3]), 900)
+
+            dlg2 = PathGeneratorDialog(engine, am, initial_asset_id=asset.id)
+            try:
+                self.assertGreaterEqual(dlg2.width(), 920)
+                self.assertGreaterEqual(dlg2.height(), 640)
+            finally:
+                dlg2.close()
+                settings.remove("dialogs/path_generator")
+                self.app.processEvents()
+
+    def test_04_restore_default_toolbar_and_dock_restart_scenarios(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = os.path.join(tmpdir, "config.json")
+            ini_path = os.path.join(tmpdir, "settings.ini")
+
+            def _make_win() -> MainWindow:
+                s = QSettings(ini_path, QSettings.Format.IniFormat)
+                w = MainWindow(config_manager=ConfigManager(config_path=cfg_path), settings=s)
+                w.resize(1400, 880)
+                w.show()
+                self.app.processEvents()
+                return w
+
+            # 1. First launch: all panels docked, toolbar categories compact (no 64px gaps on 1-button categories)
+            win = _make_win()
+            try:
+                for dock in win.dock_manager.registered_docks():
+                    self.assertFalse(dock.isFloating(), f"{dock.objectName()} should start docked")
+                for cid in ("stamps", "map", "workspace", "system"):
+                    cw = win.toolbar.category_widgets.get(cid)
+                    if cw is not None:
+                        self.assertLessEqual(cw.width(), cw.sizeHint().width() + 2)
+
+                # 2. Repeated Restore Default Toolbar produces identical compact layout & never floats/alters docks
+                win.history_dock.hide()
+                win.tileset_preview_dock.setFloating(True)
+                self.app.processEvents()
+                for _ in range(3):
+                    win.toolbar_manager.reset_to_default(save=True)
+                    self.app.processEvents()
+                for cid in ("stamps", "map", "workspace", "system"):
+                    cw = win.toolbar.category_widgets.get(cid)
+                    if cw is not None:
+                        self.assertLessEqual(cw.width(), cw.sizeHint().width() + 2)
+                # Toolbar reset must NOT alter dock floating or hidden state
+                self.assertTrue(win.tileset_preview_dock.isFloating())
+                self.assertTrue(win.history_dock.isHidden())
+            finally:
+                win.project.is_modified = False
+                win.close()
+                self.app.processEvents()
+
+            # 3. Restart with intentionally floating Tileset Preview & hidden History -> preserved!
+            win2 = _make_win()
+            try:
+                self.assertTrue(win2.tileset_preview_dock.isFloating())
+                self.assertFalse(win2.layer_dock.isFloating())
+                self.assertTrue(win2.history_dock.isHidden())
+
+                # 4. Re-dock Tileset Preview & close
+                win2.tileset_preview_dock.setFloating(False)
+                self.app.processEvents()
+                self.assertFalse(win2.tileset_preview_dock.isFloating())
+            finally:
+                win2.project.is_modified = False
+                win2.close()
+                self.app.processEvents()
+
+            # 5. Restart after re-docking -> both Layers & Tileset Preview stay docked!
+            win3 = _make_win()
+            try:
+                self.assertFalse(win3.tileset_preview_dock.isFloating())
+                self.assertFalse(win3.layer_dock.isFloating())
+                self.assertTrue(win3.history_dock.isHidden())
+            finally:
+                win3.project.is_modified = False
+                win3.close()
+                self.app.processEvents()
+
+
+if __name__ == "__main__":
+    unittest.main()

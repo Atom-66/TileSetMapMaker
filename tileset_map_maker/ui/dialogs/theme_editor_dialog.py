@@ -154,6 +154,8 @@ class ThemeEditorDialog(QDialog):
         self._adv_rows: Dict[str, _ColorRowWidget] = {}
 
         self.setWindowTitle(tr("theme.editor.title"))
+        from ..dock_manager import configure_resizable_dialog
+        configure_resizable_dialog(self)
         self.resize(680, 620)
         self._init_ui()
         self._update_contrast_panel()

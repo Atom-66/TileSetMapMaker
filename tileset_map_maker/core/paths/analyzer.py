@@ -252,7 +252,7 @@ class TileAnalyzer:
 
         fp = self._sheet_fingerprint(packed, cache_key=cache_key or asset_id)
         v_key = (
-            fp, col, row, w_t, h_t, ts,
+            fp, col, row, w_t, h_t, ts, th,
             reference_inner_rgb, reference_outer_rgb, reference_outer_transparent,
         )
         cached = self._variant_cache.get(v_key)
@@ -260,7 +260,8 @@ class TileAnalyzer:
             self._variant_cache.move_to_end(v_key)
             return cached.clone(preserve_id=False)
 
-        px_x, px_y, px_w, px_h = col * ts, row * ts, w_t * ts, h_t * ts
+        height = th if tileset_config is not None else ts
+        px_x, px_y, px_w, px_h = col * ts, row * height, w_t * ts, h_t * height
         if tileset_config is not None:
             rx0, ry0, rtw, rth = tileset_config.get_tile_rect(col, row)
             rx1, ry1, rtw2, rth2 = tileset_config.get_tile_rect(col + w_t - 1, row + h_t - 1)

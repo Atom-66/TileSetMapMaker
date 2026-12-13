@@ -61,6 +61,7 @@ class MapCanvas(QWidget):
         self.render_engine = render_engine
         self.asset_manager = asset_manager
         self.history_manager = history_manager
+        self.render_engine.animation_scheduler.tick.connect(self.update)
 
         self.active_tool: Optional[BaseTool] = None
         self.eraser_tool = EraserTool()
@@ -174,6 +175,13 @@ class MapCanvas(QWidget):
             self.show_grid = visible
         self.update()
         return self.show_grid
+
+    def toggle_animation_preview(self, enabled: Optional[bool] = None) -> bool:
+        if enabled is None:
+            enabled = not self.render_engine.animation_scheduler.enabled
+        self.render_engine.set_animation_preview_enabled(bool(enabled))
+        self.update()
+        return bool(enabled)
 
     def fit_to_view(self) -> None:
         w_px, h_px = self.render_engine.get_map_dimensions_px(self.project)

@@ -8,6 +8,7 @@ from PyQt6.QtCore import Qt, QPoint, QRect
 from PyQt6.QtGui import QImage, QColor, QPainter, QPixmap
 
 from tileset_map_maker.models.asset import Asset, AssetType, TilesetConfig
+from tileset_map_maker.core.localization import tr
 from tileset_map_maker.models.project import Project
 from tileset_map_maker.models.layer import ItemType
 from tileset_map_maker.core.asset_manager import AssetManager
@@ -399,7 +400,7 @@ class TestOneTilePathsSystem(unittest.TestCase):
         )
         self.assertIsNotNone(src_img)
         self.assertFalse(src_img.isNull())
-        self.assertIn("poza zakresem", desc)
+        self.assertEqual(desc, tr("path_gen.desc_out_of_bounds"))
 
     # 13. Brak crashy podczas całego procesu (End-to-End)
     def test_13_no_crashes_end_to_end(self):

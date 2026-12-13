@@ -289,6 +289,8 @@ class ConfigManager:
             if asset.id not in node.asset_ids:
                 node.asset_ids.append(asset.id)
 
+        if hasattr(asset_manager, "invalidate_search_index"):
+            asset_manager.invalidate_search_index()
         asset_manager.assets_changed.emit()
         asset_manager.categories_changed.emit()
 

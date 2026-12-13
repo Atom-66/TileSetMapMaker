@@ -1,0 +1,1010 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
+"""
+Independent dockable Paths Library panel (List / Grid views, folders, search,
+filtering, sorting, favorites, context menu, and non-destructive preset actions).
+"""
+import os
+import time
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from PyQt6.QtCore import QSettings, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QIcon, QPixmap
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListView,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QStackedWidget,
+    QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..core.localization import get_localization, tr
+from ..core.paths.prebuilt_analyzer import (
+    analyze_prebuilt_region,
+    detect_material_groups,
+    detect_tilesetter_blocks_in_sheet,
+)
+from ..core.rpg_autotile import (
+    AutotileFormat,
+    RPGAutotile,
+    extract_packed_tileset_image,
+    synthesize_from_tileset_context,
+)
+from .dock_manager import configure_resizable_dialog
+from .icons import IconFactory
+from .theme_manager import get_theme_manager
+
+
+_ROLE_ITEM_TYPE = Qt.ItemDataRole.UserRole + 1  # "path" | "folder"
+_ROLE_ITEM_ID = Qt.ItemDataRole.UserRole + 2    # autotile.id | folder_name
+
+
+class BatchPathsImportDialog(QDialog):
+    """
+    One-click batch importer for multi-material PNG tileset sheets (such as
+    47-blob 12x4 / 24x8 sheets or grouped PNG regions). Previews each detected
+    material and lets the user import all or selected paths into PathsPanel.
+    """
+
+    def __init__(
+        self,
+        sheet,
+        tw: int,
+        th: int,
+        blocks: List[Tuple[int, int, int, int, int]],
+        default_folder: str,
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(tr("paths_panel.batch_import.title"))
+        configure_resizable_dialog(self)
+        self.resize(620, 480)
+        self._blocks = blocks
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
+
+        lbl_info = QLabel(
+            tr("paths_panel.batch_import.subtitle", count=len(blocks)), self
+        )
+        lbl_info.setWordWrap(True)
+        root.addWidget(lbl_info)
+
+        folder_row = QHBoxLayout()
+        folder_row.addWidget(QLabel(tr("paths_panel.batch_import.folder_label"), self))
+        self.edit_folder = QLineEdit(default_folder, self)
+        folder_row.addWidget(self.edit_folder, 1)
+
+        btn_all = QPushButton(tr("paths_panel.batch_import.select_all"), self)
+        btn_all.clicked.connect(lambda: self._set_all_checked(True))
+        folder_row.addWidget(btn_all)
+
+        btn_none = QPushButton(tr("paths_panel.batch_import.select_none"), self)
+        btn_none.clicked.connect(lambda: self._set_all_checked(False))
+        folder_row.addWidget(btn_none)
+        root.addLayout(folder_row)
+
+        self.list_blocks = QListWidget(self)
+        self.list_blocks.setViewMode(QListView.ViewMode.IconMode)
+        self.list_blocks.setResizeMode(QListView.ResizeMode.Adjust)
+        self.list_blocks.setMovement(QListView.Movement.Static)
+        self.list_blocks.setWrapping(True)
+        self.list_blocks.setIconSize(QSize(56, 56))
+        self.list_blocks.setGridSize(QSize(96, 92))
+        self.list_blocks.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        for idx, (bc, br, bw, bh, bscale) in enumerate(blocks, 1):
+            cell_w = tw * bscale
+            cell_h = th * bscale
+            # Preview sample: use the center tile (9, 2) or TL corner (1, 0) if 47-blob
+            px = (bc + 1 * bscale) * tw if bw >= 12 * bscale else bc * tw
+            py = (br + 0 * bscale) * th
+            pw = min(cell_w * 2, sheet.width() - px)
+            ph = min(cell_h * 2, sheet.height() - py)
+            crop = sheet.copy(px, py, max(tw, pw), max(th, ph))
+            pm = QPixmap.fromImage(crop).scaled(
+                56, 56, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation
+            )
+            item = QListWidgetItem(QIcon(pm), f"#{idx} ({cell_w}×{cell_h})")
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked)
+            item.setData(Qt.ItemDataRole.UserRole, idx - 1)
+            self.list_blocks.addItem(item)
+
+        root.addWidget(self.list_blocks, 1)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        btn_ok = QPushButton(tr("paths_panel.batch_import.btn_import"), self)
+        btn_ok.setDefault(True)
+        btn_ok.clicked.connect(self.accept)
+        btns.addWidget(btn_ok)
+        btn_cancel = QPushButton(tr("button.cancel"), self)
+        btn_cancel.clicked.connect(self.reject)
+        btns.addWidget(btn_cancel)
+        root.addLayout(btns)
+
+    def _set_all_checked(self, checked: bool) -> None:
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        for i in range(self.list_blocks.count()):
+            self.list_blocks.item(i).setCheckState(state)
+
+    def selected_blocks(self) -> List[Tuple[int, int, int, int, int]]:
+        out: List[Tuple[int, int, int, int, int]] = []
+        for i in range(self.list_blocks.count()):
+            it = self.list_blocks.item(i)
+            if it and it.checkState() == Qt.CheckState.Checked:
+                idx = int(it.data(Qt.ItemDataRole.UserRole))
+                out.append(self._blocks[idx])
+        return out
+
+    def target_folder(self) -> str:
+        return self.edit_folder.text().strip().strip("/")
+
+
+class PathsPanel(QWidget):
+    """
+    Full-featured dockable Paths Library panel styled to match Tileset Library
+    and Stamps Library.
+    """
+
+    path_activated = pyqtSignal(object)          # RPGAutotile
+    create_path_requested = pyqtSignal()
+    edit_path_requested = pyqtSignal(str)        # autotile_id
+    show_source_tileset_requested = pyqtSignal(str)  # source_asset_id
+    paths_modified = pyqtSignal()
+
+    def __init__(
+        self,
+        autotile_engine: Any,
+        asset_manager: Any,
+        *,
+        get_current_tileset_id: Optional[Callable[[], Optional[str]]] = None,
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__(parent)
+        self.setObjectName("PathsPanel")
+        self.engine = autotile_engine
+        self.asset_manager = asset_manager
+        self._get_current_tileset_id = get_current_tileset_id
+
+        self._settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        self._view_mode: str = str(self._settings.value("paths_panel/view_mode", "list") or "list")
+        if self._view_mode not in ("list", "grid"):
+            self._view_mode = "list"
+        self._thumb_size: int = max(32, min(96, int(self._settings.value("paths_panel/thumb_size", 48))))
+        self._active_path_id: Optional[str] = None
+        self._custom_folders: List[str] = list(self._settings.value("paths_panel/folders", []) or [])
+        saved_exp = self._settings.value("paths_panel/expanded_folders", []) or []
+        self._expanded_folders: Set[str] = set(str(x) for x in saved_exp if x)
+
+        self._init_ui()
+        get_localization().languageChanged.connect(self._apply_language)
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+        if self.asset_manager is not None and hasattr(self.asset_manager, "autotiles_changed"):
+            self.asset_manager.autotiles_changed.connect(self.refresh)
+        self.refresh()
+
+    # ------------------------------------------------------------------
+    # UI CONSTRUCTION
+    # ------------------------------------------------------------------
+    def _make_icon_btn(
+        self,
+        icon_name: str,
+        tooltip: str,
+        slot: Callable,
+        *,
+        checkable: bool = False,
+    ) -> QToolButton:
+        btn = QToolButton(self)
+        btn.setIcon(IconFactory.get_icon(icon_name, 15))
+        btn.setIconSize(QSize(15, 15))
+        btn.setFixedSize(26, 26)
+        btn.setToolTip(tooltip)
+        btn.setCheckable(checkable)
+        btn.setAutoRaise(False)
+        btn.clicked.connect(slot)
+        return btn
+
+    def _init_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(6, 6, 6, 6)
+        root.setSpacing(5)
+
+        # Row 1: Count + management toolbar
+        header = QHBoxLayout()
+        header.setSpacing(3)
+        self.lbl_title = QLabel(tr("paths_panel.title", count=0), self)
+        self.lbl_title.setStyleSheet("font-weight: 600;")
+        header.addWidget(self.lbl_title, 1)
+
+        self.btn_add = self._make_icon_btn("plus", tr("paths_panel.action.add"), self._on_add_clicked)
+        self.btn_batch_import = self._make_icon_btn("import", tr("paths_panel.action.batch_import"), self._on_batch_import_clicked)
+        self.btn_edit = self._make_icon_btn("pencil", tr("paths_panel.action.edit"), self._on_edit_selected)
+        self.btn_duplicate = self._make_icon_btn("copy", tr("paths_panel.action.duplicate"), self._on_duplicate_selected)
+        self.btn_new_folder = self._make_icon_btn("folder", tr("paths_panel.action.new_folder"), self._create_folder)
+        self.btn_delete = self._make_icon_btn("trash", tr("paths_panel.action.delete"), self._on_delete_selected)
+        self.btn_display = self._make_icon_btn("settings", tr("paths_panel.action.display_settings"), self._open_display_menu)
+
+        for b in (
+            self.btn_add,
+            self.btn_batch_import,
+            self.btn_edit,
+            self.btn_duplicate,
+            self.btn_new_folder,
+            self.btn_delete,
+            self.btn_display,
+        ):
+            header.addWidget(b)
+        root.addLayout(header)
+
+        # Row 2: Search box
+        self.edit_search = QLineEdit(self)
+        self.edit_search.setClearButtonEnabled(True)
+        self.edit_search.setPlaceholderText(tr("paths_panel.search_placeholder"))
+        self.edit_search.textChanged.connect(self.refresh)
+        root.addWidget(self.edit_search)
+
+        # Row 3: View toggle + Filter + Sort
+        controls = QHBoxLayout()
+        controls.setSpacing(3)
+
+        self.btn_view_list = self._make_icon_btn(
+            "list", tr("paths_panel.view.list"), lambda: self.set_view_mode("list"), checkable=True
+        )
+        self.btn_view_grid = self._make_icon_btn(
+            "grid", tr("paths_panel.view.grid"), lambda: self.set_view_mode("grid"), checkable=True
+        )
+        controls.addWidget(self.btn_view_list)
+        controls.addWidget(self.btn_view_grid)
+
+        self.cmb_filter = QComboBox(self)
+        self.cmb_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_filter.currentIndexChanged.connect(self.refresh)
+        controls.addWidget(self.cmb_filter, 1)
+
+        self.cmb_sort = QComboBox(self)
+        self.cmb_sort.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_sort.currentIndexChanged.connect(self.refresh)
+        controls.addWidget(self.cmb_sort, 1)
+        root.addLayout(controls)
+
+        self._populate_filter_combo()
+        self._populate_sort_combo()
+
+        # Stacked content: List (Tree with folders) & Grid (responsive IconMode)
+        self.stack = QStackedWidget(self)
+
+        # 0: List / Folder Tree View
+        self.tree = QTreeWidget(self.stack)
+        self.tree.setHeaderHidden(True)
+        self.tree.setIndentation(16)
+        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._on_tree_context_menu)
+        self.tree.itemClicked.connect(self._on_tree_item_clicked)
+        self.tree.itemDoubleClicked.connect(self._on_tree_item_double_clicked)
+        self.tree.itemExpanded.connect(self._on_folder_expanded)
+        self.tree.itemCollapsed.connect(self._on_folder_collapsed)
+        self.stack.addWidget(self.tree)
+
+        # 1: Grid View
+        self.grid_list = QListWidget(self.stack)
+        self.grid_list.setViewMode(QListView.ViewMode.IconMode)
+        self.grid_list.setResizeMode(QListView.ResizeMode.Adjust)
+        self.grid_list.setMovement(QListView.Movement.Static)
+        self.grid_list.setWrapping(True)
+        self.grid_list.setWordWrap(True)
+        self.grid_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.grid_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.grid_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.grid_list.customContextMenuRequested.connect(self._on_grid_context_menu)
+        self.grid_list.itemClicked.connect(self._on_grid_item_clicked)
+        self.grid_list.itemDoubleClicked.connect(self._on_grid_item_double_clicked)
+        self.stack.addWidget(self.grid_list)
+
+        root.addWidget(self.stack, 1)
+
+        # Empty-state hint
+        self.lbl_empty = QLabel(tr("paths_panel.empty"), self)
+        self.lbl_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_empty.setWordWrap(True)
+        self.lbl_empty.setStyleSheet("color: #71717a; font-size: 11px; padding: 12px;")
+        self.lbl_empty.hide()
+        root.addWidget(self.lbl_empty)
+
+        self._apply_view_mode_ui()
+
+    def _populate_filter_combo(self) -> None:
+        cur = self.cmb_filter.currentData() or "all"
+        self.cmb_filter.blockSignals(True)
+        self.cmb_filter.clear()
+        self.cmb_filter.addItem(tr("paths_panel.filter.all"), "all")
+        self.cmb_filter.addItem(tr("paths_panel.filter.current_tileset"), "current_tileset")
+        self.cmb_filter.addItem(tr("paths_panel.filter.favorites"), "favorites")
+        # Dynamic tile sizes present in saved paths
+        sizes = sorted({f"{a.tile_size}x{a.tile_height}" for a in self._all_active_autotiles()})
+        for sz in sizes:
+            self.cmb_filter.addItem(tr("paths_panel.filter.size", size=sz.replace("x", "×")), f"size:{sz}")
+        idx = self.cmb_filter.findData(cur)
+        self.cmb_filter.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cmb_filter.blockSignals(False)
+
+    def _populate_sort_combo(self) -> None:
+        cur = self.cmb_sort.currentData() or "name"
+        self.cmb_sort.blockSignals(True)
+        self.cmb_sort.clear()
+        self.cmb_sort.addItem(tr("paths_panel.sort.name"), "name")
+        self.cmb_sort.addItem(tr("paths_panel.sort.created"), "created")
+        self.cmb_sort.addItem(tr("paths_panel.sort.last_used"), "last_used")
+        self.cmb_sort.addItem(tr("paths_panel.sort.tile_size"), "tile_size")
+        self.cmb_sort.addItem(tr("paths_panel.sort.source"), "source")
+        self.cmb_sort.addItem(tr("paths_panel.sort.material"), "strategy")
+        idx = self.cmb_sort.findData(cur)
+        self.cmb_sort.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cmb_sort.blockSignals(False)
+
+    def _apply_language(self, *_args: Any) -> None:
+        self.btn_add.setToolTip(tr("paths_panel.action.add"))
+        self.btn_batch_import.setToolTip(tr("paths_panel.action.batch_import"))
+        self.btn_edit.setToolTip(tr("paths_panel.action.edit"))
+        self.btn_duplicate.setToolTip(tr("paths_panel.action.duplicate"))
+        self.btn_new_folder.setToolTip(tr("paths_panel.action.new_folder"))
+        self.btn_delete.setToolTip(tr("paths_panel.action.delete"))
+        self.btn_display.setToolTip(tr("paths_panel.action.display_settings"))
+        self.edit_search.setPlaceholderText(tr("paths_panel.search_placeholder"))
+        self.btn_view_list.setToolTip(tr("paths_panel.view.list"))
+        self.btn_view_grid.setToolTip(tr("paths_panel.view.grid"))
+        self.lbl_empty.setText(tr("paths_panel.empty"))
+        self._populate_filter_combo()
+        self._populate_sort_combo()
+        self.refresh()
+
+    def _on_theme_changed(self, *_args: Any) -> None:
+        for btn, name in (
+            (self.btn_add, "plus"),
+            (self.btn_batch_import, "import"),
+            (self.btn_edit, "pencil"),
+            (self.btn_duplicate, "copy"),
+            (self.btn_new_folder, "folder"),
+            (self.btn_delete, "trash"),
+            (self.btn_display, "settings"),
+            (self.btn_view_list, "list"),
+            (self.btn_view_grid, "grid"),
+        ):
+            btn.setIcon(IconFactory.get_icon(name, 15))
+        self.refresh()
+
+    # ------------------------------------------------------------------
+    # DATA COLLECTION, FILTERING & SORTING
+    # ------------------------------------------------------------------
+    def _all_active_autotiles(self) -> List[RPGAutotile]:
+        merged: Dict[str, RPGAutotile] = {}
+        if self.asset_manager is not None and hasattr(self.asset_manager, "rpg_autotiles"):
+            for k, v in self.asset_manager.rpg_autotiles.items():
+                if not getattr(v, "archived", False):
+                    merged[k] = v
+        if self.engine is not None and hasattr(self.engine, "rpg_autotiles"):
+            for k, v in self.engine.rpg_autotiles.items():
+                if not getattr(v, "archived", False):
+                    merged[k] = v
+        return list(merged.values())
+
+    def _get_autotile(self, at_id: Optional[str]) -> Optional[RPGAutotile]:
+        if not at_id:
+            return None
+        if self.engine is not None and hasattr(self.engine, "rpg_autotiles"):
+            at = self.engine.rpg_autotiles.get(at_id)
+            if at is not None and not getattr(at, "archived", False):
+                return at
+        if self.asset_manager is not None and hasattr(self.asset_manager, "rpg_autotiles"):
+            at = self.asset_manager.rpg_autotiles.get(at_id)
+            if at is not None and not getattr(at, "archived", False):
+                return at
+        return None
+
+    def _source_name(self, at: RPGAutotile) -> str:
+        if at.source_asset_id and self.asset_manager is not None:
+            asset = self.asset_manager.get_asset(at.source_asset_id)
+            if asset is not None:
+                return asset.name
+        return ""
+
+    def _filtered_sorted_autotiles(self) -> List[RPGAutotile]:
+        items = self._all_active_autotiles()
+        query = self.edit_search.text().strip().lower()
+        flt = str(self.cmb_filter.currentData() or "all")
+        cur_ts_id = self._get_current_tileset_id() if callable(self._get_current_tileset_id) else None
+
+        out: List[RPGAutotile] = []
+        for at in items:
+            if query:
+                hay = f"{at.name} {at.generation_mode} {at.folder} {self._source_name(at)}".lower()
+                if query not in hay:
+                    continue
+            if flt == "current_tileset":
+                if cur_ts_id and at.source_asset_id != cur_ts_id:
+                    continue
+            elif flt == "favorites":
+                if not at.is_favorite:
+                    continue
+            elif flt.startswith("size:"):
+                sz = flt[5:]
+                if f"{at.tile_size}x{at.tile_height}" != sz:
+                    continue
+            out.append(at)
+
+        sort_by = str(self.cmb_sort.currentData() or "name")
+        if sort_by == "created":
+            out.sort(key=lambda a: (-a.created_at, a.name.lower()))
+        elif sort_by == "last_used":
+            out.sort(key=lambda a: (-a.last_used_at, a.name.lower()))
+        elif sort_by == "tile_size":
+            out.sort(key=lambda a: (a.tile_size, a.tile_height, a.name.lower()))
+        elif sort_by == "source":
+            out.sort(key=lambda a: (self._source_name(a).lower(), a.name.lower()))
+        elif sort_by == "strategy":
+            out.sort(key=lambda a: (a.generation_mode, a.name.lower()))
+        else:
+            out.sort(key=lambda a: (a.sort_order, a.name.lower()))
+        return out
+
+    # ------------------------------------------------------------------
+    # VIEW MODE & REFRESH
+    # ------------------------------------------------------------------
+    def set_view_mode(self, mode: str) -> None:
+        if mode not in ("list", "grid"):
+            return
+        self._view_mode = mode
+        self._settings.setValue("paths_panel/view_mode", mode)
+        self._apply_view_mode_ui()
+        self.refresh()
+
+    def set_thumb_size(self, size: int) -> None:
+        self._thumb_size = max(32, min(96, int(size)))
+        self._settings.setValue("paths_panel/thumb_size", self._thumb_size)
+        self.refresh()
+
+    def _apply_view_mode_ui(self) -> None:
+        is_list = self._view_mode == "list"
+        self.btn_view_list.setChecked(is_list)
+        self.btn_view_grid.setChecked(not is_list)
+        self.stack.setCurrentIndex(0 if is_list else 1)
+
+    def set_active_path(self, at_id: Optional[str]) -> None:
+        self._active_path_id = at_id
+        self._highlight_active_items()
+
+    def _accent_color(self) -> QColor:
+        try:
+            theme = get_theme_manager().get_active_theme()
+            return QColor(theme.accent)
+        except Exception:
+            return QColor("#3b82f6")
+
+    def _format_item_subtitle(self, at: RPGAutotile) -> str:
+        size_str = f"{at.tile_size}×{at.tile_height}"
+        strategy = at.generation_mode
+        return f"{size_str} • {strategy}"
+
+    def _format_item_tooltip(self, at: RPGAutotile) -> str:
+        src = self._source_name(at) or "-"
+        return (
+            f"{at.name}\n"
+            f"{tr('paths_panel.tooltip_size', w=at.tile_size, h=at.tile_height)}\n"
+            f"{tr('paths_panel.tooltip_strategy', mode=at.generation_mode)}\n"
+            f"{tr('paths_panel.tooltip_source', name=src)}"
+        )
+
+    def refresh(self) -> None:
+        """Refreshes the visible list/grid while preserving folder expansion and scroll state."""
+        all_items = self._all_active_autotiles()
+        self.lbl_title.setText(tr("paths_panel.title", count=len(all_items)))
+        self._populate_filter_combo()
+
+        filtered = self._filtered_sorted_autotiles()
+        is_empty = len(filtered) == 0 and not self._custom_folders
+        self.lbl_empty.setVisible(is_empty)
+        self.stack.setVisible(not is_empty)
+
+        if self._view_mode == "list":
+            self._rebuild_tree(filtered)
+        else:
+            self._rebuild_grid(filtered)
+
+    def update_path_item(self, at_id: str) -> None:
+        """Fast single-item refresh after editing a preset without full rebuild."""
+        at = self._get_autotile(at_id)
+        if at is None:
+            self.refresh()
+            return
+        if self._view_mode == "list":
+            self._update_tree_item_in_place(at)
+        else:
+            self._update_grid_item_in_place(at)
+
+    def _update_tree_item_in_place(self, at: RPGAutotile) -> None:
+        icon_sz = max(28, min(48, self._thumb_size))
+        pm = at.get_composite_preview_pixmap(icon_sz, self.asset_manager)
+        prefix = "★ " if at.is_favorite else ""
+        label = f"{prefix}{at.name}  [{self._format_item_subtitle(at)}]"
+        stack: List[QTreeWidgetItem] = [
+            self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())
+        ]
+        while stack:
+            item = stack.pop()
+            if item is None:
+                continue
+            if item.data(0, _ROLE_ITEM_TYPE) == "path" and item.data(0, _ROLE_ITEM_ID) == at.id:
+                item.setText(0, label)
+                item.setIcon(0, QIcon(pm))
+                item.setToolTip(0, self._format_item_tooltip(at))
+                return
+            for i in range(item.childCount()):
+                stack.append(item.child(i))
+        self.refresh()
+
+    def _update_grid_item_in_place(self, at: RPGAutotile) -> None:
+        pm = at.get_composite_preview_pixmap(self._thumb_size, self.asset_manager)
+        prefix = "★ " if at.is_favorite else ""
+        for i in range(self.grid_list.count()):
+            item = self.grid_list.item(i)
+            if item and item.data(_ROLE_ITEM_ID) == at.id:
+                item.setText(f"{prefix}{at.name}\n{at.tile_size}×{at.tile_height}")
+                item.setIcon(QIcon(pm))
+                item.setToolTip(self._format_item_tooltip(at))
+                return
+        self.refresh()
+
+    def _rebuild_tree(self, items: List[RPGAutotile]) -> None:
+        vscroll = self.tree.verticalScrollBar().value()
+        searching = bool(self.edit_search.text().strip())
+        self.tree.blockSignals(True)
+        self.tree.clear()
+
+        icon_sz = max(28, min(48, self._thumb_size))
+        self.tree.setIconSize(QSize(icon_sz, icon_sz))
+        accent = self._accent_color()
+
+        # Collect all folders (explicit + referenced by paths)
+        folder_names = sorted(
+            set(self._custom_folders) | {a.folder for a in items if a.folder}
+        )
+        folder_nodes: Dict[str, QTreeWidgetItem] = {}
+        folder_icon = IconFactory.get_icon("folder", 16)
+        for fname in folder_names:
+            fitem = QTreeWidgetItem(self.tree, [fname])
+            fitem.setIcon(0, folder_icon)
+            fitem.setData(0, _ROLE_ITEM_TYPE, "folder")
+            fitem.setData(0, _ROLE_ITEM_ID, fname)
+            fitem.setExpanded(searching or (fname in self._expanded_folders))
+            folder_nodes[fname] = fitem
+
+        for at in items:
+            parent_node = folder_nodes.get(at.folder)
+            prefix = "★ " if at.is_favorite else ""
+            label = f"{prefix}{at.name}  [{self._format_item_subtitle(at)}]"
+            titem = QTreeWidgetItem(parent_node or self.tree, [label])
+            titem.setData(0, _ROLE_ITEM_TYPE, "path")
+            titem.setData(0, _ROLE_ITEM_ID, at.id)
+            pm = at.get_composite_preview_pixmap(icon_sz, self.asset_manager)
+            titem.setIcon(0, QIcon(pm))
+            titem.setToolTip(0, self._format_item_tooltip(at))
+            if at.id == self._active_path_id:
+                titem.setForeground(0, QBrush(accent))
+                font = titem.font(0)
+                font.setBold(True)
+                titem.setFont(0, font)
+                titem.setSelected(True)
+
+        self.tree.blockSignals(False)
+        self.tree.verticalScrollBar().setValue(vscroll)
+
+    def _rebuild_grid(self, items: List[RPGAutotile]) -> None:
+        vscroll = self.grid_list.verticalScrollBar().value()
+        self.grid_list.blockSignals(True)
+        self.grid_list.clear()
+
+        sz = self._thumb_size
+        self.grid_list.setIconSize(QSize(sz, sz))
+        self.grid_list.setGridSize(QSize(sz + 32, sz + 42))
+        accent = self._accent_color()
+
+        for at in items:
+            prefix = "★ " if at.is_favorite else ""
+            litem = QListWidgetItem(f"{prefix}{at.name}\n{at.tile_size}×{at.tile_height}")
+            litem.setData(_ROLE_ITEM_TYPE, "path")
+            litem.setData(_ROLE_ITEM_ID, at.id)
+            pm = at.get_composite_preview_pixmap(sz, self.asset_manager)
+            litem.setIcon(QIcon(pm))
+            litem.setToolTip(self._format_item_tooltip(at))
+            litem.setTextAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+            if at.id == self._active_path_id:
+                litem.setForeground(QBrush(accent))
+                font = litem.font()
+                font.setBold(True)
+                litem.setFont(font)
+                litem.setSelected(True)
+            self.grid_list.addItem(litem)
+
+        self.grid_list.blockSignals(False)
+        self.grid_list.verticalScrollBar().setValue(vscroll)
+
+    def _highlight_active_items(self) -> None:
+        self.refresh()
+
+    # ------------------------------------------------------------------
+    # SELECTION & ACTIVATION
+    # ------------------------------------------------------------------
+    def selected_path_id(self) -> Optional[str]:
+        if self._view_mode == "list":
+            cur = self.tree.currentItem()
+            if cur and cur.data(0, _ROLE_ITEM_TYPE) == "path":
+                return cur.data(0, _ROLE_ITEM_ID)
+        else:
+            cur = self.grid_list.currentItem()
+            if cur and cur.data(_ROLE_ITEM_TYPE) == "path":
+                return cur.data(_ROLE_ITEM_ID)
+        return self._active_path_id
+
+    def _activate_path_by_id(self, at_id: str) -> None:
+        at = self._get_autotile(at_id)
+        if at is None:
+            return
+        at.last_used_at = time.time()
+        self._active_path_id = at.id
+        if self.engine is not None:
+            self.engine.active_rpg_autotile_id = at.id
+        self._highlight_active_items()
+        self.path_activated.emit(at)
+
+    def _on_tree_item_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
+        if item.data(0, _ROLE_ITEM_TYPE) == "path":
+            self._activate_path_by_id(item.data(0, _ROLE_ITEM_ID))
+
+    def _on_tree_item_double_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
+        if item.data(0, _ROLE_ITEM_TYPE) == "path":
+            self.edit_path_requested.emit(item.data(0, _ROLE_ITEM_ID))
+
+    def _on_grid_item_clicked(self, item: QListWidgetItem) -> None:
+        if item.data(_ROLE_ITEM_TYPE) == "path":
+            self._activate_path_by_id(item.data(_ROLE_ITEM_ID))
+
+    def _on_grid_item_double_clicked(self, item: QListWidgetItem) -> None:
+        if item.data(_ROLE_ITEM_TYPE) == "path":
+            self.edit_path_requested.emit(item.data(_ROLE_ITEM_ID))
+
+    def _on_folder_expanded(self, item: QTreeWidgetItem) -> None:
+        if item.data(0, _ROLE_ITEM_TYPE) == "folder" and not self.edit_search.text().strip():
+            self._expanded_folders.add(str(item.data(0, _ROLE_ITEM_ID)))
+            self._settings.setValue("paths_panel/expanded_folders", sorted(self._expanded_folders))
+
+    def _on_folder_collapsed(self, item: QTreeWidgetItem) -> None:
+        if item.data(0, _ROLE_ITEM_TYPE) == "folder" and not self.edit_search.text().strip():
+            self._expanded_folders.discard(str(item.data(0, _ROLE_ITEM_ID)))
+            self._settings.setValue("paths_panel/expanded_folders", sorted(self._expanded_folders))
+
+    # ------------------------------------------------------------------
+    # MANAGEMENT ACTIONS & CONTEXT MENUS
+    # ------------------------------------------------------------------
+    def _on_add_clicked(self) -> None:
+        self.create_path_requested.emit()
+
+    def _on_batch_import_clicked(self) -> None:
+        """One-click batch import of ready-to-use paths from a PNG tileset sheet."""
+        cur_id = self._get_current_tileset_id() if callable(self._get_current_tileset_id) else None
+        if cur_id and self.asset_manager is not None:
+            asset = self.asset_manager.get_asset(cur_id)
+            if asset is not None:
+                self.import_paths_from_asset(asset, interactive=True)
+                return
+
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("paths_panel.batch_import.file_dialog_title"),
+            "",
+            tr("palette.image_filter"),
+        )
+        if not file_path:
+            return
+        self.import_paths_from_file(file_path, interactive=True)
+
+    def import_paths_from_file(
+        self,
+        file_path: str,
+        *,
+        interactive: bool = True,
+        folder_override: Optional[str] = None,
+    ) -> List[RPGAutotile]:
+        """Imports a PNG tileset into AssetManager and batch-creates paths from its detected blocks."""
+        if self.asset_manager is None or self.engine is None:
+            return []
+
+        asset, _is_dup, err = self.asset_manager.import_single_file(file_path)
+        if asset is None:
+            if interactive:
+                QMessageBox.warning(self, tr("dialog.error"), err or file_path)
+            return []
+        return self.import_paths_from_asset(asset, interactive=interactive, folder_override=folder_override)
+
+    def import_paths_from_asset(
+        self,
+        asset: Any,
+        *,
+        interactive: bool = True,
+        folder_override: Optional[str] = None,
+    ) -> List[RPGAutotile]:
+        """
+        Detects all 47-blob or multi-tile material blocks in an imported PNG
+        tileset asset and registers ready-to-paint RPGAutotiles in PathsPanel.
+        """
+        if self.asset_manager is None or self.engine is None or asset is None:
+            return []
+
+        pm = self.asset_manager.get_pixmap(asset.id)
+        if pm is None or pm.isNull():
+            return []
+        sheet, tw, th = extract_packed_tileset_image(pm.toImage(), asset.tileset_config)
+
+        # Fast 47-blob 12x4 / 24x8 detection first; fall back to connected-component groups
+        blocks = detect_tilesetter_blocks_in_sheet(sheet, tw, th)
+        if not blocks:
+            groups = detect_material_groups(sheet, tw, th)
+            blocks = [(g.col, g.row, g.w_tiles, g.h_tiles, 1) for g in groups if g.tile_count >= 4]
+        if not blocks:
+            if interactive:
+                QMessageBox.information(
+                    self,
+                    tr("paths_panel.batch_import.title"),
+                    tr("paths_panel.batch_import.none_found"),
+                )
+            return []
+
+        default_folder = folder_override if folder_override is not None else asset.name
+        chosen = blocks
+        target_folder = default_folder
+        if interactive:
+            dlg = BatchPathsImportDialog(sheet, tw, th, blocks, default_folder, parent=self)
+            if not dlg.exec():
+                return []
+            chosen = dlg.selected_blocks()
+            target_folder = dlg.target_folder()
+
+        if not chosen:
+            return []
+
+        if target_folder and target_folder not in self._custom_folders:
+            self._custom_folders.append(target_folder)
+            self._settings.setValue("paths_panel/folders", self._custom_folders)
+
+        created: List[RPGAutotile] = []
+        base_name = asset.name
+        for idx, (bc, br, bw, bh, bscale) in enumerate(chosen, 1):
+            res = analyze_prebuilt_region(
+                sheet, asset.id, bc, br, bw, bh, tw, th
+            )
+            src_img, fmt, _ = synthesize_from_tileset_context(
+                sheet, bc, br, tw, mode="prebuilt_tiles", w_tiles=bw, h_tiles=bh, tile_height=th
+            )
+            at = RPGAutotile(
+                name=f"{base_name} #{idx}",
+                terrain_type="path",
+                autotile_format=fmt,
+                tile_size=tw * bscale,
+                tile_height=th * bscale,
+                source_asset_id=asset.id,
+                source_rect=(bc * tw, br * th, bw * tw, bh * th),
+                source_col=bc,
+                source_row=br,
+                source_w_tiles=bw,
+                source_h_tiles=bh,
+                generation_mode="prebuilt_tiles",
+                folder=target_folder,
+            )
+            at.custom_variants = list(res.variants)
+            at.set_source_qimage(src_img)
+            self.engine.register_rpg_autotile(at, self.asset_manager)
+            if hasattr(self.asset_manager, "register_rpg_autotile"):
+                self.asset_manager.register_rpg_autotile(at)
+            created.append(at)
+
+        self.paths_modified.emit()
+        self.refresh()
+        if created:
+            self._activate_path_by_id(created[0].id)
+        return created
+
+    def _on_edit_selected(self) -> None:
+        at_id = self.selected_path_id()
+        if at_id:
+            self.edit_path_requested.emit(at_id)
+
+    def _on_duplicate_selected(self) -> None:
+        self._duplicate_path(self.selected_path_id())
+
+    def _on_delete_selected(self) -> None:
+        self._delete_path(self.selected_path_id())
+
+    def _open_display_menu(self) -> None:
+        menu = QMenu(self)
+        act_list = menu.addAction(tr("paths_panel.view.list"))
+        act_list.setCheckable(True)
+        act_list.setChecked(self._view_mode == "list")
+        act_list.triggered.connect(lambda: self.set_view_mode("list"))
+
+        act_grid = menu.addAction(tr("paths_panel.view.grid"))
+        act_grid.setCheckable(True)
+        act_grid.setChecked(self._view_mode == "grid")
+        act_grid.triggered.connect(lambda: self.set_view_mode("grid"))
+
+        menu.addSeparator()
+        size_menu = menu.addMenu(tr("paths_panel.thumb_size"))
+        for sz in (32, 48, 64, 80):
+            act_sz = size_menu.addAction(f"{sz}×{sz} px")
+            act_sz.setCheckable(True)
+            act_sz.setChecked(self._thumb_size == sz)
+            act_sz.triggered.connect(lambda _ch, s=sz: self.set_thumb_size(s))
+
+        menu.exec(self.btn_display.mapToGlobal(self.btn_display.rect().bottomLeft()))
+
+    def _create_folder(self) -> Optional[str]:
+        name, ok = QInputDialog.getText(
+            self, tr("paths_panel.folder.new_title"), tr("paths_panel.folder.new_prompt")
+        )
+        name = name.strip().strip("/") if ok else ""
+        if not name:
+            return None
+        if name not in self._custom_folders:
+            self._custom_folders.append(name)
+            self._settings.setValue("paths_panel/folders", self._custom_folders)
+        self.refresh()
+        return name
+
+    def _rename_folder(self, old_name: str) -> None:
+        new_name, ok = QInputDialog.getText(
+            self, tr("paths_panel.folder.rename_title"), tr("paths_panel.folder.rename_prompt"), text=old_name
+        )
+        new_name = new_name.strip().strip("/") if ok else ""
+        if not new_name or new_name == old_name:
+            return
+        if old_name in self._custom_folders:
+            self._custom_folders.remove(old_name)
+        if new_name not in self._custom_folders:
+            self._custom_folders.append(new_name)
+        self._settings.setValue("paths_panel/folders", self._custom_folders)
+        if old_name in self._expanded_folders:
+            self._expanded_folders.discard(old_name)
+            self._expanded_folders.add(new_name)
+            self._settings.setValue("paths_panel/expanded_folders", sorted(self._expanded_folders))
+        for at in self._all_active_autotiles():
+            if at.folder == old_name:
+                at.folder = new_name
+        self.paths_modified.emit()
+        self.refresh()
+
+    def _rename_path(self, at_id: Optional[str]) -> None:
+        at = self._get_autotile(at_id)
+        if at is None:
+            return
+        new_name, ok = QInputDialog.getText(
+            self, tr("paths_panel.action.rename"), tr("paths_panel.rename_prompt"), text=at.name
+        )
+        if ok and new_name.strip():
+            at.name = new_name.strip()
+            self.paths_modified.emit()
+            self.update_path_item(at.id)
+
+    def _duplicate_path(self, at_id: Optional[str]) -> Optional[RPGAutotile]:
+        at = self._get_autotile(at_id)
+        if at is None or self.engine is None:
+            return None
+        cloned = at.clone_as_new_definition()
+        cloned.name = tr("paths_panel.copy_name", name=at.name)
+        cloned.created_at = time.time()
+        cloned.last_used_at = 0.0
+        self.engine.register_rpg_autotile(cloned, self.asset_manager)
+        if self.asset_manager is not None and hasattr(self.asset_manager, "register_rpg_autotile"):
+            self.asset_manager.register_rpg_autotile(cloned)
+        self.paths_modified.emit()
+        self.refresh()
+        self._activate_path_by_id(cloned.id)
+        return cloned
+
+    def _toggle_favorite(self, at_id: Optional[str]) -> None:
+        at = self._get_autotile(at_id)
+        if at is None:
+            return
+        at.is_favorite = not at.is_favorite
+        self.paths_modified.emit()
+        self.update_path_item(at.id)
+
+    def _move_to_folder(self, at_id: Optional[str], folder: str) -> None:
+        at = self._get_autotile(at_id)
+        if at is None:
+            return
+        at.folder = folder.strip("/")
+        self.paths_modified.emit()
+        self.refresh()
+
+    def _delete_path(self, at_id: Optional[str]) -> None:
+        at = self._get_autotile(at_id)
+        if at is None or self.engine is None:
+            return
+        # Safe archival: preserves already-painted tiles on maps and never deletes source tileset!
+        self.engine.archive_rpg_autotile(at.id)
+        if self._active_path_id == at.id:
+            self._active_path_id = None
+        self.paths_modified.emit()
+        self.refresh()
+
+    def _show_path_context_menu(self, at_id: str, global_pos) -> None:
+        at = self._get_autotile(at_id)
+        if at is None:
+            return
+        menu = QMenu(self)
+        menu.addAction(IconFactory.get_icon("brush", 15), tr("paths_panel.ctx.activate"), lambda: self._activate_path_by_id(at.id))
+        menu.addAction(IconFactory.get_icon("pencil", 15), tr("paths_panel.ctx.edit"), lambda: self.edit_path_requested.emit(at.id))
+        menu.addAction(tr("paths_panel.ctx.rename"), lambda: self._rename_path(at.id))
+        menu.addAction(IconFactory.get_icon("copy", 15), tr("paths_panel.ctx.duplicate"), lambda: self._duplicate_path(at.id))
+
+        fav_key = "paths_panel.ctx.unfavorite" if at.is_favorite else "paths_panel.ctx.favorite"
+        menu.addAction(tr(fav_key), lambda: self._toggle_favorite(at.id))
+
+        move_menu = menu.addMenu(IconFactory.get_icon("folder", 15), tr("paths_panel.ctx.move_folder"))
+        move_menu.addAction(tr("paths_panel.folder.root"), lambda: self._move_to_folder(at.id, ""))
+        all_folders = sorted(set(self._custom_folders) | {a.folder for a in self._all_active_autotiles() if a.folder})
+        for fn in all_folders:
+            move_menu.addAction(fn, lambda f=fn: self._move_to_folder(at.id, f))
+        move_menu.addSeparator()
+        move_menu.addAction(
+            tr("paths_panel.action.new_folder"),
+            lambda: (lambda nf: self._move_to_folder(at.id, nf) if nf else None)(self._create_folder()),
+        )
+
+        if at.source_asset_id:
+            menu.addAction(
+                IconFactory.get_icon("palette", 15),
+                tr("paths_panel.ctx.show_source"),
+                lambda: self.show_source_tileset_requested.emit(at.source_asset_id),
+            )
+
+        menu.addSeparator()
+        menu.addAction(IconFactory.get_icon("trash", 15), tr("paths_panel.ctx.delete"), lambda: self._delete_path(at.id))
+        menu.exec(global_pos)
+
+    def _on_tree_context_menu(self, pos) -> None:
+        item = self.tree.itemAt(pos)
+        if item is None:
+            return
+        itype = item.data(0, _ROLE_ITEM_TYPE)
+        iid = item.data(0, _ROLE_ITEM_ID)
+        if itype == "path":
+            self._show_path_context_menu(iid, self.tree.viewport().mapToGlobal(pos))
+        elif itype == "folder":
+            menu = QMenu(self)
+            menu.addAction(tr("paths_panel.folder.rename_title"), lambda: self._rename_folder(iid))
+            menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _on_grid_context_menu(self, pos) -> None:
+        item = self.grid_list.itemAt(pos)
+        if item is not None and item.data(_ROLE_ITEM_TYPE) == "path":
+            self._show_path_context_menu(
+                item.data(_ROLE_ITEM_ID), self.grid_list.viewport().mapToGlobal(pos)
+            )

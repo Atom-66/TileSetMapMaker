@@ -23,6 +23,8 @@ class ShortcutsDialog(QDialog):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setWindowTitle(tr("dialog.shortcuts.title"))
+        from ..dock_manager import configure_resizable_dialog
+        configure_resizable_dialog(self)
         self.resize(500, 480)
         self._init_ui()
 

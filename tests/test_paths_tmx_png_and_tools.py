@@ -41,6 +41,8 @@ from tileset_map_maker.models.brush_preset import BrushSettings
 from tileset_map_maker.models.layer import MapItem
 from tileset_map_maker.models.project import Project
 from tileset_map_maker.ui.dialogs.import_png_map_dialog import ImportPngMapDialog
+from tileset_map_maker.ui.paths_panel import PathsPanel
+from tileset_map_maker.core.localization import tr
 from tileset_map_maker.ui.dialogs.path_generator_dialog import PathGeneratorDialog
 from tileset_map_maker.ui.map_canvas import MapCanvas
 from tileset_map_maker.ui.main_window import MainWindow
@@ -192,7 +194,7 @@ class TestPathsExpanded(unittest.TestCase):
         generated, _, description = synthesize_from_tileset_context(
             sheet, 0, 0, 32, mode="auto", w_tiles=2, h_tiles=2
         )
-        self.assertIn("Pojedynczy kafelek", description)
+        self.assertEqual(description, tr("path_gen.desc_discontinuous_2x2", col=0, row=0))
         self.assertFalse(generated.isNull())
         self.assertGreater(generated.pixelColor(16, 16).alpha(), 200)
         self.assertEqual(generated.pixelColor(0, 0).alpha(), 0)
@@ -209,7 +211,7 @@ class TestPathsExpanded(unittest.TestCase):
             sheet, 0, 0, 32, mode="auto", w_tiles=2, h_tiles=2
         )
 
-        self.assertIn("źródło (1, 0)", description)
+        self.assertEqual(description, tr("path_gen.desc_discontinuous_2x2", col=1, row=0))
         self.assertEqual(generated.pixelColor(16, 16).blue(), 225)
 
     def test_02b_arbitrary_region_preserves_all_selected_corners_without_stretching(self):
@@ -260,7 +262,7 @@ class TestPathsExpanded(unittest.TestCase):
             sheet, 1, 1, 32, mode="auto", w_tiles=2, h_tiles=2
         )
         self.assertFalse(generated.isNull())
-        self.assertIn("poza zakresem", description.lower())
+        self.assertEqual(description, tr("path_gen.desc_out_of_bounds"))
         self.assertEqual((generated.width(), generated.height()), (64, 96))
 
     def test_02d_organic_edges_stay_continuous_and_round_only_the_outer_corner(self):
@@ -483,7 +485,10 @@ class TestPathsExpanded(unittest.TestCase):
         saved_index = dialog.cmb_saved.findData(autotile.id)
         self.assertGreaterEqual(saved_index, 0)
         dialog.cmb_saved.setCurrentIndex(saved_index)
-        dialog._delete_saved_autotile()
+        panel = PathsPanel(self.engine, self.am)
+        panel._delete_path(autotile.id)
+        dialog._populate_saved_autotiles()
+        panel.close()
         self.assertEqual(dialog.cmb_saved.findData(autotile.id), -1)
         dialog.close()
 

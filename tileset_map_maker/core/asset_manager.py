@@ -128,11 +128,36 @@ class AssetManager(QObject):
         self._search_index_dirty = True
         self._search_index.clear()
 
+    @staticmethod
+    def _build_asset_search_text(asset: Asset) -> str:
+        """Builds a casefolded metadata search haystack for an asset.
+
+        Includes display name, original filename (with and without extension),
+        folder/subfolder category path, and normalized parent directory names.
+        """
+        parts: List[str] = []
+        if asset.name:
+            parts.append(asset.name)
+        if asset.file_path:
+            norm_path = asset.file_path.replace("\\", "/")
+            basename = os.path.basename(norm_path)
+            if basename:
+                parts.append(basename)
+                stem, _ext = os.path.splitext(basename)
+                if stem:
+                    parts.append(stem)
+        if asset.category_path:
+            cat = asset.category_path.replace("\\", "/")
+            parts.append(cat)
+            if "/" in cat:
+                parts.append(cat.replace("/", " "))
+        return "\n".join(parts).casefold()
+
     def _ensure_search_index(self) -> None:
-        if not self._search_index_dirty:
+        if not self._search_index_dirty and len(self._search_index) == len(self.assets):
             return
         self._search_index = {
-            asset_id: f"{asset.name}\n{asset.category_path}".casefold()
+            asset_id: self._build_asset_search_text(asset)
             for asset_id, asset in self.assets.items()
         }
         self._search_index_dirty = False
@@ -564,6 +589,7 @@ class AssetManager(QObject):
 
         success = self.category_tree.delete_category(category_path)
         if success:
+            self.invalidate_search_index()
             self.categories_changed.emit()
             self.assets_changed.emit()
         return success
@@ -759,9 +785,15 @@ class AssetManager(QObject):
 
         filtered = []
         self._ensure_search_index()
+        tokens = q.split() if q else []
         for asset in results:
-            if q and q not in self._search_index.get(asset.id, ""):
-                continue
+            if q:
+                haystack = self._search_index.get(asset.id)
+                if haystack is None:
+                    haystack = self._build_asset_search_text(asset)
+                    self._search_index[asset.id] = haystack
+                if q not in haystack and not all(tok in haystack for tok in tokens):
+                    continue
             if only_favorites and not asset.is_favorite:
                 continue
             if asset_type is not None and asset.asset_type != asset_type:

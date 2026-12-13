@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
 import logging
+import os
 from typing import Optional, List, Any, Tuple
 
-from PyQt6.QtCore import Qt, pyqtSignal, QRect
+from PyQt6.QtCore import Qt, pyqtSignal, QRect, QSize, QThread, QThreadPool
 from PyQt6.QtWidgets import (
     QDialog,
     QWidget,
@@ -13,33 +14,265 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QToolButton,
     QComboBox,
     QMessageBox,
-    QGroupBox,
     QSplitter,
     QScrollArea,
     QTableWidget,
+    QListWidget,
+    QListWidgetItem,
     QSpinBox,
     QDoubleSpinBox,
+    QCheckBox,
+    QFrame,
+    QSizePolicy,
+    QButtonGroup,
 )
-from PyQt6.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QMouseEvent, QIcon
+from PyQt6.QtGui import QPixmap, QImage, QPainter, QColor, QFont, QPen, QMouseEvent, QIcon
 
 from ...models.asset import Asset, AssetType
 from ...core.asset_manager import AssetManager
 from ...core.autotile_engine import AutoTileEngine
 from ...core.rpg_autotile import (
     RPGAutotile,
+    CANONICAL_47_MASKS,
     CustomPathVariant,
     VARIANT_ROLES,
     extract_packed_tileset_image,
     synthesize_from_tileset_context,
+    choose_original_source,
+    MASK_N,
+    MASK_E,
+    MASK_S,
+    MASK_W,
+    MASK_NW,
+    MASK_NE,
+    MASK_SE,
+    MASK_SW,
 )
-from ...core.paths import ConnectionRuleEngine
+from ...core.paths import (
+    ConnectionRuleEngine,
+    detect_material_groups,
+    detect_sheet_material_groups,
+    detect_tilesetter_12x4_layout,
+    detect_tilesetter_blocks_in_sheet,
+    detect_prebuilt_layout_organization,
+    analyze_prebuilt_region,
+)
+from ...core.paths.prebuilt_analyzer import count_unmatched_connections, extract_tile_feature
+from ...core.paths.material_classifier import (
+    analyze_material_properties,
+)
 from ..icons import IconFactory
+from ..theme_manager import get_theme_manager
+from ..dock_manager import (
+    configure_resizable_dialog,
+    restore_dialog_geometry,
+    save_dialog_geometry,
+)
 from ...core.localization import get_localization, tr
+from ...core.animation import AnimationDefinition, AnimationFrame
 from .autotile_sandbox_widget import AutoTileSandboxWidget
 
 logger = logging.getLogger("PathGeneratorDialog")
+
+
+# ==============================================================================
+# GEOMETRIC VECTOR ICONS (ZERO EMOJI, THEME-ADAPTIVE)
+# ==============================================================================
+def _make_pattern_icon(pattern: str, color: QColor) -> QIcon:
+    """Draws a crisp 16x16 geometric vector icon representing a sandbox test pattern."""
+    pm = QPixmap(16, 16)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    pen = QPen(color, 2)
+    p.setPen(pen)
+    p.setBrush(color)
+    if pattern == "s_path":
+        p.drawRect(2, 3, 7, 2)
+        p.drawRect(7, 3, 2, 10)
+        p.drawRect(7, 11, 7, 2)
+    elif pattern == "cross":
+        p.drawRect(7, 2, 2, 12)
+        p.drawRect(2, 7, 12, 2)
+    elif pattern == "loop":
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(3, 3, 10, 10)
+    elif pattern == "area":
+        p.drawRect(3, 3, 10, 10)
+    elif pattern == "lines":
+        p.drawRect(2, 4, 8, 2)
+        p.drawRect(12, 2, 2, 12)
+        p.drawRect(3, 10, 3, 3)
+    elif pattern == "hole":
+        p.drawRect(2, 2, 12, 12)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        p.fillRect(6, 6, 4, 4, Qt.GlobalColor.transparent)
+    p.end()
+    return QIcon(pm)
+
+
+def _make_mask_shape_icon(mask: int, accent: QColor, bg: QColor) -> QIcon:
+    """Draws a 20x20 graphical 3x3 connectivity diagram for an 8-way canonical mask."""
+    pm = QPixmap(20, 20)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+
+    # Subtle 3x3 background grid
+    cell = 6
+    off = 1
+    p.fillRect(off, off, cell * 3, cell * 3, bg)
+
+    if mask < 0:
+        # Decoration / multi-tile wildcard
+        p.setPen(QPen(accent, 1))
+        p.drawRect(off + 2, off + 2, cell * 3 - 5, cell * 3 - 5)
+        p.fillRect(off + cell, off + cell, cell, cell, accent)
+        p.end()
+        return QIcon(pm)
+
+    bits_grid = [
+        (MASK_NW, 0, 0), (MASK_N, 1, 0), (MASK_NE, 2, 0),
+        (MASK_W,  0, 1), (-1,     1, 1), (MASK_E,  2, 1),
+        (MASK_SW, 0, 2), (MASK_S, 1, 2), (MASK_SE, 2, 2),
+    ]
+    dim = QColor(accent)
+    dim.setAlpha(40)
+    for bit, gx, gy in bits_grid:
+        rx = off + gx * cell
+        ry = off + gy * cell
+        active = (bit == -1) or bool(mask & bit)
+        p.fillRect(rx + 1, ry + 1, cell - 2, cell - 2, accent if active else dim)
+    p.end()
+    return QIcon(pm)
+
+
+def _compose_variant_list_icon(
+    mask: int,
+    tile_pm: Optional[QPixmap],
+    accent: QColor,
+    bg: QColor,
+) -> QIcon:
+    """Combines the 3x3 graphical mask shape and the assigned tile thumbnail side by side."""
+    pm = QPixmap(46, 22)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+    shape_pm = _make_mask_shape_icon(mask, accent, bg).pixmap(20, 20)
+    p.drawPixmap(1, 1, shape_pm)
+    if tile_pm and not tile_pm.isNull():
+        scaled = tile_pm.scaled(
+            20, 20, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation
+        )
+        p.drawPixmap(25 + (20 - scaled.width()) // 2, 1 + (20 - scaled.height()) // 2, scaled)
+    else:
+        p.setPen(QPen(bg.lighter(140), 1, Qt.PenStyle.DashLine))
+        p.drawRect(25, 1, 19, 19)
+    p.end()
+    return QIcon(pm)
+
+
+# ==============================================================================
+# COLLAPSIBLE SECTION WIDGET (LIGHTWEIGHT, THEME-NATIVE)
+# ==============================================================================
+class _CollapsibleSection(QWidget):
+    """Compact collapsible section with header toggle and optional right summary."""
+    toggled = pyqtSignal(bool)
+
+    def __init__(
+        self,
+        title: str,
+        expanded: bool = False,
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__(parent)
+        self._expanded = expanded
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(4)
+
+        header_row = QHBoxLayout()
+        header_row.setContentsMargins(0, 0, 0, 0)
+        header_row.setSpacing(6)
+
+        self.btn_toggle = QToolButton(self)
+        self.btn_toggle.setObjectName("collapsibleHeaderBtn")
+        self.btn_toggle.setCheckable(True)
+        self.btn_toggle.setChecked(expanded)
+        self.btn_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.btn_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+        self.btn_toggle.setText(title)
+        self.btn_toggle.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_toggle.setFixedHeight(26)
+        self.btn_toggle.clicked.connect(self._on_clicked)
+        header_row.addWidget(self.btn_toggle, 1)
+
+        self.lbl_summary = QLabel("", self)
+        self.lbl_summary.setObjectName("mutedLabel")
+        header_row.addWidget(self.lbl_summary)
+        outer.addLayout(header_row)
+
+        self.content = QWidget(self)
+        self.content.setVisible(expanded)
+        self.content_layout = QVBoxLayout(self.content)
+        self.content_layout.setContentsMargins(6, 4, 4, 4)
+        self.content_layout.setSpacing(6)
+        outer.addWidget(self.content)
+
+    def set_title(self, title: str) -> None:
+        self.btn_toggle.setText(title)
+
+    def set_summary(self, text: str) -> None:
+        self.lbl_summary.setText(text)
+        self.lbl_summary.setVisible(bool(text))
+
+    def set_expanded(self, expanded: bool) -> None:
+        self._expanded = bool(expanded)
+        self.btn_toggle.setChecked(self._expanded)
+        self.btn_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if self._expanded else Qt.ArrowType.RightArrow
+        )
+        self.content.setVisible(self._expanded)
+
+    def is_expanded(self) -> bool:
+        return self._expanded
+
+    def _on_clicked(self, checked: bool) -> None:
+        self.set_expanded(checked)
+        self.toggled.emit(checked)
+
+
+# ==============================================================================
+# BACKGROUND SHEET ANALYSIS WORKER
+# ==============================================================================
+class _SheetAnalyzeWorker(QThread):
+    """Runs sheet-wide material group analysis off the main UI thread."""
+    groups_ready = pyqtSignal(list)
+
+    def __init__(self, sheet: QImage, tw: int, th: int, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._sheet = sheet.copy()
+        self._tw = tw
+        self._th = th
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def run(self) -> None:
+        groups = detect_sheet_material_groups(
+            self._sheet,
+            self._tw,
+            self._th,
+            cancel_check=lambda: self._cancelled,
+        )
+        if not self._cancelled:
+            self.groups_ready.emit(groups)
 
 
 # ==============================================================================
@@ -53,6 +286,7 @@ class TilesetSheetCanvas(QWidget):
     """
     tile_selected = pyqtSignal(int, int)
     region_selected = pyqtSignal(int, int, int, int)
+    group_clicked = pyqtSignal(int)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -61,6 +295,7 @@ class TilesetSheetCanvas(QWidget):
         self.tile_h: int = 32
         self.tileset_config: Optional[Any] = None
         self.zoom: float = 1.0
+        self.show_grid: bool = True
         self.sel_col: int = 0
         self.sel_row: int = 0
         self.sel_w_tiles: int = 1
@@ -69,8 +304,26 @@ class TilesetSheetCanvas(QWidget):
         self.hover_row: int = -1
         self._dragging: bool = False
         self._drag_anchor: Tuple[int, int] = (0, 0)
+        self._detected_groups: List[Any] = []
+        self._group_badge_rects: List[Tuple[int, QRect]] = []
+        self._highlight_variant_rect: Optional[Tuple[int, int, int, int]] = None
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def set_show_grid(self, visible: bool) -> None:
+        self.show_grid = bool(visible)
+        self.update()
+
+    def set_detected_groups(self, groups: List[Any]) -> None:
+        self._detected_groups = list(groups or [])
+        self._group_badge_rects = []
+        self.update()
+
+    def set_highlighted_variant_rect(
+        self, rect: Optional[Tuple[int, int, int, int]]
+    ) -> None:
+        self._highlight_variant_rect = rect
+        self.update()
 
     def set_zoom(self, zoom: float) -> None:
         self.zoom = max(0.5, min(4.0, float(zoom)))
@@ -101,13 +354,16 @@ class TilesetSheetCanvas(QWidget):
         self.tileset_config = tileset_config
         self.tile_w = max(8, int(tile_w))
         self.tile_h = max(8, int(tile_h))
+        self._detected_groups = []
+        self._group_badge_rects = []
+        self._highlight_variant_rect = None
         if pixmap and not pixmap.isNull():
             self.setFixedSize(
                 max(1, int(round(pixmap.width() * self.zoom))),
                 max(1, int(round(pixmap.height() * self.zoom))),
             )
         else:
-            self.setFixedSize(320, 240)
+            self.setFixedSize(320, 220)
         self.update()
 
     def _grid_dims(self) -> Tuple[int, int]:
@@ -175,6 +431,13 @@ class TilesetSheetCanvas(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self.pixmap and not self.pixmap.isNull():
+            ux = int(event.position().x() / max(0.25, self.zoom))
+            uy = int(event.position().y() / max(0.25, self.zoom))
+            for gid, brect in self._group_badge_rects:
+                if brect.contains(ux, uy):
+                    self.group_clicked.emit(gid)
+                    return
+
             col, row = self._pos_to_cell(event.position().x(), event.position().y())
             max_c, max_r = self._grid_dims()
             if 0 <= col < max_c and 0 <= row < max_r:
@@ -200,7 +463,19 @@ class TilesetSheetCanvas(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+
+        try:
+            colors = get_theme_manager().current_theme.colors
+            accent = QColor(colors.get("accent", "#3b82f6"))
+            bg_c = QColor(colors.get("workspace_bg", "#18181b"))
+            muted_c = QColor(colors.get("text_muted", "#71717a"))
+        except Exception:
+            accent = self.palette().highlight().color()
+            bg_c = self.palette().window().color()
+            muted_c = self.palette().placeholderText().color()
+
         if self.pixmap and not self.pixmap.isNull():
+            painter.fillRect(self.rect(), bg_c)
             painter.save()
             if abs(self.zoom - 1.0) > 0.001:
                 painter.scale(self.zoom, self.zoom)
@@ -208,53 +483,85 @@ class TilesetSheetCanvas(QWidget):
 
             max_c, max_r = self._grid_dims()
 
-            # Regular grid (respecting margin, spacing, and grid start offset)
-            grid_pen = QPen(QColor(255, 255, 255, 35), 1)
-            grid_pen.setCosmetic(True)
-            painter.setPen(grid_pen)
-            if self.tileset_config is not None and (
-                self.tileset_config.margin_x
-                or self.tileset_config.margin_y
-                or self.tileset_config.spacing_x
-                or self.tileset_config.spacing_y
-                or self.tileset_config.start_x
-                or self.tileset_config.start_y
-            ):
-                for r in range(max_r):
-                    for c in range(max_c):
-                        painter.drawRect(self._cell_rect(c, r, 1, 1))
-            else:
-                pw = self.pixmap.width()
-                ph = self.pixmap.height()
-                for x in range(0, pw + 1, self.tile_w):
-                    painter.drawLine(x, 0, x, ph)
-                for y in range(0, ph + 1, self.tile_h):
-                    painter.drawLine(0, y, pw, y)
+            if self.show_grid:
+                grid_pen = QPen(QColor(255, 255, 255, 38), 1)
+                grid_pen.setCosmetic(True)
+                painter.setPen(grid_pen)
+                if self.tileset_config is not None and (
+                    self.tileset_config.margin_x
+                    or self.tileset_config.margin_y
+                    or self.tileset_config.spacing_x
+                    or self.tileset_config.spacing_y
+                    or self.tileset_config.start_x
+                    or self.tileset_config.start_y
+                ):
+                    for r in range(max_r):
+                        for c in range(max_c):
+                            painter.drawRect(self._cell_rect(c, r, 1, 1))
+                else:
+                    pw = self.pixmap.width()
+                    ph = self.pixmap.height()
+                    for x in range(0, pw + 1, self.tile_w):
+                        painter.drawLine(x, 0, x, ph)
+                    for y in range(0, ph + 1, self.tile_h):
+                        painter.drawLine(0, y, pw, y)
 
-            # Hover tile
             if self.hover_col >= 0 and self.hover_row >= 0 and not self._dragging:
                 hr = self._cell_rect(self.hover_col, self.hover_row, 1, 1)
                 painter.fillRect(hr, QColor(255, 255, 255, 45))
+
+            # Detected material group overlays (from Auto-Analyze Sheet)
+            self._group_badge_rects = []
+            if self._detected_groups:
+                grp_pen = QPen(QColor("#10b981"), 1.5, Qt.PenStyle.DashLine)
+                grp_pen.setCosmetic(True)
+                painter.setFont(QFont("Sans-Serif", 8, QFont.Weight.Bold))
+                for g in self._detected_groups:
+                    gr = self._cell_rect(g.col, g.row, g.w_tiles, g.h_tiles)
+                    painter.setPen(grp_pen)
+                    painter.drawRect(gr.adjusted(1, 1, -1, -1))
+                    tag = f"#{g.group_id}"
+                    brect = QRect(gr.left() + 2, gr.top() + 2, 24, 15)
+                    painter.fillRect(brect, QColor(6, 78, 59, 220))
+                    painter.setPen(QColor("#6ee7b7"))
+                    painter.drawText(brect, Qt.AlignmentFlag.AlignCenter, tag)
+                    self._group_badge_rects.append((g.group_id, brect))
+
+            # Highlighted variant source tile
+            if self._highlight_variant_rect is not None:
+                vc, vr, vw, vh = self._highlight_variant_rect
+                vrect = self._cell_rect(vc, vr, vw, vh)
+                painter.fillRect(vrect, QColor(245, 158, 11, 75))
+                vpen = QPen(QColor("#f59e0b"), 2)
+                vpen.setCosmetic(True)
+                painter.setPen(vpen)
+                painter.drawRect(vrect.adjusted(1, 1, -1, -1))
 
             # Selected tile / WxH region
             sr = self._cell_rect(
                 self.sel_col, self.sel_row, self.sel_w_tiles, self.sel_h_tiles
             )
-            painter.fillRect(sr, QColor(56, 189, 248, 70))
-            sel_pen = QPen(QColor("#38bdf8"), 2)
+            sel_fill = QColor(accent)
+            sel_fill.setAlpha(65)
+            painter.fillRect(sr, sel_fill)
+            sel_pen = QPen(accent, 2)
             sel_pen.setCosmetic(True)
             painter.setPen(sel_pen)
             painter.drawRect(sr.adjusted(1, 1, -1, -1))
             if self.sel_w_tiles > 1 or self.sel_h_tiles > 1:
-                badge_rect = QRect(sr.left() + 3, sr.top() + 3, 34, 16)
+                badge_rect = QRect(sr.left() + 3, sr.top() + 3, 38, 16)
                 painter.fillRect(badge_rect, QColor(15, 23, 42, 210))
-                painter.setPen(QColor("#38bdf8"))
+                painter.setPen(accent.lighter(135))
                 painter.setFont(QFont("Sans-Serif", 8, QFont.Weight.Bold))
-                painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, f"{self.sel_w_tiles}×{self.sel_h_tiles}")
+                painter.drawText(
+                    badge_rect,
+                    Qt.AlignmentFlag.AlignCenter,
+                    f"{self.sel_w_tiles}×{self.sel_h_tiles}",
+                )
             painter.restore()
         else:
-            painter.fillRect(self.rect(), QColor("#18181b"))
-            painter.setPen(QColor("#71717a"))
+            painter.fillRect(self.rect(), bg_c)
+            painter.setPen(muted_c)
             painter.setFont(QFont("Sans-Serif", 10))
             painter.drawText(
                 self.rect(),
@@ -264,17 +571,18 @@ class TilesetSheetCanvas(QWidget):
 
 
 # ==============================================================================
-# NEW ONE-TILE PATH & AUTOTILE GENERATOR DIALOG
+# REDESIGNED STUDIO PATH & AUTOTILE GENERATOR DIALOG
 # ==============================================================================
 class PathGeneratorDialog(QDialog):
     """
-    Unified One-Tile Path & Autotile Generator.
-    Directly leverages existing tilesets from the library:
-    User clicks 1 source tile -> System automatically synthesizes full 47 Wang-blob combinations
-    -> Live sandbox testing -> One-click accept and paint on map.
+    Modern three-zone studio dialog for creating and editing smart Paths:
+      - Left: Searchable source tileset, prominent preview, Auto-Analyze, core settings, collapsible Advanced Settings.
+      - Right: Hero Interactive Path Sandbox with geometric toolbar, compact Analysis Results, visual Variants & Exceptions studio.
+      - Bottom: Preset quick-load, Path Name, Cancel, Save Path, and Save & Paint.
     """
     path_rulesets_changed = pyqtSignal()
     autotile_created = pyqtSignal(object)
+    selection_analyzed = pyqtSignal(object, object)
 
     def __init__(
         self,
@@ -284,632 +592,1319 @@ class PathGeneratorDialog(QDialog):
         initial_asset_id: Optional[str] = None,
         initial_col: int = 0,
         initial_row: int = 0,
+        edit_autotile_id: Optional[str] = None,
     ):
         super().__init__(parent)
         self.engine = autotile_engine
         self.asset_manager = asset_manager
         self.current_autotile: Optional[RPGAutotile] = None
         self.current_ruleset: Optional[Any] = None
+        self.activate_paint_on_accept: bool = True
 
         self.selected_asset: Optional[Asset] = None
         self.selected_col: int = initial_col
         self.selected_row: int = initial_row
         self.selected_w_tiles: int = 1
         self.selected_h_tiles: int = 1
-        self._name_manually_edited: bool = False
+        self._editing_autotile_id: Optional[str] = edit_autotile_id
         self._custom_variants: List[CustomPathVariant] = []
-        self._editing_autotile_id: Optional[str] = None
+        self._detected_groups: List[Any] = []
+        self._group_cells = None
+        self._analyze_worker: Optional[_SheetAnalyzeWorker] = None
+        self._all_tileset_assets: List[Asset] = []
+        self._variant_filter_mode: str = "all"
+        self._last_missing_masks: List[int] = []
+        self._analysis_request = None
+        self.selection_analyzed.connect(self._receive_selection_analysis)
+        self._analysis_key = None
+        self._variant_analysis_key = None
+        self._synthesis_key = None
+        self._validation_key = None
+
+        # Backward compatibility stub for legacy tests
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["ID", tr("dialog.path.table_role")])
 
         self.setWindowTitle(tr("dialog.path.title"))
-        self.table = None  # Compatibility table for unit tests
-        self.setMinimumSize(1040, 700)
-        self.resize(1100, 740)
-        self.setStyleSheet("""
-            QDialog {
-                background-color: #18181b;
-                color: #e4e4e7;
-            }
-            QGroupBox {
-                border: 1px solid #27272a;
-                border-radius: 6px;
-                margin-top: 10px;
-                padding-top: 10px;
-                font-weight: 600;
-                color: #e4e4e7;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 4px;
-            }
-            QLineEdit, QSpinBox, QComboBox {
-                background: #27272a;
-                border: 1px solid #3f3f46;
-                border-radius: 4px;
-                color: #f4f4f5;
-                padding: 4px 8px;
-            }
-            QPushButton {
-                background: #27272a;
-                border: 1px solid #3f3f46;
-                border-radius: 4px;
-                color: #f4f4f5;
-                padding: 6px 14px;
-                font-weight: 500;
-            }
-            QPushButton:hover {
-                background: #3f3f46;
-            }
-            QPushButton#primaryBtn {
-                background: #2563eb;
-                border-color: #3b82f6;
-                color: #ffffff;
-                font-weight: bold;
-                padding: 8px 18px;
-            }
-            QPushButton#primaryBtn:hover {
-                background: #1d4ed8;
-            }
-        """)
+        configure_resizable_dialog(self)
+        self.setMinimumSize(920, 640)
+        self.resize(1160, 740)
 
         self._build_ui()
+        self._apply_theme()
         self._populate_tilesets(initial_asset_id)
         self._populate_saved_autotiles()
+        if edit_autotile_id:
+            self._load_autotile_for_editing(edit_autotile_id)
+        elif self.selected_asset:
+            self._on_tile_clicked(initial_col, initial_row)
+
         get_localization().languageChanged.connect(self._apply_language)
+        try:
+            get_theme_manager().theme_changed.connect(self._on_theme_changed)
+        except Exception:
+            pass
+        self._restore_window_state()
+
+    def _restore_window_state(self) -> None:
+        restore_dialog_geometry(
+            self,
+            "dialogs/path_generator",
+            default_size=QSize(1160, 740),
+            splitter=getattr(self, "_main_splitter", None),
+        )
+
+    def _save_window_state(self) -> None:
+        save_dialog_geometry(
+            self,
+            "dialogs/path_generator",
+            splitter=getattr(self, "_main_splitter", None),
+        )
+
+    def closeEvent(self, event) -> None:
+        self._analysis_request = None
+        if self._analyze_worker is not None and self._analyze_worker.isRunning():
+            self._analyze_worker.cancel()
+            self._analyze_worker.wait(500)
+        self._save_window_state()
+        super().closeEvent(event)
+
+    def _on_theme_changed(self, *_args) -> None:
+        # Purely visual update — never re-runs analysis!
+        self._apply_theme()
+        self._refresh_pattern_icons()
+        self._refresh_variant_list_widget()
+        self.sheet_canvas.update()
+        self.sandbox.update()
+
+    def _apply_theme(self) -> None:
+        """Applies live ThemeManager tokens (zero hardcoded dark-only colors)."""
+        try:
+            colors = get_theme_manager().current_theme.colors
+        except Exception:
+            colors = {}
+
+        panel_bg = colors.get("panel_bg", self.palette().window().color().name())
+        ws_bg = colors.get("workspace_bg", self.palette().base().color().name())
+        border = colors.get("border", self.palette().mid().color().name())
+        accent = colors.get("accent", self.palette().highlight().color().name())
+        accent_hover = colors.get("accent_hover", accent)
+        accent_pressed = colors.get("accent_pressed", accent)
+        text_primary = colors.get("text_primary", self.palette().windowText().color().name())
+        text_muted = colors.get("text_muted", self.palette().placeholderText().color().name())
+
+        self.setStyleSheet(f"""
+            QLabel#sectionTitle {{
+                font-weight: 600;
+                font-size: 11px;
+                color: {text_primary};
+            }}
+            QLabel#mutedLabel {{
+                color: {text_muted};
+                font-size: 11px;
+            }}
+            QLabel#detectedBadge {{
+                background-color: {ws_bg};
+                color: {accent};
+                border: 1px solid {border};
+                border-radius: 4px;
+                padding: 2px 8px;
+                font-size: 11px;
+                font-weight: 600;
+            }}
+            QFrame#subtleBar {{
+                background-color: {panel_bg};
+                border: 1px solid {border};
+                border-radius: 6px;
+            }}
+            QFrame#bottomActionBar {{
+                background-color: {panel_bg};
+                border-top: 1px solid {border};
+            }}
+            QToolButton#collapsibleHeaderBtn {{
+                background-color: transparent;
+                border: none;
+                border-bottom: 1px solid {border};
+                text-align: left;
+                font-weight: 600;
+                font-size: 11px;
+                padding: 2px 4px;
+                color: {text_primary};
+            }}
+            QToolButton#collapsibleHeaderBtn:hover {{
+                color: {accent};
+            }}
+            QToolButton#filterPill {{
+                border: 1px solid {border};
+                border-radius: 10px;
+                padding: 2px 8px;
+                font-size: 10px;
+                background-color: transparent;
+                color: {text_muted};
+            }}
+            QToolButton#filterPill:checked {{
+                background-color: {accent};
+                border-color: {accent};
+                color: #ffffff;
+                font-weight: 600;
+            }}
+            QPushButton#primaryAccentBtn {{
+                background-color: {accent};
+                color: #ffffff;
+                border: 1px solid {accent};
+                border-radius: 5px;
+                padding: 6px 14px;
+                font-weight: 600;
+            }}
+            QPushButton#primaryAccentBtn:hover {{
+                background-color: {accent_hover};
+                border-color: {accent_hover};
+            }}
+            QPushButton#primaryAccentBtn:pressed {{
+                background-color: {accent_pressed};
+            }}
+            QPushButton#primaryAccentBtn:disabled {{
+                background-color: {border};
+                border-color: {border};
+                color: {text_muted};
+            }}
+        """)
 
     def _apply_language(self, *_args) -> None:
+        """Retranslates all UI labels and tooltips without re-running analysis."""
         self.setWindowTitle(tr("dialog.path.title"))
         self.table.setHorizontalHeaderLabels(["ID", tr("dialog.path.table_role")])
-        self.lbl_header.setText(tr("path_gen.header"))
-        self.grp_tileset.setTitle(tr("path_gen.grp_tileset"))
-        self.grp_sheet.setTitle(tr("path_gen.grp_sheet"))
+        self.lbl_source_title.setText(tr("path_gen.sec_source"))
+        self.txt_tileset_search.setPlaceholderText(tr("path_gen.tileset_search_placeholder"))
         self.btn_zoom_out.setToolTip(tr("path_gen.zoom_out_tooltip"))
         self.btn_zoom_reset.setToolTip(tr("path_gen.zoom_reset_tooltip"))
         self.btn_zoom_in.setToolTip(tr("path_gen.zoom_in_tooltip"))
-        self.grp_params.setTitle(tr("path_gen.grp_params"))
-        for key, widget in (
-            ("path_gen.mode_label", self.cmb_mode),
-            ("path_gen.width_label", self.width_row_widget),
-            ("path_gen.style_label", self.cmb_style),
-            ("path_gen.name_label", self.txt_name),
-            ("path_gen.terrain_label", self.txt_terrain),
-        ):
-            lbl = self.form_params.labelForField(widget)
-            if lbl is not None:
-                lbl.setText(tr(key))
-        mode_keys = (
-            "path_gen.mode_auto",
-            "path_gen.mode_single",
-            "path_gen.mode_2x2",
-            "path_gen.mode_wxh",
-            "path_gen.mode_3x3_center",
-            "path_gen.mode_3x3_tl",
-            "path_gen.mode_2x3_vx",
-            "path_gen.mode_custom",
-        )
-        for i, k in enumerate(mode_keys):
-            if i < self.cmb_mode.count():
-                self.cmb_mode.setItemText(i, tr(k))
-        self.spin_path_width.setSuffix(tr("path_gen.width_suffix"))
-        self.spin_path_width.setToolTip(tr("path_gen.width_tooltip"))
-        for i, k in enumerate(("path_gen.rim_wide", "path_gen.rim_balanced", "path_gen.rim_narrow")):
-            if i < self.cmb_rim_balance.count():
-                self.cmb_rim_balance.setItemText(i, tr(k))
-        for i, k in enumerate(("path_gen.style_organic", "path_gen.style_alpha", "path_gen.style_outline")):
-            if i < self.cmb_style.count():
-                self.cmb_style.setItemText(i, tr(k))
-        self.txt_name.setPlaceholderText(tr("path_gen.name_placeholder"))
-        self.grp_variants.setTitle(tr("path_gen.grp_variants"))
-        mask_keys = (
-            "path_gen.mask_cross",
-            "path_gen.mask_center",
-            "path_gen.mask_turn_es",
-            "path_gen.mask_turn_ws",
-            "path_gen.mask_turn_ne",
-            "path_gen.mask_turn_nw",
-            "path_gen.mask_straight_h",
-            "path_gen.mask_straight_v",
-            "path_gen.mask_t_wes",
-            "path_gen.mask_t_wen",
-            "path_gen.mask_t_nse",
-            "path_gen.mask_t_nsw",
-            "path_gen.mask_isolated",
-        )
-        for i, k in enumerate(mask_keys):
-            if i < self.cmb_variant_mask.count():
-                self.cmb_variant_mask.setItemText(i, tr(k))
-        self.spin_variant_prio.setPrefix(tr("path_gen.prio_prefix"))
-        self.spin_variant_prio.setToolTip(tr("path_gen.prio_tooltip"))
-        self.spin_variant_weight.setPrefix(tr("path_gen.weight_prefix"))
-        self.spin_variant_weight.setToolTip(tr("path_gen.weight_tooltip"))
-        self.cmb_variant_role.setToolTip(tr("path_gen.role_tooltip"))
-        self.btn_add_variant.setText(tr("path_gen.btn_assign"))
+        self.btn_sheet_grid.setToolTip(tr("path_gen.grid_toggle_tooltip"))
+
         self.btn_analyze_sheet.setText(tr("path_gen.btn_analyze"))
         self.btn_analyze_sheet.setToolTip(tr("path_gen.btn_analyze_tooltip"))
+        self.btn_analyze_selection.setText(tr("path_gen.btn_analyze_selection"))
+        self.btn_analyze_selection.setToolTip(tr("path_gen.btn_analyze_selection_tooltip"))
+
+        self.lbl_core_title.setText(tr("path_gen.sec_settings"))
+        self.sec_advanced.set_title(tr("path_gen.sec_advanced"))
+        self.sec_variants.set_title(tr("path_gen.grp_variants"))
+        self.sec_analysis.set_title(tr("path_gen.sec_analysis"))
+
+        for key, widget in (
+            ("path_gen.mode_label", self.cmb_mode),
+            ("path_gen.width_label", self.spin_path_width),
+            ("path_gen.orientation_label", self.cmb_orientation),
+            ("path_gen.surface_label", self.cmb_rim_balance),
+            ("path_gen.style_label", self.cmb_style),
+            ("path_gen.terrain_label", self.cmb_terrain),
+        ):
+            lbl = self._form_labels.get(id(widget))
+            if lbl is not None:
+                lbl.setText(tr(key))
+
+        mode_keys = (
+            "path_gen.mode_auto",
+            "path_gen.mode_prebuilt",
+            "path_gen.mode_single",
+            "path_gen.mode_vx2x3",
+            "path_gen.mode_comp_wxh",
+            "path_gen.mode_xp3x4",
+        )
+        for i, key in enumerate(mode_keys):
+            if i < self.cmb_mode.count():
+                self.cmb_mode.setItemText(i, tr(key))
+
+        ori_keys = (
+            "path_gen.ori_auto",
+            "path_gen.ori_horizontal",
+            "path_gen.ori_vertical",
+            "path_gen.ori_preserve",
+            "path_gen.ori_follow",
+        )
+        for i, key in enumerate(ori_keys):
+            if i < self.cmb_orientation.count():
+                self.cmb_orientation.setItemText(i, tr(key))
+
+        self.chk_adjacent.setText(tr("path_gen.use_adjacent"))
+        self.chk_adjacent.setToolTip(tr("path_gen.use_adjacent_tooltip"))
+        self.spin_path_width.setSuffix(tr("path_gen.tiles_suffix"))
+
+        for i, key in enumerate(("path_gen.surface_narrow", "path_gen.surface_balanced", "path_gen.surface_wide")):
+            if i < self.cmb_rim_balance.count():
+                self.cmb_rim_balance.setItemText(i, tr(key))
+        for i, key in enumerate(("path_gen.ori_auto", "path_gen.style_organic", "path_gen.style_flat", "path_gen.style_subtle")):
+            if i < self.cmb_style.count():
+                self.cmb_style.setItemText(i, tr(key))
+
+        self.btn_add_variant.setText(tr("path_gen.btn_assign"))
+        self.btn_lock_variant.setToolTip(tr("path_gen.btn_lock_tooltip"))
+        self.btn_del_variant.setToolTip(tr("path_gen.btn_delete_saved"))
         self.btn_suggest_compat.setText(tr("path_gen.btn_compat"))
         self.btn_suggest_compat.setToolTip(tr("path_gen.btn_compat_tooltip"))
-        self.lbl_compat_info.setText(tr("path_gen.compat_default"))
-        self.grp_sandbox.setTitle(tr("path_gen.grp_sandbox"))
-        self.btn_curve.setText(tr("path_gen.preset_curve"))
-        self.btn_curve.setToolTip(tr("path_gen.preset_curve_tooltip"))
-        self.btn_cross.setText(tr("path_gen.preset_cross"))
-        self.btn_cross.setToolTip(tr("path_gen.preset_cross_tooltip"))
-        self.btn_loop.setText(tr("path_gen.preset_loop"))
-        self.btn_loop.setToolTip(tr("path_gen.preset_loop_tooltip"))
-        self.btn_area.setText(tr("path_gen.preset_area"))
-        self.btn_area.setToolTip(tr("path_gen.preset_area_tooltip"))
-        self.btn_clear.setText(tr("path_gen.preset_clear"))
-        self.lbl_hint.setText(tr("path_gen.sandbox_hint"))
-        self.grp_saved.setTitle(tr("path_gen.grp_saved"))
-        self.btn_del_saved.setText(tr("path_gen.btn_delete_saved"))
-        self.btn_accept.setText(tr("path_gen.btn_accept"))
-        self.btn_cancel.setText(tr("button.cancel"))
-        if not self.selected_asset:
-            self.lbl_tileset_info.setText(tr("path_gen.no_tilesets"))
-            self.lbl_status.setText(tr("path_gen.status_init"))
+        self.btn_reanalyze_missing.setText(tr("path_gen.btn_reanalyze_missing"))
+        self.btn_reanalyze_missing.setToolTip(tr("path_gen.btn_reanalyze_missing_tooltip"))
+
+        filter_keys = {
+            "all": "path_gen.vfilter_all",
+            "auto": "path_gen.vfilter_auto",
+            "manual": "path_gen.vfilter_manual",
+            "missing": "path_gen.vfilter_missing",
+            "locked": "path_gen.vfilter_locked",
+            "review": "path_gen.vfilter_review",
+        }
+        for fk, btn in self._variant_filter_buttons.items():
+            btn.setText(tr(filter_keys[fk]))
+
+        self.btn_sample_curve.setToolTip(tr("path_gen.sample_curve"))
+        self.btn_sample_cross.setToolTip(tr("path_gen.sample_cross"))
+        self.btn_sample_loop.setToolTip(tr("path_gen.sample_loop"))
+        self.btn_sample_area.setToolTip(tr("path_gen.sample_area"))
+        self.btn_sample_lines.setToolTip(tr("path_gen.sample_lines"))
+        self.btn_sample_hole.setToolTip(tr("path_gen.sample_hole"))
+        self.btn_sb_brush.setToolTip(tr("path_gen.sb_tool_draw"))
+        self.btn_sb_eraser.setToolTip(tr("path_gen.sb_tool_erase"))
+        self.btn_sb_pan.setToolTip(tr("path_gen.sb_tool_pan"))
+        self.btn_sample_clear.setToolTip(tr("path_gen.sample_clear"))
+        self.btn_sb_zoom_out.setToolTip(tr("path_gen.zoom_out_tooltip"))
+        self.btn_sb_zoom_in.setToolTip(tr("path_gen.zoom_in_tooltip"))
+        self.btn_sb_fit.setToolTip(tr("path_gen.sb_fit_tooltip"))
+        self.btn_sb_center.setToolTip(tr("path_gen.sb_center_tooltip"))
+        self.btn_sb_grid.setToolTip(tr("path_gen.grid_toggle_tooltip"))
+
+        self.lbl_name_bar.setText(tr("path_gen.name_label"))
+        self.edit_name.setPlaceholderText(tr("path_gen.name_placeholder"))
+        self.btn_cancel.setText(tr("common.cancel"))
+        self.btn_save_only.setText(tr("path_gen.btn_save_only"))
+        self.btn_accept.setText(tr("path_gen.btn_save_paint"))
         self.sheet_canvas.update()
         self.sandbox.update()
 
     # --------------------------------------------------------------------------
-    # UI CONSTRUCTION
+    # UI CONSTRUCTION (3-ZONE STUDIO LAYOUT)
     # --------------------------------------------------------------------------
     def _build_ui(self) -> None:
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(12, 12, 12, 12)
-        main_layout.setSpacing(10)
+        self._form_labels: dict[int, QLabel] = {}
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        # Header description
-        self.lbl_header = QLabel(tr("path_gen.header"))
-        self.lbl_header.setStyleSheet("color: #a1a1aa; font-size: 11px;")
-        self.lbl_header.setWordWrap(True)
-        main_layout.addWidget(self.lbl_header)
-
-        # Compatibility table for tests checking table headers
-        self.table = QTableWidget(self)
-        self.table.setColumnCount(2)
-        self.table.setHorizontalHeaderLabels(["ID", tr("dialog.path.table_role")])
-        self.table.hide()
-
-        # Main splitter (Left: Tileset Sheet & Tile Picker, Right: Sandbox & Generator)
+        # Main Horizontal Splitter (Left: Material & Config | Right: Preview & Diagnostics)
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        splitter.setHandleWidth(5)
+        self._main_splitter = splitter
 
-        # ----------------------------------------------------------------------
-        # LEFT PANE: EXISTING TILESET & SHEET SELECTION
-        # ----------------------------------------------------------------------
-        left_widget = QWidget(self)
-        left_layout = QVBoxLayout(left_widget)
-        left_layout.setContentsMargins(0, 0, 6, 0)
+        # ======================================================================
+        # LEFT PANE: SOURCE MATERIAL + CORE SETTINGS + COLLAPSIBLE ADVANCED
+        # ======================================================================
+        left_scroll = QScrollArea(self)
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        left_container = QWidget()
+        left_layout = QVBoxLayout(left_container)
+        left_layout.setContentsMargins(12, 10, 10, 10)
         left_layout.setSpacing(8)
 
-        # 1. Tileset selector group
-        self.grp_tileset = QGroupBox(tr("path_gen.grp_tileset"), left_widget)
-        tileset_layout = QVBoxLayout(self.grp_tileset)
-        tileset_layout.setContentsMargins(10, 12, 10, 10)
-        tileset_layout.setSpacing(6)
+        # --- Section 1: Source Material ---
+        src_hdr = QHBoxLayout()
+        src_hdr.setContentsMargins(0, 0, 0, 0)
+        self.lbl_source_title = QLabel(tr("path_gen.sec_source"), left_container)
+        self.lbl_source_title.setObjectName("sectionTitle")
+        src_hdr.addWidget(self.lbl_source_title)
+        src_hdr.addStretch(1)
+        self.lbl_tileset_info = QLabel("", left_container)
+        self.lbl_tileset_info.setObjectName("mutedLabel")
+        src_hdr.addWidget(self.lbl_tileset_info)
+        left_layout.addLayout(src_hdr)
 
-        self.cmb_tileset = QComboBox(self.grp_tileset)
+        ts_row = QHBoxLayout()
+        ts_row.setContentsMargins(0, 0, 0, 0)
+        ts_row.setSpacing(6)
+        self.txt_tileset_search = QLineEdit(left_container)
+        self.txt_tileset_search.setPlaceholderText(tr("path_gen.tileset_search_placeholder"))
+        self.txt_tileset_search.setClearButtonEnabled(True)
+        self.txt_tileset_search.setFixedWidth(135)
+        self.txt_tileset_search.textChanged.connect(self._filter_tileset_combo)
+        ts_row.addWidget(self.txt_tileset_search)
+
+        self.cmb_tileset = QComboBox(left_container)
+        self.cmb_tileset.setMinimumHeight(26)
         self.cmb_tileset.currentIndexChanged.connect(self._on_tileset_changed)
-        tileset_layout.addWidget(self.cmb_tileset)
+        ts_row.addWidget(self.cmb_tileset, 1)
+        left_layout.addLayout(ts_row)
 
-        self.lbl_tileset_info = QLabel(tr("path_gen.no_tilesets"), self.grp_tileset)
-        self.lbl_tileset_info.setStyleSheet("color: #71717a; font-size: 10px;")
-        tileset_layout.addWidget(self.lbl_tileset_info)
-
-        left_layout.addWidget(self.grp_tileset)
-
-        # 2. Interactive sheet canvas group
-        self.grp_sheet = QGroupBox(tr("path_gen.grp_sheet"), left_widget)
-        sheet_layout = QVBoxLayout(self.grp_sheet)
-        sheet_layout.setContentsMargins(10, 12, 10, 10)
-        sheet_layout.setSpacing(6)
-
-        self.sheet_scroll = QScrollArea(self.grp_sheet)
+        # Prominent Tileset Sheet Preview
+        self.sheet_scroll = QScrollArea(left_container)
         self.sheet_scroll.setWidgetResizable(False)
+        self.sheet_scroll.setMinimumHeight(210)
+        self.sheet_scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.sheet_canvas = TilesetSheetCanvas(self.sheet_scroll)
         self.sheet_canvas.tile_selected.connect(self._on_tile_clicked)
         self.sheet_canvas.region_selected.connect(self._on_region_selected)
+        self.sheet_canvas.group_clicked.connect(self._on_canvas_group_clicked)
         self.sheet_scroll.setWidget(self.sheet_canvas)
-        self.sheet_scroll.setStyleSheet("QScrollArea { border: 1px solid #27272a; background: #09090b; }")
-        sheet_layout.addWidget(self.sheet_scroll, 1)
+        left_layout.addWidget(self.sheet_scroll, 2)
 
-        # Tile selection info bar
-        tile_bar = QHBoxLayout()
-        self.lbl_tile_thumb = QLabel(self.grp_sheet)
-        self.lbl_tile_thumb.setFixedSize(36, 36)
-        self.lbl_tile_thumb.setStyleSheet("border: 1px solid #3f3f46; border-radius: 4px; background: #18181b;")
-        tile_bar.addWidget(self.lbl_tile_thumb)
+        # Compact Sheet Selection & Zoom Bar
+        sel_bar = QHBoxLayout()
+        sel_bar.setContentsMargins(0, 0, 0, 0)
+        sel_bar.setSpacing(6)
+        self.lbl_tile_thumb = QLabel(left_container)
+        self.lbl_tile_thumb.setFixedSize(28, 28)
+        self.lbl_tile_thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sel_bar.addWidget(self.lbl_tile_thumb)
 
-        self.lbl_tile_coords = QLabel(tr("path_gen.selected_tile_init"), self.grp_sheet)
-        self.lbl_tile_coords.setStyleSheet("font-weight: 600; color: #38bdf8; font-size: 11px;")
-        tile_bar.addWidget(self.lbl_tile_coords, 1)
+        self.lbl_tile_coords = QLabel(tr("path_gen.select_tile_prompt"), left_container)
+        self.lbl_tile_coords.setObjectName("mutedLabel")
+        sel_bar.addWidget(self.lbl_tile_coords, 1)
 
-        # Zoom controls for tileset sheet preview (A. Źródło)
-        self.btn_zoom_out = QPushButton("−", self.grp_sheet)
-        self.btn_zoom_out.setFixedWidth(26)
+        self.btn_zoom_out = QToolButton(left_container)
+        self.btn_zoom_out.setIcon(IconFactory.get_icon("zoom-out", 15))
+        self.btn_zoom_out.setFixedSize(26, 26)
         self.btn_zoom_out.setToolTip(tr("path_gen.zoom_out_tooltip"))
-        self.btn_zoom_out.clicked.connect(lambda: self.sheet_canvas.set_zoom(self.sheet_canvas.zoom - 0.5))
-        tile_bar.addWidget(self.btn_zoom_out)
+        self.btn_zoom_out.clicked.connect(lambda: self.sheet_canvas.set_zoom(self.sheet_canvas.zoom - 0.25))
+        sel_bar.addWidget(self.btn_zoom_out)
 
-        self.btn_zoom_reset = QPushButton("1:1", self.grp_sheet)
-        self.btn_zoom_reset.setFixedWidth(34)
+        self.btn_zoom_reset = QToolButton(left_container)
+        self.btn_zoom_reset.setIcon(IconFactory.get_icon("fit", 15))
+        self.btn_zoom_reset.setFixedSize(26, 26)
         self.btn_zoom_reset.setToolTip(tr("path_gen.zoom_reset_tooltip"))
         self.btn_zoom_reset.clicked.connect(lambda: self.sheet_canvas.set_zoom(1.0))
-        tile_bar.addWidget(self.btn_zoom_reset)
+        sel_bar.addWidget(self.btn_zoom_reset)
 
-        self.btn_zoom_in = QPushButton("+", self.grp_sheet)
-        self.btn_zoom_in.setFixedWidth(26)
+        self.btn_zoom_in = QToolButton(left_container)
+        self.btn_zoom_in.setIcon(IconFactory.get_icon("zoom-in", 15))
+        self.btn_zoom_in.setFixedSize(26, 26)
         self.btn_zoom_in.setToolTip(tr("path_gen.zoom_in_tooltip"))
-        self.btn_zoom_in.clicked.connect(lambda: self.sheet_canvas.set_zoom(self.sheet_canvas.zoom + 0.5))
-        tile_bar.addWidget(self.btn_zoom_in)
+        self.btn_zoom_in.clicked.connect(lambda: self.sheet_canvas.set_zoom(self.sheet_canvas.zoom + 0.25))
+        sel_bar.addWidget(self.btn_zoom_in)
 
-        sheet_layout.addLayout(tile_bar)
-        left_layout.addWidget(self.grp_sheet, 1)
+        self.btn_sheet_grid = QToolButton(left_container)
+        self.btn_sheet_grid.setIcon(IconFactory.get_icon("grid", 15))
+        self.btn_sheet_grid.setCheckable(True)
+        self.btn_sheet_grid.setChecked(True)
+        self.btn_sheet_grid.setFixedSize(26, 26)
+        self.btn_sheet_grid.setToolTip(tr("path_gen.grid_toggle_tooltip"))
+        self.btn_sheet_grid.toggled.connect(self.sheet_canvas.set_show_grid)
+        sel_bar.addWidget(self.btn_sheet_grid)
+        left_layout.addLayout(sel_bar)
 
-        # 3. Generation parameters group
-        self.grp_params = QGroupBox(tr("path_gen.grp_params"), left_widget)
-        self.form_params = QFormLayout(self.grp_params)
-        self.form_params.setContentsMargins(10, 12, 10, 10)
-        self.form_params.setSpacing(6)
+        # Promoted Auto-Analyze Row (directly beneath source tileset preview)
+        analyze_row = QHBoxLayout()
+        analyze_row.setContentsMargins(0, 0, 0, 0)
+        analyze_row.setSpacing(6)
+        self.btn_analyze_sheet = QPushButton(tr("path_gen.btn_analyze"), left_container)
+        self.btn_analyze_sheet.setIcon(IconFactory.get_icon("search", 14))
+        self.btn_analyze_sheet.setToolTip(tr("path_gen.btn_analyze_tooltip"))
+        self.btn_analyze_sheet.setFixedHeight(28)
+        self.btn_analyze_sheet.clicked.connect(lambda: self._auto_analyze_sheet(synchronous=False))
+        analyze_row.addWidget(self.btn_analyze_sheet, 1)
 
-        self.cmb_mode = QComboBox(self.grp_params)
+        self.btn_analyze_selection = QPushButton(tr("path_gen.btn_analyze_selection"), left_container)
+        self.btn_analyze_selection.setIcon(IconFactory.get_icon("wand", 14))
+        self.btn_analyze_selection.setToolTip(tr("path_gen.btn_analyze_selection_tooltip"))
+        self.btn_analyze_selection.setFixedHeight(28)
+        self.btn_analyze_selection.clicked.connect(self._analyze_current_selection)
+        analyze_row.addWidget(self.btn_analyze_selection, 1)
+        left_layout.addLayout(analyze_row)
+
+        self.cmb_material_groups = QComboBox(left_container)
+        self.cmb_material_groups.setIconSize(QSize(20, 20))
+        self.cmb_material_groups.setVisible(False)
+        self.cmb_material_groups.currentIndexChanged.connect(self._on_material_group_chosen)
+        left_layout.addWidget(self.cmb_material_groups)
+
+        # --- Section 2: Core Generation Settings ---
+        sep1 = QFrame(left_container)
+        sep1.setFrameShape(QFrame.Shape.HLine)
+        left_layout.addWidget(sep1)
+
+        self.lbl_core_title = QLabel(tr("path_gen.sec_settings"), left_container)
+        self.lbl_core_title.setObjectName("sectionTitle")
+        left_layout.addWidget(self.lbl_core_title)
+
+        core_form = QFormLayout()
+        core_form.setContentsMargins(0, 0, 0, 0)
+        core_form.setSpacing(6)
+        core_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.cmb_mode = QComboBox(left_container)
         self.cmb_mode.addItem(tr("path_gen.mode_auto"), "auto")
+        self.cmb_mode.addItem(tr("path_gen.mode_prebuilt"), "prebuilt_analysis")
         self.cmb_mode.addItem(tr("path_gen.mode_single"), "single_tile")
-        self.cmb_mode.addItem(tr("path_gen.mode_2x2"), "block_2x2")
-        self.cmb_mode.addItem(tr("path_gen.mode_wxh"), "composition_wxh")
-        self.cmb_mode.addItem(tr("path_gen.mode_3x3_center"), "block_3x3_center")
-        self.cmb_mode.addItem(tr("path_gen.mode_3x3_tl"), "block_3x3_tl")
-        self.cmb_mode.addItem(tr("path_gen.mode_2x3_vx"), "block_2x3_vx")
-        self.cmb_mode.addItem(tr("path_gen.mode_custom"), "custom_region")
+        self.cmb_mode.addItem(tr("path_gen.mode_vx2x3"), "rpg_vx_2x3")
+        self.cmb_mode.addItem(tr("path_gen.mode_comp_wxh"), "composition_wxh")
+        self.cmb_mode.addItem(tr("path_gen.mode_xp3x4"), "block_3x4_xp")
         self.cmb_mode.currentIndexChanged.connect(self._regenerate_autotile)
-        self.form_params.addRow(tr("path_gen.mode_label"), self.cmb_mode)
+        self._add_form_row(core_form, "path_gen.mode_label", self.cmb_mode)
 
-        self.width_row_widget = QWidget(self.grp_params)
-        width_row = QHBoxLayout(self.width_row_widget)
-        width_row.setContentsMargins(0, 0, 0, 0)
-        self.spin_path_width = QSpinBox(self.width_row_widget)
-        self.spin_path_width.setRange(1, 4)
+        self._legacy_material = "auto"
+        self._legacy_mode = None
+
+        self.spin_path_width = QSpinBox(left_container)
+        self.spin_path_width.setRange(1, 5)
         self.spin_path_width.setValue(1)
-        self.spin_path_width.setSuffix(tr("path_gen.width_suffix"))
-        self.spin_path_width.setToolTip(tr("path_gen.width_tooltip"))
+        self.spin_path_width.setFixedWidth(96)
+        self.spin_path_width.setSuffix(tr("path_gen.tiles_suffix"))
         self.spin_path_width.valueChanged.connect(self._regenerate_autotile)
-        width_row.addWidget(self.spin_path_width)
+        self._add_form_row(core_form, "path_gen.width_label", self.spin_path_width)
 
-        self.cmb_rim_balance = QComboBox(self.width_row_widget)
-        self.cmb_rim_balance.addItem(tr("path_gen.rim_wide"), 0.28)
-        self.cmb_rim_balance.addItem(tr("path_gen.rim_balanced"), 0.40)
-        self.cmb_rim_balance.addItem(tr("path_gen.rim_narrow"), 0.52)
+        left_layout.addLayout(core_form)
+
+        # --- Section 3: Collapsible Advanced Settings (collapsed by default) ---
+        self.sec_advanced = _CollapsibleSection(tr("path_gen.sec_advanced"), expanded=False, parent=left_container)
+        adv_form = QFormLayout()
+        adv_form.setContentsMargins(0, 0, 0, 0)
+        adv_form.setSpacing(6)
+        adv_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.cmb_orientation = QComboBox(self.sec_advanced.content)
+        self.cmb_orientation.addItem(tr("path_gen.ori_auto"), "auto")
+        self.cmb_orientation.addItem(tr("path_gen.ori_horizontal"), "horizontal")
+        self.cmb_orientation.addItem(tr("path_gen.ori_vertical"), "vertical")
+        self.cmb_orientation.addItem(tr("path_gen.ori_preserve"), "preserve")
+        self.cmb_orientation.currentIndexChanged.connect(self._regenerate_autotile)
+        self._row_orientation = self._add_form_row(adv_form, "path_gen.orientation_label", self.cmb_orientation)
+
+        self.cmb_rim_balance = QComboBox(self.sec_advanced.content)
+        self.cmb_rim_balance.addItem(tr("path_gen.surface_narrow"), 0.56)
+        self.cmb_rim_balance.addItem(tr("path_gen.surface_balanced"), 0.40)
+        self.cmb_rim_balance.addItem(tr("path_gen.surface_wide"), 0.28)
         self.cmb_rim_balance.setCurrentIndex(1)
         self.cmb_rim_balance.currentIndexChanged.connect(self._regenerate_autotile)
-        width_row.addWidget(self.cmb_rim_balance, 1)
-        self.form_params.addRow(tr("path_gen.width_label"), self.width_row_widget)
+        self._row_surface = self._add_form_row(adv_form, "path_gen.surface_label", self.cmb_rim_balance)
 
-        self.cmb_style = QComboBox(self.grp_params)
+        self.cmb_style = QComboBox(self.sec_advanced.content)
+        self.cmb_style.addItem(tr("path_gen.ori_auto"), "auto")
         self.cmb_style.addItem(tr("path_gen.style_organic"), "organic")
-        self.cmb_style.addItem(tr("path_gen.style_alpha"), "alpha_fade")
-        self.cmb_style.addItem(tr("path_gen.style_outline"), "dark_outline")
+        self.cmb_style.addItem(tr("path_gen.style_flat"), "flat")
+        self.cmb_style.addItem(tr("path_gen.style_subtle"), "subtle")
         self.cmb_style.currentIndexChanged.connect(self._regenerate_autotile)
-        self.form_params.addRow(tr("path_gen.style_label"), self.cmb_style)
+        self._row_style = self._add_form_row(adv_form, "path_gen.style_label", self.cmb_style)
 
-        self.txt_name = QLineEdit(self.grp_params)
-        self.txt_name.setPlaceholderText(tr("path_gen.name_placeholder"))
-        self.txt_name.textEdited.connect(lambda _t: setattr(self, "_name_manually_edited", True))
-        self.form_params.addRow(tr("path_gen.name_label"), self.txt_name)
+        self.cmb_terrain = QComboBox(self.sec_advanced.content)
+        self.cmb_terrain.addItems(["path", "dirt", "stone", "grass", "water", "sand", "snow", "cliff"])
+        self.cmb_terrain.currentIndexChanged.connect(self._regenerate_autotile)
+        self._row_terrain = self._add_form_row(adv_form, "path_gen.terrain_label", self.cmb_terrain)
+        for widget in self._row_terrain:
+            widget.setVisible(False)
 
-        self.txt_terrain = QLineEdit(self.grp_params)
-        self.txt_terrain.setText("path")
-        self.form_params.addRow(tr("path_gen.terrain_label"), self.txt_terrain)
+        self.chk_adjacent = QCheckBox(tr("path_gen.use_adjacent"), self.sec_advanced.content)
+        self.chk_adjacent.setChecked(False)
+        self.chk_adjacent.setToolTip(tr("path_gen.use_adjacent_tooltip"))
+        self.chk_adjacent.toggled.connect(self._regenerate_autotile)
+        adv_form.addRow("", self.chk_adjacent)
 
-        left_layout.addWidget(self.grp_params)
+        self.sec_advanced.content_layout.addLayout(adv_form)
+        left_layout.addWidget(self.sec_advanced)
 
-        # 3b. Custom multi-tile variants (1x1, 2x1, 1x2, 2x2, 3x3, WxH)
-        self.grp_variants = QGroupBox(tr("path_gen.grp_variants"), left_widget)
-        var_layout = QVBoxLayout(self.grp_variants)
-        var_layout.setContentsMargins(8, 10, 8, 8)
-        var_layout.setSpacing(4)
+        # Compact, collapsed-by-default Animation configuration.
+        self.sec_animation = _CollapsibleSection(tr("path_gen.sec_animation"), expanded=False, parent=left_container)
+        animation_layout = QVBoxLayout()
+        animation_layout.setContentsMargins(0, 0, 0, 0)
+        animation_layout.setSpacing(6)
 
-        var_row1 = QHBoxLayout()
-        self.cmb_variant_mask = QComboBox(self.grp_variants)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_cross"), 85)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_center"), 255)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_turn_es"), 20)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_turn_ws"), 80)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_turn_ne"), 5)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_turn_nw"), 65)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_straight_h"), 68)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_straight_v"), 17)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_t_wes"), 84)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_t_wen"), 69)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_t_nse"), 21)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_t_nsw"), 81)
-        self.cmb_variant_mask.addItem(tr("path_gen.mask_isolated"), 0)
-        var_row1.addWidget(self.cmb_variant_mask, 1)
+        self.chk_animation = QCheckBox(tr("path_gen.animation_enabled"), self.sec_animation.content)
+        self.chk_animation.setChecked(False)
+        animation_layout.addWidget(self.chk_animation)
 
-        self.spin_variant_prio = QSpinBox(self.grp_variants)
-        self.spin_variant_prio.setRange(1, 100)
-        self.spin_variant_prio.setValue(10)
-        self.spin_variant_prio.setPrefix(tr("path_gen.prio_prefix"))
-        self.spin_variant_prio.setToolTip(tr("path_gen.prio_tooltip"))
-        var_row1.addWidget(self.spin_variant_prio)
+        animation_form = QFormLayout()
+        animation_form.setContentsMargins(0, 0, 0, 0)
+        animation_form.setSpacing(6)
 
-        self.spin_variant_weight = QDoubleSpinBox(self.grp_variants)
-        self.spin_variant_weight.setRange(0.1, 100.0)
-        self.spin_variant_weight.setValue(1.0)
-        self.spin_variant_weight.setSingleStep(0.5)
-        self.spin_variant_weight.setPrefix(tr("path_gen.weight_prefix"))
-        self.spin_variant_weight.setToolTip(tr("path_gen.weight_tooltip"))
-        var_row1.addWidget(self.spin_variant_weight)
-        var_layout.addLayout(var_row1)
+        self.spin_animation_frames = QSpinBox(self.sec_animation.content)
+        self.spin_animation_frames.setRange(1, 64)
+        self.spin_animation_frames.setValue(1)
+        animation_form.addRow(tr("path_gen.animation_frame_count"), self.spin_animation_frames)
 
-        var_row2 = QHBoxLayout()
-        self.cmb_variant_role = QComboBox(self.grp_variants)
-        for role_name in VARIANT_ROLES:
-            self.cmb_variant_role.addItem(role_name, role_name)
-        self.cmb_variant_role.setToolTip(tr("path_gen.role_tooltip"))
-        var_row2.addWidget(self.cmb_variant_role)
+        self.cmb_frame_layout = QComboBox(self.sec_animation.content)
+        self.cmb_frame_layout.addItem(tr("path_gen.animation_layout_horizontal"), "horizontal")
+        self.cmb_frame_layout.addItem(tr("path_gen.animation_layout_vertical"), "vertical")
+        self.cmb_frame_layout.addItem(tr("path_gen.animation_layout_grid"), "grid")
+        self.cmb_frame_layout.addItem(tr("path_gen.animation_layout_manual"), "manual")
+        animation_form.addRow(tr("path_gen.animation_layout"), self.cmb_frame_layout)
 
-        self.btn_add_variant = QPushButton(tr("path_gen.btn_assign"), self.grp_variants)
-        self.btn_add_variant.clicked.connect(self._add_custom_variant)
-        var_row2.addWidget(self.btn_add_variant)
+        self.cmb_playback_mode = QComboBox(self.sec_animation.content)
+        self.cmb_playback_mode.addItem(tr("path_gen.animation_loop"), "loop")
+        self.cmb_playback_mode.addItem(tr("path_gen.animation_ping_pong"), "ping_pong")
+        self.cmb_playback_mode.addItem(tr("path_gen.animation_once"), "once")
+        animation_form.addRow(tr("path_gen.animation_playback"), self.cmb_playback_mode)
 
-        self.cmb_custom_variants = QComboBox(self.grp_variants)
-        var_row2.addWidget(self.cmb_custom_variants, 1)
+        self.spin_uniform_duration = QSpinBox(self.sec_animation.content)
+        self.spin_uniform_duration.setRange(1, 60000)
+        self.spin_uniform_duration.setValue(250)
+        self.spin_uniform_duration.setSuffix(" ms")
+        animation_form.addRow(tr("path_gen.animation_duration"), self.spin_uniform_duration)
 
-        self.btn_del_variant = QPushButton("🗑", self.grp_variants)
-        self.btn_del_variant.setFixedWidth(30)
-        self.btn_del_variant.clicked.connect(self._remove_selected_custom_variant)
-        var_row2.addWidget(self.btn_del_variant)
-        var_layout.addLayout(var_row2)
+        self.spin_animation_speed = QDoubleSpinBox(self.sec_animation.content)
+        self.spin_animation_speed.setRange(0.05, 10.0)
+        self.spin_animation_speed.setSingleStep(0.25)
+        self.spin_animation_speed.setValue(1.0)
+        animation_form.addRow(tr("path_gen.animation_speed"), self.spin_animation_speed)
 
-        var_row3 = QHBoxLayout()
-        self.btn_analyze_sheet = QPushButton(tr("path_gen.btn_analyze"), self.grp_variants)
-        self.btn_analyze_sheet.setToolTip(tr("path_gen.btn_analyze_tooltip"))
-        self.btn_analyze_sheet.clicked.connect(self._auto_analyze_sheet)
-        var_row3.addWidget(self.btn_analyze_sheet)
+        self.cmb_sync_mode = QComboBox(self.sec_animation.content)
+        self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_global"), "global")
+        self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_preset"), "preset")
+        self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_area"), "area")
+        self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_independent"), "independent")
+        self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_phase"), "phase")
+        animation_form.addRow(tr("path_gen.animation_sync"), self.cmb_sync_mode)
+        animation_layout.addLayout(animation_form)
 
-        self.btn_suggest_compat = QPushButton(tr("path_gen.btn_compat"), self.grp_variants)
-        self.btn_suggest_compat.setToolTip(tr("path_gen.btn_compat_tooltip"))
-        self.btn_suggest_compat.clicked.connect(self._auto_suggest_compatibility)
-        var_row3.addWidget(self.btn_suggest_compat)
-        var_layout.addLayout(var_row3)
+        controls = QHBoxLayout()
+        controls.setContentsMargins(0, 0, 0, 0)
+        self.btn_animation_play = QPushButton(tr("path_gen.animation_play"))
+        self.btn_animation_pause = QPushButton(tr("path_gen.animation_pause"))
+        self.btn_animation_stop = QPushButton(tr("path_gen.animation_stop"))
+        self.btn_animation_prev = QPushButton(tr("path_gen.animation_previous"))
+        self.btn_animation_next = QPushButton(tr("path_gen.animation_next"))
+        for button in (
+            self.btn_animation_play,
+            self.btn_animation_pause,
+            self.btn_animation_stop,
+            self.btn_animation_prev,
+            self.btn_animation_next,
+        ):
+            controls.addWidget(button)
+        controls.addStretch(1)
+        animation_layout.addLayout(controls)
 
-        self.lbl_compat_info = QLabel(tr("path_gen.compat_default"), self.grp_variants)
-        self.lbl_compat_info.setStyleSheet("color: #71717a; font-size: 10px;")
-        var_layout.addWidget(self.lbl_compat_info)
+        self.btn_animation_play.clicked.connect(self.sandbox_play_animation)
+        self.btn_animation_pause.clicked.connect(self.sandbox_pause_animation)
+        self.btn_animation_stop.clicked.connect(self.sandbox_stop_animation)
+        self.btn_animation_prev.clicked.connect(self.sandbox_previous_animation_frame)
+        self.btn_animation_next.clicked.connect(self.sandbox_next_animation_frame)
 
-        left_layout.addWidget(self.grp_variants)
-        splitter.addWidget(left_widget)
+        self.sec_animation.content_layout.addLayout(animation_layout)
+        left_layout.addWidget(self.sec_animation)
+        left_layout.addStretch(1)
 
-        # ----------------------------------------------------------------------
-        # RIGHT PANE: LIVE SANDBOX & ACCEPTANCE
-        # ----------------------------------------------------------------------
+        left_scroll.setWidget(left_container)
+        splitter.addWidget(left_scroll)
+
+        # ======================================================================
+        # RIGHT PANE: INTERACTIVE SANDBOX + ANALYSIS RESULTS + VARIANTS STUDIO
+        # ======================================================================
         right_widget = QWidget(self)
         right_layout = QVBoxLayout(right_widget)
-        right_layout.setContentsMargins(6, 0, 0, 0)
+        right_layout.setContentsMargins(10, 10, 12, 10)
         right_layout.setSpacing(8)
 
-        # Status badge
-        self.lbl_status = QLabel(tr("path_gen.status_init"), right_widget)
-        self.lbl_status.setStyleSheet("color: #a1a1aa; font-size: 11px; padding: 4px; background: #27272a; border-radius: 4px;")
-        right_layout.addWidget(self.lbl_status)
+        # Unified Sandbox Toolbar (Patterns | Tools | View — zero emoji!)
+        sb_bar_frame = QFrame(right_widget)
+        sb_bar_frame.setObjectName("subtleBar")
+        sb_bar = QHBoxLayout(sb_bar_frame)
+        sb_bar.setContentsMargins(6, 4, 6, 4)
+        sb_bar.setSpacing(3)
 
-        # Sandbox testing ground
-        self.grp_sandbox = QGroupBox(tr("path_gen.grp_sandbox"), right_widget)
-        sb_layout = QVBoxLayout(self.grp_sandbox)
-        sb_layout.setContentsMargins(10, 12, 10, 10)
-        sb_layout.setSpacing(8)
+        self.btn_sample_curve = self._make_tb_btn(sb_bar_frame, tr("path_gen.sample_curve"), self._load_sample_curve)
+        self.btn_sample_cross = self._make_tb_btn(sb_bar_frame, tr("path_gen.sample_cross"), self._load_sample_cross)
+        self.btn_sample_loop = self._make_tb_btn(sb_bar_frame, tr("path_gen.sample_loop"), self._load_sample_loop)
+        self.btn_sample_area = self._make_tb_btn(sb_bar_frame, tr("path_gen.sample_area"), self._load_sample_area)
+        self.btn_sample_lines = self._make_tb_btn(sb_bar_frame, tr("path_gen.sample_lines"), self._load_sample_lines)
+        self.btn_sample_hole = self._make_tb_btn(sb_bar_frame, tr("path_gen.sample_hole"), self._load_sample_hole)
+        for b in (
+            self.btn_sample_curve,
+            self.btn_sample_cross,
+            self.btn_sample_loop,
+            self.btn_sample_area,
+            self.btn_sample_lines,
+            self.btn_sample_hole,
+        ):
+            sb_bar.addWidget(b)
 
-        # Preset buttons bar
-        preset_bar = QHBoxLayout()
-        preset_bar.setSpacing(4)
+        sb_bar.addWidget(self._vsep(sb_bar_frame))
 
-        self.btn_curve = QPushButton(tr("path_gen.preset_curve"), self.grp_sandbox)
-        self.btn_curve.setToolTip(tr("path_gen.preset_curve_tooltip"))
-        self.btn_curve.clicked.connect(self._load_sample_curve)
-        preset_bar.addWidget(self.btn_curve)
+        self._sb_tool_group = QButtonGroup(self)
+        self._sb_tool_group.setExclusive(True)
 
-        self.btn_cross = QPushButton(tr("path_gen.preset_cross"), self.grp_sandbox)
-        self.btn_cross.setToolTip(tr("path_gen.preset_cross_tooltip"))
-        self.btn_cross.clicked.connect(self._load_sample_cross)
-        preset_bar.addWidget(self.btn_cross)
+        self.btn_sb_brush = self._make_tb_btn(
+            sb_bar_frame, tr("path_gen.sb_tool_draw"), lambda: self.sandbox.set_tool_mode("brush"),
+            icon=IconFactory.get_icon("brush", 15), checkable=True, checked=True,
+        )
+        self.btn_sb_eraser = self._make_tb_btn(
+            sb_bar_frame, tr("path_gen.sb_tool_erase"), lambda: self.sandbox.set_tool_mode("eraser"),
+            icon=IconFactory.get_icon("eraser", 15), checkable=True,
+        )
+        self.btn_sb_pan = self._make_tb_btn(
+            sb_bar_frame, tr("path_gen.sb_tool_pan"), lambda: self.sandbox.set_tool_mode("pan"),
+            icon=IconFactory.get_icon("move", 15), checkable=True,
+        )
+        for b in (self.btn_sb_brush, self.btn_sb_eraser, self.btn_sb_pan):
+            self._sb_tool_group.addButton(b)
+            sb_bar.addWidget(b)
 
-        self.btn_loop = QPushButton(tr("path_gen.preset_loop"), self.grp_sandbox)
-        self.btn_loop.setToolTip(tr("path_gen.preset_loop_tooltip"))
-        self.btn_loop.clicked.connect(self._load_sample_loop)
-        preset_bar.addWidget(self.btn_loop)
+        self.btn_sample_clear = self._make_tb_btn(
+            sb_bar_frame, tr("path_gen.sample_clear"), self._clear_sandbox,
+            icon=IconFactory.get_icon("trash", 15),
+        )
+        sb_bar.addWidget(self.btn_sample_clear)
 
-        self.btn_area = QPushButton(tr("path_gen.preset_area"), self.grp_sandbox)
-        self.btn_area.setToolTip(tr("path_gen.preset_area_tooltip"))
-        self.btn_area.clicked.connect(self._load_sample_area)
-        preset_bar.addWidget(self.btn_area)
+        sb_bar.addStretch(1)
+        sb_bar.addWidget(self._vsep(sb_bar_frame))
 
-        self.btn_clear = QPushButton(tr("path_gen.preset_clear"), self.grp_sandbox)
-        self.btn_clear.clicked.connect(self._clear_sandbox)
-        preset_bar.addWidget(self.btn_clear)
+        self.btn_sb_zoom_out = self._make_tb_btn(
+            sb_bar_frame, tr("path_gen.zoom_out_tooltip"), lambda: self.sandbox.zoom_out(),
+            icon=IconFactory.get_icon("zoom-out", 15),
+        )
+        self.btn_sb_zoom_in = self._make_tb_btn(
+            sb_bar_frame, tr("path_gen.zoom_in_tooltip"), lambda: self.sandbox.zoom_in(),
+            icon=IconFactory.get_icon("zoom-in", 15),
+        )
+        self.btn_sb_fit = self._make_tb_btn(
+            sb_bar_frame, tr("path_gen.sb_fit_tooltip"), lambda: self.sandbox.fit_to_view(),
+            icon=IconFactory.get_icon("fit", 15),
+        )
+        self.btn_sb_center = self._make_tb_btn(
+            sb_bar_frame, tr("path_gen.sb_center_tooltip"), lambda: self.sandbox.center_view(),
+            icon=IconFactory.get_icon("center", 15),
+        )
+        self.btn_sb_grid = self._make_tb_btn(
+            sb_bar_frame, tr("path_gen.grid_toggle_tooltip"), None,
+            icon=IconFactory.get_icon("grid", 15), checkable=True, checked=True,
+        )
+        for b in (
+            self.btn_sb_zoom_out,
+            self.btn_sb_zoom_in,
+            self.btn_sb_fit,
+            self.btn_sb_center,
+            self.btn_sb_grid,
+        ):
+            sb_bar.addWidget(b)
 
-        sb_layout.addLayout(preset_bar)
+        right_layout.addWidget(sb_bar_frame)
 
-        # Embed AutoTileSandboxWidget
+        # Hero Interactive Path Sandbox
         self.sandbox = AutoTileSandboxWidget(
             ruleset=None,
             asset_manager=self.asset_manager,
             cols=11,
             rows=8,
-            tile_size=34,
-            parent=self.grp_sandbox,
+            tile_size=36,
+            parent=right_widget,
         )
-        sb_layout.addWidget(self.sandbox, 1)
+        self.sandbox.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.btn_sb_grid.toggled.connect(self.sandbox.set_show_grid)
+        right_layout.addWidget(self.sandbox, 3)
 
-        # Hint for mouse drawing
-        self.lbl_hint = QLabel(tr("path_gen.sandbox_hint"), self.grp_sandbox)
-        self.lbl_hint.setStyleSheet("color: #71717a; font-size: 10px;")
-        sb_layout.addWidget(self.lbl_hint)
+        # Compact Analysis Results Section (1-line summary + expandable diagnostics)
+        self.sec_analysis = _CollapsibleSection(tr("path_gen.sec_analysis"), expanded=False, parent=right_widget)
+        an_top = QHBoxLayout()
+        an_top.setContentsMargins(0, 0, 0, 0)
+        an_top.setSpacing(6)
+        self.lbl_analysis_summary = QLabel("", right_widget)
+        self.lbl_analysis_summary.setObjectName("detectedBadge")
+        an_top.addWidget(self.lbl_analysis_summary)
+        self.lbl_compat_info = QLabel(tr("path_gen.compat_default"), right_widget)
+        self.lbl_compat_info.setObjectName("mutedLabel")
+        an_top.addWidget(self.lbl_compat_info, 1)
+        right_layout.addLayout(an_top)
 
-        right_layout.addWidget(self.grp_sandbox, 1)
+        self.lbl_status = QLabel("", self.sec_analysis.content)
+        self.lbl_status.setObjectName("mutedLabel")
+        self.lbl_status.setWordWrap(True)
+        self.sec_analysis.content_layout.addWidget(self.lbl_status)
 
-        # Saved autotiles management
-        self.grp_saved = QGroupBox(tr("path_gen.grp_saved"), right_widget)
-        saved_layout = QHBoxLayout(self.grp_saved)
-        saved_layout.setContentsMargins(10, 10, 10, 10)
-        saved_layout.setSpacing(6)
+        self.lbl_diag_details = QLabel("", self.sec_analysis.content)
+        self.lbl_diag_details.setObjectName("mutedLabel")
+        self.lbl_diag_details.setWordWrap(True)
+        self.sec_analysis.content_layout.addWidget(self.lbl_diag_details)
+        right_layout.addWidget(self.sec_analysis)
 
-        self.cmb_saved = QComboBox(self.grp_saved)
-        self.cmb_saved.currentIndexChanged.connect(self._on_saved_autotile_selected)
-        saved_layout.addWidget(self.cmb_saved, 1)
+        # Redesigned Collapsible Variants & Exceptions Studio
+        self.sec_variants = _CollapsibleSection(tr("path_gen.grp_variants"), expanded=False, parent=right_widget)
 
-        self.btn_del_saved = QPushButton(tr("path_gen.btn_delete_saved"), self.grp_saved)
-        self.btn_del_saved.clicked.connect(self._delete_saved_autotile)
-        saved_layout.addWidget(self.btn_del_saved)
+        # Filter pills row
+        vfilter_row = QHBoxLayout()
+        vfilter_row.setContentsMargins(0, 0, 0, 0)
+        vfilter_row.setSpacing(4)
+        self._variant_filter_group = QButtonGroup(self)
+        self._variant_filter_group.setExclusive(True)
+        self._variant_filter_buttons: dict[str, QToolButton] = {}
+        for fkey, tkey in (
+            ("all", "path_gen.vfilter_all"),
+            ("auto", "path_gen.vfilter_auto"),
+            ("manual", "path_gen.vfilter_manual"),
+            ("missing", "path_gen.vfilter_missing"),
+            ("locked", "path_gen.vfilter_locked"),
+            ("review", "path_gen.vfilter_review"),
+        ):
+            fb = QToolButton(self.sec_variants.content)
+            fb.setObjectName("filterPill")
+            fb.setCheckable(True)
+            fb.setChecked(fkey == "all")
+            fb.setText(tr(tkey))
+            fb.clicked.connect(lambda _c, k=fkey: self._set_variant_filter(k))
+            self._variant_filter_group.addButton(fb)
+            self._variant_filter_buttons[fkey] = fb
+            vfilter_row.addWidget(fb)
+        vfilter_row.addStretch(1)
+        self.sec_variants.content_layout.addLayout(vfilter_row)
 
-        right_layout.addWidget(self.grp_saved)
+        # Visual Variant List (3x3 graphical mask shape + tile thumbnail + metadata)
+        self.list_variants = QListWidget(self.sec_variants.content)
+        self.list_variants.setIconSize(QSize(46, 22))
+        self.list_variants.setMaximumHeight(140)
+        self.list_variants.currentRowChanged.connect(self._on_variant_list_row_changed)
+        self.sec_variants.content_layout.addWidget(self.list_variants)
 
-        # Action Buttons
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
+        # Compatibility ComboBox kept synchronized for existing APIs/tests
+        self.cmb_custom_variants = QComboBox(self.sec_variants.content)
+        self.cmb_custom_variants.setVisible(False)
+        self.cmb_custom_variants.currentIndexChanged.connect(self._on_custom_variant_highlighted)
+        self.sec_variants.content_layout.addWidget(self.cmb_custom_variants)
 
-        self.btn_accept = QPushButton(tr("path_gen.btn_accept"), self)
-        self.btn_accept.setObjectName("primaryBtn")
-        self.btn_accept.clicked.connect(self._accept_and_paint)
-        btn_row.addWidget(self.btn_accept, 1)
+        # Variant Detail Inspector Row 1: Mask + Role + Priority + Weight
+        insp_row1 = QHBoxLayout()
+        insp_row1.setContentsMargins(0, 0, 0, 0)
+        insp_row1.setSpacing(6)
 
-        self.btn_cancel = QPushButton(tr("button.cancel"), self)
-        self.btn_cancel.clicked.connect(self.reject)
-        btn_row.addWidget(self.btn_cancel)
+        self.cmb_variant_mask = QComboBox(self.sec_variants.content)
+        for label, mval in (
+            (tr("path_gen.mask_t_n"), MASK_N | MASK_E | MASK_W),
+            (tr("path_gen.mask_t_s"), MASK_S | MASK_E | MASK_W),
+            (tr("path_gen.mask_t_e"), MASK_E | MASK_N | MASK_S),
+            (tr("path_gen.mask_t_w"), MASK_W | MASK_N | MASK_S),
+            (tr("path_gen.mask_cross"), MASK_N | MASK_E | MASK_S | MASK_W),
+            (tr("path_gen.mask_horiz"), MASK_E | MASK_W),
+            (tr("path_gen.mask_vert"), MASK_N | MASK_S),
+            (tr("path_gen.mask_corner_ne"), MASK_N | MASK_E),
+            (tr("path_gen.mask_corner_se"), MASK_S | MASK_E),
+            (tr("path_gen.mask_corner_sw"), MASK_S | MASK_W),
+            (tr("path_gen.mask_corner_nw"), MASK_N | MASK_W),
+            (tr("path_gen.mask_end_n"), MASK_S),
+            (tr("path_gen.mask_end_s"), MASK_N),
+            (tr("path_gen.mask_end_w"), MASK_E),
+            (tr("path_gen.mask_end_e"), MASK_W),
+            (tr("path_gen.mask_center"), 0b11111111),
+            (tr("path_gen.mask_single"), 0),
+            (tr("path_gen.mask_deco"), -1),
+        ):
+            self.cmb_variant_mask.addItem(label, mval)
+        for mask in CANONICAL_47_MASKS:
+            if self.cmb_variant_mask.findData(mask) < 0:
+                self.cmb_variant_mask.addItem(f"#{mask}", mask)
+        insp_row1.addWidget(self.cmb_variant_mask, 1)
 
-        right_layout.addLayout(btn_row)
+        self.cmb_variant_role = QComboBox(self.sec_variants.content)
+        for role_name in VARIANT_ROLES:
+            self.cmb_variant_role.addItem(role_name, role_name)
+        self.cmb_variant_role.setToolTip(tr("path_gen.role_tooltip"))
+        insp_row1.addWidget(self.cmb_variant_role)
+
+        self.spin_variant_prio = QSpinBox(self.sec_variants.content)
+        self.spin_variant_prio.setRange(1, 999)
+        self.spin_variant_prio.setValue(10)
+        self.spin_variant_prio.setPrefix("P: ")
+        self.spin_variant_prio.setFixedWidth(74)
+        insp_row1.addWidget(self.spin_variant_prio)
+
+        self.spin_variant_weight = QDoubleSpinBox(self.sec_variants.content)
+        self.spin_variant_weight.setRange(0.1, 100.0)
+        self.spin_variant_weight.setSingleStep(0.5)
+        self.spin_variant_weight.setValue(1.0)
+        self.spin_variant_weight.setPrefix("W: ")
+        self.spin_variant_weight.setFixedWidth(82)
+        insp_row1.addWidget(self.spin_variant_weight)
+        self.sec_variants.content_layout.addLayout(insp_row1)
+
+        # Variant Actions Row 2: Assign, Lock, Delete, Compatibility, Re-analyze Missing
+        insp_row2 = QHBoxLayout()
+        insp_row2.setContentsMargins(0, 0, 0, 0)
+        insp_row2.setSpacing(6)
+
+        self.btn_add_variant = QPushButton(tr("path_gen.btn_assign"), self.sec_variants.content)
+        self.btn_add_variant.setIcon(IconFactory.get_icon("plus", 14))
+        self.btn_add_variant.clicked.connect(self._add_custom_variant)
+        insp_row2.addWidget(self.btn_add_variant)
+
+        self.btn_lock_variant = QToolButton(self.sec_variants.content)
+        self.btn_lock_variant.setIcon(IconFactory.get_icon("lock", 15))
+        self.btn_lock_variant.setFixedSize(26, 26)
+        self.btn_lock_variant.setToolTip(tr("path_gen.btn_lock_tooltip"))
+        self.btn_lock_variant.clicked.connect(self._toggle_lock_selected_variant)
+        insp_row2.addWidget(self.btn_lock_variant)
+
+        self.btn_del_variant = QToolButton(self.sec_variants.content)
+        self.btn_del_variant.setIcon(IconFactory.get_icon("trash", 15))
+        self.btn_del_variant.setFixedSize(26, 26)
+        self.btn_del_variant.setToolTip(tr("path_gen.btn_delete_saved"))
+        self.btn_del_variant.clicked.connect(self._remove_selected_custom_variant)
+        insp_row2.addWidget(self.btn_del_variant)
+
+        insp_row2.addStretch(1)
+
+        self.btn_suggest_compat = QPushButton(tr("path_gen.btn_compat"), self.sec_variants.content)
+        self.btn_suggest_compat.setToolTip(tr("path_gen.btn_compat_tooltip"))
+        self.btn_suggest_compat.clicked.connect(self._auto_suggest_compatibility)
+        insp_row2.addWidget(self.btn_suggest_compat)
+
+        self.btn_reanalyze_missing = QPushButton(tr("path_gen.btn_reanalyze_missing"), self.sec_variants.content)
+        self.btn_reanalyze_missing.setToolTip(tr("path_gen.btn_reanalyze_missing_tooltip"))
+        self.btn_reanalyze_missing.clicked.connect(self._reanalyze_unassigned_variants)
+        insp_row2.addWidget(self.btn_reanalyze_missing)
+        self.sec_variants.content_layout.addLayout(insp_row2)
+
+        right_layout.addWidget(self.sec_variants)
+
         splitter.addWidget(right_widget)
+        splitter.setSizes([490, 650])
+        splitter.setStretchFactor(0, 4)
+        splitter.setStretchFactor(1, 5)
+        root.addWidget(splitter, 1)
 
-        splitter.setSizes([480, 560])
-        main_layout.addWidget(splitter, 1)
+        # ======================================================================
+        # BOTTOM ACTION BAR (PINNED: LOAD PRESET + PATH NAME + CANCEL / SAVE / SAVE & PAINT)
+        # ======================================================================
+        bottom_bar = QFrame(self)
+        bottom_bar.setObjectName("bottomActionBar")
+        bb_layout = QHBoxLayout(bottom_bar)
+        bb_layout.setContentsMargins(12, 8, 12, 8)
+        bb_layout.setSpacing(8)
+
+        # Compact preset loader (replaces duplicated library panel)
+        self.cmb_saved = QComboBox(bottom_bar)
+        self.cmb_saved.setFixedWidth(185)
+        self.cmb_saved.setToolTip(tr("path_gen.load_preset_tooltip"))
+        self.cmb_saved.currentIndexChanged.connect(self._on_saved_autotile_selected)
+        bb_layout.addWidget(self.cmb_saved)
+
+        self.lbl_name_bar = QLabel(tr("path_gen.name_label"), bottom_bar)
+        self.lbl_name_bar.setObjectName("sectionTitle")
+        bb_layout.addWidget(self.lbl_name_bar)
+
+        self.edit_name = QLineEdit(bottom_bar)
+        self.edit_name.setPlaceholderText(tr("path_gen.name_placeholder"))
+        self.edit_name.setMinimumWidth(180)
+        bb_layout.addWidget(self.edit_name, 1)
+
+        self.btn_cancel = QPushButton(tr("common.cancel"), bottom_bar)
+        self.btn_cancel.setFixedHeight(32)
+        self.btn_cancel.clicked.connect(self.reject)
+        bb_layout.addWidget(self.btn_cancel)
+
+        self.btn_save_only = QPushButton(tr("path_gen.btn_save_only"), bottom_bar)
+        self.btn_save_only.setIcon(IconFactory.get_icon("save", 15))
+        self.btn_save_only.setFixedHeight(32)
+        self.btn_save_only.clicked.connect(self._save_path_only)
+        bb_layout.addWidget(self.btn_save_only)
+
+        self.btn_accept = QPushButton(tr("path_gen.btn_save_paint"), bottom_bar)
+        self.btn_accept.setObjectName("primaryAccentBtn")
+        self.btn_accept.setIcon(IconFactory.get_icon("brush", 15))
+        self.btn_accept.setFixedHeight(32)
+        self.btn_accept.setDefault(True)
+        self.btn_accept.clicked.connect(self._accept_and_paint)
+        bb_layout.addWidget(self.btn_accept)
+
+        root.addWidget(bottom_bar)
+        self._refresh_pattern_icons()
+
+    def _add_form_row(self, form: QFormLayout, label_key: str, widget: QWidget) -> Tuple[QLabel, QWidget]:
+        lbl = QLabel(tr(label_key))
+        self._form_labels[id(widget)] = lbl
+        form.addRow(lbl, widget)
+        return lbl, widget
+
+    @staticmethod
+    def _vsep(parent: QWidget) -> QFrame:
+        sep = QFrame(parent)
+        sep.setFrameShape(QFrame.Shape.VLine)
+        sep.setFixedHeight(18)
+        return sep
+
+    @staticmethod
+    def _make_tb_btn(
+        parent: QWidget,
+        tooltip: str,
+        callback: Optional[Any],
+        icon: Optional[QIcon] = None,
+        checkable: bool = False,
+        checked: bool = False,
+    ) -> QToolButton:
+        btn = QToolButton(parent)
+        btn.setFixedSize(26, 26)
+        btn.setToolTip(tooltip)
+        btn.setCheckable(checkable)
+        if checkable:
+            btn.setChecked(checked)
+        if icon is not None:
+            btn.setIcon(icon)
+            btn.setIconSize(QSize(15, 15))
+        if callback is not None:
+            btn.clicked.connect(callback)
+        return btn
+
+    def _refresh_pattern_icons(self) -> None:
+        try:
+            col = QColor(get_theme_manager().current_theme.colors.get("text_primary", "#e4e4e7"))
+        except Exception:
+            col = self.palette().windowText().color()
+        for btn, pat in (
+            (self.btn_sample_curve, "s_path"),
+            (self.btn_sample_cross, "cross"),
+            (self.btn_sample_loop, "loop"),
+            (self.btn_sample_area, "area"),
+            (self.btn_sample_lines, "lines"),
+            (self.btn_sample_hole, "hole"),
+        ):
+            btn.setIcon(_make_pattern_icon(pat, col))
+            btn.setIconSize(QSize(16, 16))
 
     # --------------------------------------------------------------------------
-    # POPULATION & SELECTION HANDLERS
+    # SEARCHABLE TILESET POPULATION & SELECTION
     # --------------------------------------------------------------------------
-    def _populate_tilesets(self, select_asset_id: Optional[str] = None) -> None:
-        self.cmb_tileset.blockSignals(True)
-        self.cmb_tileset.clear()
-
-        tilesets = [
+    def _populate_tilesets(self, initial_asset_id: Optional[str] = None) -> None:
+        self._all_tileset_assets = [
             a for a in self.asset_manager.assets.values()
             if a.asset_type == AssetType.TILESET
         ]
-        tilesets.sort(key=lambda a: a.name.lower())
+        self._all_tileset_assets.sort(key=lambda a: a.name.casefold())
+        self._refill_tileset_combo(preferred_id=initial_asset_id)
 
-        for ts in tilesets:
-            w = ts.width
-            h = ts.height
-            tw = ts.tileset_config.tile_width if ts.tileset_config else 32
-            th = ts.tileset_config.tile_height if ts.tileset_config else 32
-            icon = IconFactory.get_icon("map", 16)
-            self.cmb_tileset.addItem(
-                icon,
-                tr("path_gen.tileset_item", name=ts.name, w=w, h=h, tw=tw, th=th),
-                ts.id,
-            )
+    def _filter_tileset_combo(self, _text: str) -> None:
+        cur_id = self.cmb_tileset.currentData()
+        self._refill_tileset_combo(preferred_id=cur_id)
+
+    def _refill_tileset_combo(self, preferred_id: Optional[str] = None) -> None:
+        q = self.txt_tileset_search.text().strip().casefold()
+        self.cmb_tileset.blockSignals(True)
+        self.cmb_tileset.clear()
+
+        matched: List[Asset] = []
+        for a in self._all_tileset_assets:
+            if q:
+                fname = os.path.basename((a.file_path or "").replace("\\", "/"))
+                haystack = f"{a.name}\n{fname}\n{a.category_path}".casefold()
+                if q not in haystack and not all(tok in haystack for tok in q.split()):
+                    continue
+            matched.append(a)
+
+        selected_idx = 0
+        for idx, asset in enumerate(matched):
+            cfg = asset.tileset_config
+            tw = cfg.tile_width if cfg else 32
+            th = cfg.tile_height if cfg else 32
+            label = f"{asset.name} ({tw}×{th})"
+            self.cmb_tileset.addItem(label, asset.id)
+            if preferred_id and asset.id == preferred_id:
+                selected_idx = idx
 
         self.cmb_tileset.blockSignals(False)
 
-        if tilesets:
-            idx = 0
-            if select_asset_id:
-                for i in range(self.cmb_tileset.count()):
-                    if self.cmb_tileset.itemData(i) == select_asset_id:
-                        idx = i
-                        break
-            self.cmb_tileset.setCurrentIndex(idx)
-            self._on_tileset_changed(idx)
+        if matched:
+            self.cmb_tileset.setCurrentIndex(selected_idx)
+            self._on_tileset_changed(selected_idx)
         else:
+            self.selected_asset = None
+            self.sheet_canvas.set_sheet(None)
             self.lbl_tileset_info.setText(tr("path_gen.no_tilesets"))
             self.btn_accept.setEnabled(False)
+            self.btn_save_only.setEnabled(False)
 
-    def _on_tileset_changed(self, index: int) -> None:
-        asset_id = self.cmb_tileset.itemData(index)
-        asset = self.asset_manager.get_asset(asset_id)
-        self.selected_asset = asset
-        if not asset:
-            self.sheet_canvas.set_sheet(None)
+    def _load_autotile_for_editing(self, autotile_id: str) -> None:
+        at = self.engine.get_rpg_autotile(autotile_id)
+        if not at:
             return
-
-        pm = self.asset_manager.get_pixmap(asset.id)
-        ts_cfg = asset.tileset_config
-        tw = ts_cfg.tile_width if ts_cfg else 32
-        th = ts_cfg.tile_height if ts_cfg else 32
-        self.sheet_canvas.set_sheet(pm, tw, th, tileset_config=ts_cfg)
-
-        if ts_cfg is not None:
-            grid = ts_cfg.compute_grid(asset.width, asset.height)
-            cols, rows = grid["cols"], grid["rows"]
-        else:
-            cols = asset.width // tw if tw > 0 else 0
-            rows = asset.height // th if th > 0 else 0
-        self.lbl_tileset_info.setText(
-            tr(
-                "path_gen.tileset_info",
-                w=asset.width,
-                h=asset.height,
-                tw=tw,
-                th=th,
-                cols=cols,
-                rows=rows,
-                count=cols * rows,
-            )
+        self._editing_autotile_id = at.id
+        if at.source_asset_id:
+            idx = self.cmb_tileset.findData(at.source_asset_id)
+            if idx >= 0:
+                self.cmb_tileset.setCurrentIndex(idx)
+        self.selected_col = max(0, int(at.source_col))
+        self.selected_row = max(0, int(at.source_row))
+        self.selected_w_tiles = max(1, int(at.source_w_tiles))
+        self.selected_h_tiles = max(1, int(at.source_h_tiles))
+        self.sheet_canvas.set_selected_tile(
+            self.selected_col, self.selected_row, self.selected_w_tiles, self.selected_h_tiles
         )
 
-        # Auto-select tile
-        if self.selected_col >= cols or self.selected_row >= rows:
-            self.selected_col = 0
-            self.selected_row = 0
-        self.sheet_canvas.set_selected_tile(self.selected_col, self.selected_row)
+        display_mode = {"automatic": "auto", "texture_synthesis": "single_tile",
+                        "prebuilt_tiles": "prebuilt_analysis", "block_2x3_vx": "rpg_vx_2x3"}.get(at.generation_mode, at.generation_mode)
+        self._loaded_region = (at.source_asset_id, self.selected_col, self.selected_row, self.selected_w_tiles, self.selected_h_tiles)
+        self._legacy_material = at.material_type
+        self._legacy_mode = ((display_mode, at.generation_mode) if at.generation_mode not in
+                             ("automatic", "texture_synthesis", "prebuilt_tiles") else None)
+        for combo, val in (
+            (self.cmb_mode, display_mode),
+            (self.cmb_style, at.edge_style),
+            (self.cmb_orientation, getattr(at, "texture_orientation", "auto")),
+        ):
+            c_idx = combo.findData(val)
+            if c_idx < 0:
+                combo.addItem(tr("path_gen.saved_setting", value=val), val)
+                c_idx = combo.count() - 1
+            if c_idx >= 0:
+                combo.blockSignals(True)
+                combo.setCurrentIndex(c_idx)
+                combo.blockSignals(False)
+
+        self.chk_adjacent.blockSignals(True)
+        self.chk_adjacent.setChecked(bool(getattr(at, "inspect_adjacent", False)))
+        self.chk_adjacent.blockSignals(False)
+
+        if self.cmb_terrain.findText(at.terrain_type) < 0:
+            self.cmb_terrain.addItem(at.terrain_type)
+        self.cmb_terrain.setCurrentText(at.terrain_type)
+
+        self.spin_path_width.blockSignals(True)
+        self.spin_path_width.setValue(max(1, min(5, int(at.path_width))))
+        self.spin_path_width.blockSignals(False)
+
+        best_rim_idx = 1
+        best_diff = 999.0
+        for i in range(self.cmb_rim_balance.count()):
+            diff = abs(float(self.cmb_rim_balance.itemData(i)) - float(at.rim_balance))
+            if diff < best_diff:
+                best_diff = diff
+                best_rim_idx = i
+        self.cmb_rim_balance.blockSignals(True)
+        self.cmb_rim_balance.setCurrentIndex(best_rim_idx)
+        self.cmb_rim_balance.blockSignals(False)
+
+        self.edit_name.setText(at.name)
+        t_idx = self.cmb_terrain.findText(at.terrain_type)
+        if t_idx >= 0:
+            self.cmb_terrain.blockSignals(True)
+            self.cmb_terrain.setCurrentIndex(t_idx)
+            self.cmb_terrain.blockSignals(False)
+
+        self._restore_variants = True
+        self._variant_analysis_key = None
+        self._custom_variants = [v.clone() for v in at.custom_variants]
+        self._refresh_custom_variants_combo()
         self._regenerate_autotile()
 
+    def _on_tileset_changed(self, index: int) -> None:
+        self._group_cells = None
+        if index < 0:
+            return
+        asset_id = self.cmb_tileset.itemData(index)
+        asset = self.asset_manager.get_asset(asset_id)
+        if not asset:
+            return
+
+        self.selected_asset = asset
+        self.cmb_material_groups.setVisible(False)
+        self._detected_groups = []
+        pm = self.asset_manager.get_pixmap(asset.id)
+        cfg = asset.tileset_config
+        tw = cfg.tile_width if cfg else 32
+        th = cfg.tile_height if cfg else 32
+
+        if pm and not pm.isNull():
+            self.sheet_canvas.set_sheet(pm, tw, th, tileset_config=cfg)
+            if cfg is not None:
+                g = cfg.compute_grid(pm.width(), pm.height())
+                cols, rows = g["cols"], g["rows"]
+            else:
+                cols, rows = pm.width() // tw, pm.height() // th
+            self.lbl_tileset_info.setText(
+                tr(
+                    "path_gen.tileset_info",
+                    w=pm.width(),
+                    h=pm.height(),
+                    tw=tw,
+                    th=th,
+                    cols=cols,
+                    rows=rows,
+                    total=cols * rows,
+                )
+            )
+            self.selected_col = min(self.selected_col, max(0, cols - 1))
+            self.selected_row = min(self.selected_row, max(0, rows - 1))
+            self.selected_w_tiles = 1
+            self.selected_h_tiles = 1
+            self.sheet_canvas.set_selected_tile(self.selected_col, self.selected_row, 1, 1)
+            self._regenerate_autotile()
+        else:
+            self.sheet_canvas.set_sheet(None)
+            self.lbl_tileset_info.setText(tr("path_gen.tileset_load_err"))
+            self.btn_accept.setEnabled(False)
+            self.btn_save_only.setEnabled(False)
+
     def _on_tile_clicked(self, col: int, row: int) -> None:
+        self._group_cells = None
         self.selected_col = col
         self.selected_row = row
         self.selected_w_tiles = 1
         self.selected_h_tiles = 1
+        self.sheet_canvas.set_selected_tile(col, row, 1, 1)
+        if self.selected_asset and not self._editing_autotile_id:
+            self.edit_name.setText(f"{self.selected_asset.name} ({col},{row})")
         self._regenerate_autotile()
 
     def _on_region_selected(self, col: int, row: int, w_tiles: int, h_tiles: int) -> None:
+        self._group_cells = None
         self.selected_col = col
         self.selected_row = row
-        self.selected_w_tiles = max(1, w_tiles)
-        self.selected_h_tiles = max(1, h_tiles)
+        self.selected_w_tiles = max(1, int(w_tiles))
+        self.selected_h_tiles = max(1, int(h_tiles))
+        self.sheet_canvas.set_selected_tile(
+            self.selected_col, self.selected_row, self.selected_w_tiles, self.selected_h_tiles
+        )
+        if self.selected_asset and not self._editing_autotile_id:
+            dim = f" {self.selected_w_tiles}×{self.selected_h_tiles}" if (self.selected_w_tiles > 1 or self.selected_h_tiles > 1) else ""
+            self.edit_name.setText(f"{self.selected_asset.name} ({col},{row}){dim}")
         self._regenerate_autotile()
+
+    # --------------------------------------------------------------------------
+    # AUTO-ANALYZE SHEET & SELECTION
+    # --------------------------------------------------------------------------
+    def _format_layout_kind(self, layout_kind: str, w: int, h: int) -> str:
+        if layout_kind == "blob_47_12x4":
+            return tr("path_gen.layout_blob_12x4")
+        if layout_kind == "blob_47_24x8":
+            return tr("path_gen.layout_blob_24x8")
+        if layout_kind == "blob_47_4x12":
+            return tr("path_gen.layout_blob_4x12")
+        if layout_kind == "subblock_4x4_hole":
+            return tr("path_gen.layout_subblock_4x4")
+        if layout_kind == "prebuilt_grid":
+            return tr("path_gen.layout_prebuilt_grid", w=w, h=h)
+        if layout_kind == "rpg_vx_2x3":
+            return tr("path_gen.layout_rpg_vx_2x3")
+        return f"{w}×{h}"
+
+    def _analyze_current_selection(self) -> None:
+        """Runs Prebuilt Tile Analysis explicitly on the currently selected region."""
+        if not self.selected_asset:
+            return
+        idx_prebuilt = self.cmb_mode.findData("prebuilt_analysis")
+        if idx_prebuilt >= 0 and self.cmb_mode.currentIndex() != idx_prebuilt:
+            self.cmb_mode.setCurrentIndex(idx_prebuilt)
+        else:
+            self._regenerate_autotile()
+
+    def _auto_analyze_sheet(self, synchronous: bool = False) -> None:
+        if not self.selected_asset:
+            return
+        pm = self.asset_manager.get_pixmap(self.selected_asset.id)
+        if not pm or pm.isNull():
+            return
+        ts_cfg = self.selected_asset.tileset_config
+        sheet, tw, th = extract_packed_tileset_image(pm.toImage(), ts_cfg)
+
+        if self._analyze_worker is not None and self._analyze_worker.isRunning():
+            self._analyze_worker.cancel()
+            self._analyze_worker.wait(500)
+
+        if synchronous:
+            groups = detect_sheet_material_groups(sheet, tw, th)
+            self._on_sheet_groups_detected(groups, sheet, tw, th)
+            return
+
+        self.btn_analyze_sheet.setEnabled(False)
+        self.lbl_compat_info.setText(tr("path_gen.analyzing_sheet"))
+        worker = _SheetAnalyzeWorker(sheet, tw, th, parent=self)
+        asset_id = self.selected_asset.id
+        worker.groups_ready.connect(
+            lambda groups: self._on_sheet_groups_detected(groups, sheet, tw, th)
+            if self._analyze_worker is worker and self.selected_asset and self.selected_asset.id == asset_id else None
+        )
+        worker.finished.connect(lambda: self.btn_analyze_sheet.setEnabled(True))
+        self._analyze_worker = worker
+        worker.start()
+
+    def _on_sheet_groups_detected(
+        self, groups: List[Any], sheet: QImage, tw: int, th: int
+    ) -> None:
+        self.btn_analyze_sheet.setEnabled(True)
+        self._detected_groups = list(groups or [])
+        self.sheet_canvas.set_detected_groups(self._detected_groups)
+
+        self.cmb_material_groups.blockSignals(True)
+        self.cmb_material_groups.clear()
+        if self._detected_groups:
+            self.cmb_material_groups.addItem(
+                tr("path_gen.select_group_placeholder", count=len(self._detected_groups)),
+                None,
+            )
+            for g in self._detected_groups:
+                crop = sheet.copy(g.col * tw, g.row * th, min(g.w_tiles, 4) * tw, min(g.h_tiles, 4) * th)
+                icon = QIcon(
+                    QPixmap.fromImage(crop).scaled(
+                        20, 20, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation
+                    )
+                )
+                layout_txt = self._format_layout_kind(g.layout_kind, g.w_tiles, g.h_tiles)
+                lbl = tr(
+                    "path_gen.group_item_fmt",
+                    idx=g.group_id,
+                    col=g.col,
+                    row=g.row,
+                    w=g.w_tiles,
+                    h=g.h_tiles,
+                    layout=layout_txt,
+                    count=g.tile_count,
+                )
+                self.cmb_material_groups.addItem(icon, lbl, (g.col, g.row, g.w_tiles, g.h_tiles))
+            self.cmb_material_groups.setVisible(True)
+            self.lbl_compat_info.setText(
+                tr("path_gen.groups_detected", count=len(self._detected_groups))
+            )
+        else:
+            self.cmb_material_groups.setVisible(False)
+            self.lbl_compat_info.setText(tr("path_gen.groups_none"))
+        self.cmb_material_groups.blockSignals(False)
+
+    def _on_canvas_group_clicked(self, group_id: int) -> None:
+        for i in range(self.cmb_material_groups.count()):
+            data = self.cmb_material_groups.itemData(i)
+            if data is not None and i == group_id:
+                self.cmb_material_groups.setCurrentIndex(i)
+                return
+        for g in self._detected_groups:
+            if g.group_id == group_id:
+                self._select_detected_group_bounds(g.col, g.row, g.w_tiles, g.h_tiles)
+                return
+
+    def _on_material_group_chosen(self, index: int) -> None:
+        if index < 0:
+            return
+        bounds = self.cmb_material_groups.itemData(index)
+        if not bounds or len(bounds) != 4:
+            return
+        c, r, w, h = bounds
+        self._group_cells = self._detected_groups[index - 1].cells or None
+        self._select_detected_group_bounds(int(c), int(r), max(1, int(w)), max(1, int(h)))
+
+    def _select_detected_group_bounds(self, c: int, r: int, w: int, h: int) -> None:
+        self.selected_col, self.selected_row = c, r
+        self.selected_w_tiles, self.selected_h_tiles = w, h
+        self.sheet_canvas.set_selected_tile(c, r, w, h)
+        self._custom_variants = [v for v in self._custom_variants if v.locked or v.origin != "auto"]
+        if self.selected_asset and not self._editing_autotile_id:
+            self.edit_name.setText(f"{self.selected_asset.name} ({c},{r}) {w}×{h}")
+        self._regenerate_autotile()
+
+    # --------------------------------------------------------------------------
+    # VISUAL VARIANTS & EXCEPTIONS STUDIO
+    # --------------------------------------------------------------------------
+    def _set_variant_filter(self, mode: str) -> None:
+        self._variant_filter_mode = mode
+        self._refresh_variant_list_widget()
 
     def _add_custom_variant(self) -> None:
         if not self.selected_asset:
             return
-        mask = int(self.cmb_variant_mask.currentData() or 0)
-        prio = self.spin_variant_prio.value()
-        weight = self.spin_variant_weight.value()
+        mask = int(self.cmb_variant_mask.currentData())
         label = self.cmb_variant_mask.currentText()
-        selected_role = str(self.cmb_variant_role.currentData() or "auto")
+        role = str(self.cmb_variant_role.currentData() or "auto")
         ts_cfg = self.selected_asset.tileset_config
+        tw = ts_cfg.tile_width if ts_cfg else 32
+        th = ts_cfg.tile_height if ts_cfg else 32
         pm = self.asset_manager.get_pixmap(self.selected_asset.id)
-        analyzed = None
-        if pm and not pm.isNull() and hasattr(self.engine, "analyzer"):
-            analyzed = self.engine.analyzer.analyze_variant(
-                pm.toImage(),
-                self.selected_asset.id,
-                self.selected_col,
-                self.selected_row,
-                self.selected_w_tiles,
-                self.selected_h_tiles,
-                tile_size=ts_cfg.tile_width if ts_cfg else 32,
-                tileset_config=ts_cfg,
+        edges = {}
+        if pm and not pm.isNull():
+            measured = self.engine.analyzer.analyze_variant(
+                pm.toImage(), self.selected_asset.id, self.selected_col, self.selected_row,
+                self.selected_w_tiles, self.selected_h_tiles, tileset_config=ts_cfg,
+                cache_key=str(pm.cacheKey()),
             )
-        src_rect = analyzed.source_rect if analyzed else None
-        if src_rect is None and ts_cfg is not None:
-            x0, y0, tw, th = ts_cfg.get_tile_rect(self.selected_col, self.selected_row)
-            x1, y1, tw2, th2 = ts_cfg.get_tile_rect(
-                self.selected_col + self.selected_w_tiles - 1,
-                self.selected_row + self.selected_h_tiles - 1,
-            )
-            src_rect = (x0, y0, (x1 + tw2) - x0, (y1 + th2) - y0)
-        final_role = (
-            selected_role
-            if selected_role != "auto"
-            else (analyzed.role if analyzed else ("composition" if (self.selected_w_tiles > 1 or self.selected_h_tiles > 1) else "single_tile"))
-        )
+            edges = measured.edges
         variant = CustomPathVariant(
             mask=mask,
             source_asset_id=self.selected_asset.id,
@@ -917,104 +1912,332 @@ class PathGeneratorDialog(QDialog):
             source_row=self.selected_row,
             width_tiles=self.selected_w_tiles,
             height_tiles=self.selected_h_tiles,
-            source_rect=src_rect,
-            role=final_role,
-            surface_width_px=analyzed.surface_width_px if analyzed else 0,
-            surface_width_tiles=max(1, min(self.selected_w_tiles, self.selected_h_tiles)),
-            edge_type=analyzed.edge_type if analyzed else "auto",
-            edges=analyzed.edges if analyzed else None,
-            allow_connections=(final_role != "decoration"),
-            priority=prio,
-            weight=weight,
+            source_rect=(
+                self.selected_col * tw,
+                self.selected_row * th,
+                self.selected_w_tiles * tw,
+                self.selected_h_tiles * th,
+            ),
+            role=role,
+            surface_width_px=self.selected_w_tiles * tw,
+            surface_width_tiles=self.selected_w_tiles,
+            edges=edges,
+            priority=int(self.spin_variant_prio.value()),
+            weight=float(self.spin_variant_weight.value()),
             name=f"{label} [{self.selected_w_tiles}×{self.selected_h_tiles} @ {self.selected_col},{self.selected_row}]",
+            origin="manual",
+            confidence=1.0,
         )
         self._custom_variants.append(variant)
         self._refresh_custom_variants_combo()
         self._regenerate_autotile()
 
-    def _auto_analyze_sheet(self) -> None:
-        if not self.selected_asset or not hasattr(self.engine, "analyzer"):
+    def _toggle_lock_selected_variant(self) -> None:
+        vid = self._selected_variant_id()
+        if not vid:
+            return
+        for v in self._custom_variants:
+            if v.id == vid:
+                v.locked = not v.locked
+                break
+        self._refresh_custom_variants_combo(preserve_id=vid)
+
+    def _remove_selected_custom_variant(self) -> None:
+        vid = self._selected_variant_id()
+        if not vid:
+            return
+        self._custom_variants = [v for v in self._custom_variants if v.id != vid]
+        self._refresh_custom_variants_combo()
+        self._regenerate_autotile()
+
+    def _selected_variant_id(self) -> Optional[str]:
+        item = self.list_variants.currentItem()
+        if item is not None:
+            data = item.data(Qt.ItemDataRole.UserRole)
+            if isinstance(data, str) and data:
+                return data
+        idx = self.cmb_custom_variants.currentIndex()
+        if idx >= 0:
+            return self.cmb_custom_variants.itemData(idx)
+        return None
+
+    def _reanalyze_unassigned_variants(self) -> None:
+        if not self.selected_asset:
             return
         pm = self.asset_manager.get_pixmap(self.selected_asset.id)
         if not pm or pm.isNull():
             return
         ts_cfg = self.selected_asset.tileset_config
-        ts = ts_cfg.tile_width if ts_cfg else 32
-        analysis = self.engine.analyzer.analyze_sheet(
-            pm.toImage(),
+        sheet, tw, th = extract_packed_tileset_image(pm.toImage(), ts_cfg)
+        res = analyze_prebuilt_region(
+            sheet,
             self.selected_asset.id,
-            tile_size=ts,
-            tileset_config=ts_cfg,
+            self.selected_col,
+            self.selected_row,
+            self.selected_w_tiles,
+            self.selected_h_tiles,
+            tw,
+            th,
+            existing_variants=self._custom_variants,
+            reanalyze_unassigned_only=True,
+            allowed_cells=self._group_cells,
         )
-        self.lbl_status.setText(tr("path_gen.status_fmt", desc=analysis.summary))
+        self._prebuilt_result = res
+        self._custom_variants = res.variants
+        self._last_missing_masks = list(res.missing_masks)
+        self._refresh_custom_variants_combo()
         self.lbl_compat_info.setText(
-            tr("path_gen.analyze_result", count=len(analysis.proposed_variants))
+            tr(
+                "path_gen.prebuilt_coverage",
+                auto=res.auto_count,
+                manual=res.manual_count,
+                locked=res.locked_count,
+                missing=len(res.missing_masks),
+            )
         )
+        self._regenerate_autotile()
 
     def _auto_suggest_compatibility(self) -> None:
         if not self._custom_variants:
             self.lbl_compat_info.setText(tr("path_gen.compat_empty"))
             return
+        for variant in self._custom_variants:
+            asset = self.asset_manager.get_asset(variant.source_asset_id)
+            pm = self.asset_manager.get_pixmap(variant.source_asset_id)
+            if variant.edges or not asset or not pm or pm.isNull():
+                continue
+            measured = self.engine.analyzer.analyze_variant(
+                pm.toImage(), asset.id, variant.source_col, variant.source_row,
+                variant.width_tiles, variant.height_tiles, tileset_config=asset.tileset_config,
+                cache_key=str(pm.cacheKey()),
+            )
+            variant.edges = measured.edges
         matrix = ConnectionRuleEngine.suggest_compatibility_matrix(self._custom_variants)
         links = 0
         for v in self._custom_variants:
             v_rules = matrix.get(v.id, {})
             v.compatible_neighbors = {d: list(ids) for d, ids in v_rules.items()}
             links += sum(len(ids) for ids in v_rules.values())
-        self.lbl_compat_info.setText(
-            tr("path_gen.compat_result", links=links, count=len(self._custom_variants))
-        )
         self._regenerate_autotile()
+        self.lbl_compat_info.setText(tr("path_gen.compat_result", links=links, count=len(self._custom_variants)))
 
-    def _remove_selected_custom_variant(self) -> None:
-        idx = self.cmb_custom_variants.currentIndex()
-        if idx < 0:
+    def _on_custom_variant_highlighted(self, index: int) -> None:
+        if index < 0:
+            self.sheet_canvas.set_highlighted_variant_rect(None)
             return
-        vid = self.cmb_custom_variants.itemData(idx)
-        self._custom_variants = [v for v in self._custom_variants if v.id != vid]
-        self._refresh_custom_variants_combo()
-        self._regenerate_autotile()
+        vid = self.cmb_custom_variants.itemData(index)
+        for v in self._custom_variants:
+            if v.id == vid:
+                self.sheet_canvas.set_highlighted_variant_rect(
+                    (v.source_col, v.source_row, v.width_tiles, v.height_tiles)
+                )
+                return
+        self.sheet_canvas.set_highlighted_variant_rect(None)
 
-    def _refresh_custom_variants_combo(self) -> None:
+    def _on_variant_list_row_changed(self, row: int) -> None:
+        if row < 0:
+            self.sheet_canvas.set_highlighted_variant_rect(None)
+            return
+        item = self.list_variants.item(row)
+        if not item:
+            return
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(data, int):
+            # Missing mask entry — pre-select mask in inspector for quick Assign Area!
+            idx = self.cmb_variant_mask.findData(data)
+            if idx >= 0:
+                self.cmb_variant_mask.setCurrentIndex(idx)
+            self.sheet_canvas.set_highlighted_variant_rect(None)
+            return
+        if isinstance(data, str):
+            cidx = self.cmb_custom_variants.findData(data)
+            if cidx >= 0:
+                self.cmb_custom_variants.setCurrentIndex(cidx)
+            for v in self._custom_variants:
+                if v.id == data:
+                    self.sheet_canvas.set_highlighted_variant_rect(
+                        (v.source_col, v.source_row, v.width_tiles, v.height_tiles)
+                    )
+                    self.spin_variant_prio.setValue(v.priority)
+                    self.spin_variant_weight.setValue(v.weight)
+                    midx = self.cmb_variant_mask.findData(v.mask)
+                    if midx >= 0:
+                        self.cmb_variant_mask.setCurrentIndex(midx)
+                    ridx = self.cmb_variant_role.findData(v.role)
+                    if ridx >= 0:
+                        self.cmb_variant_role.setCurrentIndex(ridx)
+                    return
+
+    def _refresh_custom_variants_combo(self, preserve_id: Optional[str] = None) -> None:
+        self.cmb_custom_variants.blockSignals(True)
         self.cmb_custom_variants.clear()
         for v in self._custom_variants:
+            if getattr(v, "locked", False):
+                tag = "[LOCK] "
+            elif getattr(v, "origin", "manual") != "auto":
+                tag = "[MAN] "
+            elif getattr(v, "confidence", 1.0) < 0.65:
+                tag = "[LOW?] "
+            else:
+                tag = "[AUTO] "
             self.cmb_custom_variants.addItem(
-                f"{v.name} (P:{v.priority}, W:{v.weight:.1f})", v.id
+                f"{tag}{v.name} (P:{v.priority}, W:{v.weight:.1f})", v.id
             )
+        if preserve_id:
+            idx = self.cmb_custom_variants.findData(preserve_id)
+            if idx >= 0:
+                self.cmb_custom_variants.setCurrentIndex(idx)
+        self.cmb_custom_variants.blockSignals(False)
+        self._refresh_variant_list_widget(preserve_id=preserve_id)
+        self.sheet_canvas.set_highlighted_variant_rect(None)
+
+    def _refresh_variant_list_widget(self, preserve_id: Optional[str] = None) -> None:
+        try:
+            colors = get_theme_manager().current_theme.colors
+            accent = QColor(colors.get("accent", "#3b82f6"))
+            bg = QColor(colors.get("workspace_bg", "#18181b"))
+        except Exception:
+            accent = self.palette().highlight().color()
+            bg = self.palette().base().color()
+
+        pm = self.asset_manager.get_pixmap(self.selected_asset.id) if self.selected_asset else None
+        tw = self.selected_asset.tileset_config.tile_width if (self.selected_asset and self.selected_asset.tileset_config) else 32
+        th = self.selected_asset.tileset_config.tile_height if (self.selected_asset and self.selected_asset.tileset_config) else 32
+
+        self.list_variants.blockSignals(True)
+        self.list_variants.clear()
+
+        mode = self._variant_filter_mode
+        if mode == "missing":
+            for m in self._last_missing_masks:
+                icon = _compose_variant_list_icon(m, None, accent, bg)
+                it = QListWidgetItem(icon, tr("path_gen.missing_mask_item", mask=m))
+                it.setData(Qt.ItemDataRole.UserRole, int(m))
+                self.list_variants.addItem(it)
+        else:
+            for v in self._custom_variants:
+                is_locked = getattr(v, "locked", False)
+                is_auto = getattr(v, "origin", "manual") == "auto"
+                is_low = is_auto and getattr(v, "confidence", 1.0) < 0.65
+                if mode == "auto" and not is_auto:
+                    continue
+                if mode == "manual" and is_auto:
+                    continue
+                if mode == "locked" and not is_locked:
+                    continue
+                if mode == "review" and not is_low:
+                    continue
+
+                tile_pm = None
+                if pm and not pm.isNull():
+                    if v.source_rect and len(v.source_rect) == 4:
+                        sx, sy, sw, sh = v.source_rect
+                        tile_pm = pm.copy(sx, sy, sw, sh)
+                    else:
+                        tile_pm = pm.copy(v.source_col * tw, v.source_row * th, v.width_tiles * tw, v.height_tiles * th)
+
+                tag = "[LOCK]" if is_locked else ("[LOW?]" if is_low else ("[AUTO]" if is_auto else "[MAN]"))
+                icon = _compose_variant_list_icon(v.mask, tile_pm, accent, bg)
+                it = QListWidgetItem(icon, f"{tag} {v.name}  (P:{v.priority} W:{v.weight:.1f})")
+                it.setData(Qt.ItemDataRole.UserRole, v.id)
+                self.list_variants.addItem(it)
+                if preserve_id and v.id == preserve_id:
+                    self.list_variants.setCurrentItem(it)
+
+        self.list_variants.blockSignals(False)
+        self.sec_variants.set_summary(
+            tr("path_gen.variants_summary", count=len(self._custom_variants), missing=len(self._last_missing_masks))
+        )
 
     # --------------------------------------------------------------------------
-    # GENERATION & SANDBOX UPDATE
+    # GENERATION & SANDBOX UPDATE (UNCHANGED CORE ALGORITHMS)
     # --------------------------------------------------------------------------
+    def _receive_selection_analysis(self, request, result):
+        if request != self._analysis_request:
+            return
+        self._analysis_request = None
+        if result is None:
+            self.lbl_status.setText(tr("path_gen.analysis_failed"))
+            return
+        key, mode, cells = request
+        self._layout_info, self._material_info, prebuilt = result
+        self._analysis_key = key
+        if prebuilt is not None:
+            self._variant_analysis_key = (key, cells)
+            self._prebuilt_result = prebuilt
+            if not getattr(self, "_restore_variants", False):
+                self._custom_variants = prebuilt.variants
+            self._restore_variants = False
+        self._regenerate_autotile()
+
+    def sandbox_play_animation(self) -> None:
+        self.sandbox.play_animation()
+
+    def sandbox_pause_animation(self) -> None:
+        self.sandbox.pause_animation()
+
+    def sandbox_stop_animation(self) -> None:
+        self.sandbox.stop_animation()
+
+    def sandbox_previous_animation_frame(self) -> None:
+        self.sandbox.previous_animation_frame(int(self.spin_animation_frames.value()))
+
+    def sandbox_next_animation_frame(self) -> None:
+        self.sandbox.next_animation_frame(int(self.spin_animation_frames.value()))
+
+    def _build_animation_definition(self, autotile: Optional[RPGAutotile] = None) -> AnimationDefinition:
+        frame_count = int(self.spin_animation_frames.value())
+        definition = AnimationDefinition(
+            enabled=bool(self.chk_animation.isChecked()),
+            playback_mode=str(self.cmb_playback_mode.currentData()),
+            sync_mode=str(self.cmb_sync_mode.currentData()),
+            speed=float(self.spin_animation_speed.value()),
+            uniform_duration_ms=int(self.spin_uniform_duration.value()),
+            preset_id=str(getattr(autotile, "id", "")) if autotile is not None else "",
+        )
+        layout = str(self.cmb_frame_layout.currentData())
+        asset_id = getattr(getattr(self, "selected_asset", None), "id", "")
+        frames = []
+        for index in range(frame_count):
+            col, row = int(getattr(self, "selected_col", 0)), int(getattr(self, "selected_row", 0))
+            if layout == "horizontal":
+                col += index
+            elif layout == "vertical":
+                row += index
+            elif layout == "grid":
+                grid_w = max(1, int(frame_count ** 0.5))
+                col += index % grid_w
+                row += index // grid_w
+            ts = max(8, int(getattr(autotile, "tile_size", 32) or 32))
+            th = max(8, int(getattr(autotile, "tile_height", ts) or ts))
+            frames.append(AnimationFrame(
+                asset_id=asset_id,
+                source_x=col * ts,
+                source_y=row * th,
+                source_w=ts,
+                source_h=th,
+                duration_ms=definition.uniform_duration_ms,
+                autotile_id=str(getattr(autotile, "id", "")) if autotile is not None else "",
+            ))
+        definition.frames = frames
+        definition.apply_uniform_duration()
+        return definition.normalize()
+
     def _regenerate_autotile(self) -> None:
         if not self.selected_asset:
             return
-
         pm = self.asset_manager.get_pixmap(self.selected_asset.id)
         if not pm or pm.isNull():
             return
 
-        raw_sheet = pm.toImage()
         ts_cfg = self.selected_asset.tileset_config
-        sheet, ts, th = extract_packed_tileset_image(raw_sheet, ts_cfg)
+        sheet, ts, th = extract_packed_tileset_image(pm.toImage(), ts_cfg)
         mode = self.cmb_mode.currentData() or "auto"
         edge_style = self.cmb_style.currentData() or "organic"
+        terrain = self.cmb_terrain.currentText() or "path"
+        name = self.edit_name.text().strip() or f"{self.selected_asset.name} ({self.selected_col},{self.selected_row})"
 
-        size_suffix = f" ({self.selected_w_tiles}×{self.selected_h_tiles})" if (self.selected_w_tiles > 1 or self.selected_h_tiles > 1) else ""
-        if not self._name_manually_edited or not self.txt_name.text().strip():
-            name = tr(
-                "path_gen.auto_name",
-                name=self.selected_asset.name,
-                col=self.selected_col,
-                row=self.selected_row,
-                suffix=size_suffix,
-            )
-            self.txt_name.setText(name)
-        else:
-            name = self.txt_name.text().strip()
-
-        terrain = self.txt_terrain.text().strip() or "path"
-
-        # Update tile/region info and thumbnail
+        # Update selected region thumbnail
         tile_rect = QRect(
             self.selected_col * ts,
             self.selected_row * th,
@@ -1025,7 +2248,7 @@ class PathGeneratorDialog(QDialog):
             cropped_tile = sheet.copy(tile_rect)
             self.lbl_tile_thumb.setPixmap(
                 QPixmap.fromImage(cropped_tile).scaled(
-                    36, 36, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation
+                    28, 28, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation
                 )
             )
         self.lbl_tile_coords.setText(
@@ -1040,29 +2263,242 @@ class PathGeneratorDialog(QDialog):
             )
         )
 
-        # Synthesize Autotile
         rim_balance = float(self.cmb_rim_balance.currentData() or 0.40)
         path_width = int(self.spin_path_width.value())
-        src_img, fmt, desc = synthesize_from_tileset_context(
-            sheet,
-            self.selected_col,
-            self.selected_row,
-            ts,
-            mode=mode,
-            edge_style=edge_style,
-            w_tiles=self.selected_w_tiles,
-            h_tiles=self.selected_h_tiles,
-            rim_balance=rim_balance,
-            tile_height=th,
+        # Material category fields are retained in old presets for migration,
+        # but are not an input to new analysis or strategy selection.
+        material_type = (
+            self._legacy_material
+            if self._legacy_mode is not None
+            else "auto"
         )
-        self.lbl_status.setText(tr("path_gen.status_fmt", desc=desc))
+        texture_orientation = str(self.cmb_orientation.currentData() or "auto")
+        inspect_adjacent = bool(self.chk_adjacent.isChecked())
 
+        grid = tuple(getattr(ts_cfg, attr, 0) for attr in
+                     ("margin_x", "margin_y", "spacing_x", "spacing_y", "start_x", "start_y"))
+        region = (self.selected_col, self.selected_row, self.selected_w_tiles, self.selected_h_tiles)
+        key = (self.selected_asset.id, pm.cacheKey(), grid, region, ts, th, inspect_adjacent)
+        request = (key, mode, self._group_cells)
+        if self._analysis_request != request:
+            self._analysis_request = None
+        needs_variants = mode == "prebuilt_analysis" or (
+            mode == "auto" and self._analysis_key == key and (self._layout_info.is_prebuilt or self._group_cells))
+        uncached = self._analysis_key != key or needs_variants and self._variant_analysis_key != (key, self._group_cells)
+        if region[2] * region[3] > 64 and uncached:
+            if self._analysis_request == request:
+                return
+            self._analysis_request = request
+            self.current_autotile = None
+            self.btn_accept.setEnabled(False)
+            self.btn_save_only.setEnabled(False)
+            self.lbl_status.setText(tr("path_gen.analyzing_sheet"))
+            cells = self._group_cells
+            variants = [v.clone() for v in self._custom_variants]
+            preserve = getattr(self, "_restore_variants", False)
+
+            def analyze():
+                try:
+                    layout = detect_prebuilt_layout_organization(sheet, *region, ts, th)
+                    props = analyze_material_properties(sheet, *region, ts, th, inspect_adjacent=inspect_adjacent)
+                    prebuilt = None
+                    if mode == "prebuilt_analysis" or mode == "auto" and (layout.is_prebuilt or cells):
+                        prebuilt = analyze_prebuilt_region(
+                            sheet, key[0], *region, ts, th, existing_variants=variants,
+                            allowed_cells=cells,
+                            reanalyze_unassigned_only=preserve,
+                            cancel_check=lambda: request != self._analysis_request,
+                        )
+                    result = (layout, props, prebuilt)
+                except Exception:
+                    logger.exception("Selection analysis failed")
+                    result = None
+                if request == self._analysis_request:
+                    self.selection_analyzed.emit(request, result)
+
+            QThreadPool.globalInstance().start(analyze)
+            return
+        if self._analysis_key != key:
+            self._layout_info = detect_prebuilt_layout_organization(sheet, *region, ts, th)
+            self._material_info = analyze_material_properties(sheet, *region, ts, th, inspect_adjacent=inspect_adjacent)
+            self._analysis_key = key
+        layout_info = self._layout_info
+        mat_info = self._material_info
+        if layout_info.layout_kind == "mixed_groups" and mode in ("auto", "single_tile") and not self._group_cells and not self._legacy_mode:
+            self.lbl_status.setText(tr("path_gen.select_coherent_group"))
+            self.lbl_analysis_summary.clear()
+            self.lbl_diag_details.clear()
+            self.lbl_compat_info.clear()
+            self.current_autotile = None
+            self.sandbox.set_active_rpg_autotile(None)
+            self.btn_accept.setEnabled(False)
+            self.btn_save_only.setEnabled(False)
+            return
+        layout_label = self._format_layout_kind(layout_info.layout_kind, self.selected_w_tiles, self.selected_h_tiles)
+
+        use_prebuilt = (mode == "prebuilt_analysis") or (
+            mode == "auto" and (layout_info.is_prebuilt or self._group_cells is not None or
+                                getattr(self, "_loaded_region", None) == (self.selected_asset.id, *region)
+                                and any(v.origin == "auto" for v in self._custom_variants))
+        )
+
+        # Contextually adapt strategy-specific controls (hide/disable inapplicable controls)
+        synth = mode in ("auto", "single_tile")
+        single = self.selected_w_tiles == self.selected_h_tiles == 1
+        for widget in self._row_style:
+            widget.setVisible(synth and single and not mat_info.has_linear_connections)
+        for widget in self._row_orientation:
+            widget.setVisible(synth and not single and not use_prebuilt and not mat_info.has_linear_connections
+                              and (ts != th or (self.selected_w_tiles, self.selected_h_tiles) not in ((2, 2), (3, 3))))
+        for widget in self._row_surface:
+            widget.setVisible(synth and not use_prebuilt and ts == th and (self.selected_w_tiles, self.selected_h_tiles) in ((2, 2), (3, 3)))
+        for widget in self._row_terrain:
+            widget.setVisible(False)
+        self.chk_adjacent.setVisible(synth and not use_prebuilt and ts == th and region[2:] == (3, 3)
+                                     or bool(self._legacy_mode and self._legacy_mode[1] in ("auto", "custom_region")))
+
+        effective_synth_mode = {"auto": "automatic", "single_tile": "texture_synthesis",
+                                "prebuilt_analysis": "prebuilt_tiles", "rpg_vx_2x3": "block_2x3_vx"}.get(mode, mode)
+        if self._legacy_mode and self._legacy_mode[0] == mode:
+            effective_synth_mode = self._legacy_mode[1]
+        prebuilt = None
+        if use_prebuilt:
+            variant_key = (key, self._group_cells)
+            if variant_key != self._variant_analysis_key:
+                prebuilt = analyze_prebuilt_region(
+                    sheet,
+                    self.selected_asset.id,
+                    self.selected_col,
+                    self.selected_row,
+                    self.selected_w_tiles,
+                    self.selected_h_tiles,
+                    ts,
+                    th,
+                    existing_variants=self._custom_variants,
+                    reanalyze_unassigned_only=getattr(self, "_restore_variants", False),
+                    allowed_cells=self._group_cells,
+                )
+                if not getattr(self, "_restore_variants", False):
+                    self._custom_variants = prebuilt.variants
+                self._restore_variants = False
+                self._variant_analysis_key = variant_key
+                self._prebuilt_result = prebuilt
+            prebuilt = self._prebuilt_result
+            masks = {variant.mask for variant in self._custom_variants}
+            self._last_missing_masks = [mask for mask in CANONICAL_47_MASKS if mask not in masks]
+            self._refresh_custom_variants_combo()
+            self.lbl_compat_info.setText(
+                tr(
+                    "path_gen.prebuilt_coverage",
+                    auto=sum(v.origin == "auto" for v in self._custom_variants),
+                    manual=sum(v.origin != "auto" for v in self._custom_variants),
+                    locked=sum(v.locked for v in self._custom_variants),
+                    missing=len(self._last_missing_masks),
+                )
+            )
+            self.lbl_diag_details.setText(
+                tr(
+                    "path_gen.diag_prebuilt",
+                    auto=sum(v.origin == "auto" for v in self._custom_variants),
+                    missing=len(self._last_missing_masks),
+                    low=prebuilt.low_confidence_count,
+                    rejected=prebuilt.rejected_count,
+                    ms=int(round(prebuilt.elapsed_ms)),
+                )
+            )
+        else:
+            self._variant_analysis_key = None
+            self.lbl_compat_info.clear()
+            kept = [v for v in self._custom_variants if v.locked or v.origin != "auto" or getattr(self, "_restore_variants", False)]
+            self._restore_variants = False
+            self._last_missing_masks = []
+            if len(kept) != len(self._custom_variants):
+                self._custom_variants = kept
+                self._refresh_custom_variants_combo()
+            else:
+                self._refresh_variant_list_widget()
+        scale = layout_info.scale if use_prebuilt else 1
+        fallback = None
+        if use_prebuilt:
+            effective_synth_mode, fallback = choose_original_source(
+                sheet, effective_synth_mode, self._custom_variants, self._last_missing_masks)
+        if self._group_cells and not fallback and not layout_info.is_prebuilt and effective_synth_mode in ("automatic", "texture_synthesis"):
+            cx, cy = max(sorted(self._group_cells), key=lambda pt: extract_tile_feature(sheet, *pt, ts, th).alpha_ratio)
+            fallback = (cx * ts, cy * th, ts, th)
+        synthesis_key = (key, effective_synth_mode, fallback, edge_style, rim_balance, texture_orientation)
+        if synthesis_key != self._synthesis_key:
+            self._synthesis = synthesize_from_tileset_context(
+                sheet.copy(*fallback) if fallback else sheet,
+                0 if fallback else region[0], 0 if fallback else region[1], ts * scale if fallback else ts,
+                mode=effective_synth_mode, edge_style=edge_style, w_tiles=1 if fallback else region[2],
+                h_tiles=1 if fallback else region[3], rim_balance=rim_balance, tile_height=th * scale if fallback else th,
+                material_type=material_type if self._legacy_mode is not None else "auto",
+                texture_orientation=texture_orientation, inspect_adjacent=inspect_adjacent,
+                properties=None if fallback else mat_info,
+            )
+            self._synthesis_key = synthesis_key
+        src_img, fmt, desc = self._synthesis
+        self.lbl_status.setText(tr("path_gen.status_fmt", desc=desc))
+        available_count = (
+            len(self._custom_variants)
+            if use_prebuilt else int(getattr(layout_info, "distinct_signatures", 0))
+        )
+        missing_count = (
+            str(len(self._last_missing_masks))
+            if use_prebuilt else tr("path_gen.analysis_not_applicable")
+        )
+        orientation_label = (
+            tr("path_gen.ori_vertical")
+            if mat_info.dominant_orientation == "vertical"
+            else tr("path_gen.ori_horizontal")
+            if mat_info.dominant_orientation == "horizontal"
+            else tr("path_gen.analysis_not_detected")
+        )
+        if use_prebuilt:
+            if effective_synth_mode == "prebuilt_tiles":
+                source_label = tr("path_gen.analysis_original")
+            elif effective_synth_mode == "automatic" and fallback:
+                source_label = tr("path_gen.analysis_original_hybrid")
+            else:
+                source_label = tr("path_gen.analysis_synthesis")
+        else:
+            source_label = (
+                tr("path_gen.analysis_rpg")
+                if mode in ("rpg_vx_2x3", "block_3x4_xp")
+                else tr("path_gen.analysis_synthesis")
+            )
+        self.lbl_analysis_summary.setText(
+            tr(
+                "path_gen.analysis_summary",
+                layout=layout_label,
+                available=available_count,
+                missing=missing_count,
+                orientation=orientation_label,
+                source=source_label,
+            )
+        )
+        if use_prebuilt and effective_synth_mode == "automatic":
+            self.lbl_diag_details.setText(self.lbl_diag_details.text() + "\n" + tr("path_gen.hybrid_details", count=len(self._last_missing_masks)))
+        if not use_prebuilt:
+            self.lbl_diag_details.setText(
+                tr(
+                    "path_gen.diag_synth",
+                    fmt=fmt.value,
+                    w=ts,
+                    h=th,
+                )
+            )
+
+        px, py = mat_info.pattern_period
+        if px or py:
+            self.lbl_diag_details.setText(self.lbl_diag_details.text() + "\n" + tr(
+                "path_gen.repeat_details", x=px, y=py, phase_x=mat_info.pattern_phase[0], phase_y=mat_info.pattern_phase[1]))
         autotile = RPGAutotile(
             name=name,
-            terrain_type=terrain,
+            terrain_type=terrain if self._legacy_mode is not None else "path",
             autotile_format=fmt,
-            tile_size=ts,
-            tile_height=th,
+            tile_size=ts * scale,
+            tile_height=th * scale,
             source_asset_id=self.selected_asset.id,
             source_rect=(
                 self.selected_col * ts,
@@ -1074,30 +2510,68 @@ class PathGeneratorDialog(QDialog):
             source_row=self.selected_row,
             source_w_tiles=self.selected_w_tiles,
             source_h_tiles=self.selected_h_tiles,
-            generation_mode=mode,
+            generation_mode="automatic" if mode == "auto" and effective_synth_mode == "prebuilt_tiles" else effective_synth_mode,
+            originals_only=effective_synth_mode == "prebuilt_tiles",
             edge_style=edge_style,
+            material_type=material_type,
+            texture_orientation=texture_orientation,
+            inspect_adjacent=inspect_adjacent,
             composition_width=self.selected_w_tiles if mode == "composition_wxh" else 1,
             composition_height=self.selected_h_tiles if mode == "composition_wxh" else 1,
             path_width=path_width,
             rim_balance=rim_balance,
         )
+        animation = self._build_animation_definition(autotile)
+        autotile.animation = animation
+        autotile.synthesis_rect = fallback
+        if self._editing_autotile_id:
+            previous = self.engine.get_rpg_autotile(self._editing_autotile_id)
+            if previous:
+                autotile.seed = previous.seed
+                autotile.center_variants = list(previous.center_variants)
+                for attr in ("folder", "is_favorite", "created_at", "last_used_at", "sort_order"):
+                    setattr(autotile, attr, getattr(previous, attr))
         autotile.custom_variants = list(self._custom_variants)
         autotile.set_source_qimage(src_img)
+        # Check both original variants and the actual atlas fallback used by the solver.
+        variant_sources = tuple((v.mask, v.source_asset_id, v.source_rect) for v in self._custom_variants)
+        validation_key = (synthesis_key, variant_sources)
+        if validation_key != self._validation_key:
+            tiles = []
+            assigned = set()
+            for variant in self._custom_variants:
+                if variant.mask < 0 or not variant.allow_connections or not variant.source_rect:
+                    continue
+                x, y, width, height = variant.source_rect
+                if variant.source_asset_id == self.selected_asset.id and width and height:
+                    pixels = sheet.copy(x, y, width, height)
+                    tiles.append((variant.mask, extract_tile_feature(pixels, 0, 0, width, height)))
+                    assigned.add(variant.mask)
+            if not autotile.originals_only:
+                atlas = autotile.atlas_pixmap.toImage()
+                for mask in CANONICAL_47_MASKS:
+                    if mask not in assigned:
+                        x, y, width, height = autotile.get_tile_slice_for_mask(mask)
+                        tiles.append((mask, extract_tile_feature(atlas, x // width, y // height, width, height)))
+            self._unmatched_edges = count_unmatched_connections(tiles)
+            self._validation_key = validation_key
+        if self._unmatched_edges:
+            self.lbl_diag_details.setText(self.lbl_diag_details.text() + "\n" + tr(
+                "path_gen.unmatched_edges", count=self._unmatched_edges))
         self.current_autotile = autotile
 
-        # Update sandbox with newly generated autotile
         self.sandbox.set_active_rpg_autotile(autotile)
         if not self.sandbox.active_cells:
             self._load_sample_curve()
         self.sandbox.update()
         self.btn_accept.setEnabled(True)
+        self.btn_save_only.setEnabled(True)
 
     # --------------------------------------------------------------------------
     # SANDBOX PRESETS
     # --------------------------------------------------------------------------
     def _load_sample_curve(self) -> None:
         self.sandbox.active_cells.clear()
-        # S-Curve path
         for c in range(1, 5):
             self.sandbox.active_cells.add((c, 2))
         for r in range(2, 6):
@@ -1108,7 +2582,6 @@ class PathGeneratorDialog(QDialog):
 
     def _load_sample_cross(self) -> None:
         self.sandbox.active_cells.clear()
-        # 4-way cross with T-junctions
         for c in range(2, 9):
             self.sandbox.active_cells.add((c, 3))
         for r in range(1, 7):
@@ -1119,7 +2592,6 @@ class PathGeneratorDialog(QDialog):
 
     def _load_sample_loop(self) -> None:
         self.sandbox.active_cells.clear()
-        # Closed rectangular loop with corners
         for c in range(2, 9):
             self.sandbox.active_cells.add((c, 2))
             self.sandbox.active_cells.add((c, 5))
@@ -1130,11 +2602,26 @@ class PathGeneratorDialog(QDialog):
 
     def _load_sample_area(self) -> None:
         self.sandbox.active_cells.clear()
-        # Solid area with corners and edges
         for r in range(2, 6):
             for c in range(3, 8):
                 self.sandbox.active_cells.add((c, r))
-        # Add an inner notch
+        self.sandbox.active_cells.discard((5, 3))
+        self.sandbox.update()
+
+    def _load_sample_lines(self) -> None:
+        self.sandbox.active_cells.clear()
+        for c in range(1, 7):
+            self.sandbox.active_cells.add((c, 2))
+        for r in range(1, 7):
+            self.sandbox.active_cells.add((8, r))
+        self.sandbox.active_cells.add((2, 5))
+        self.sandbox.update()
+
+    def _load_sample_hole(self) -> None:
+        self.sandbox.active_cells.clear()
+        for r in range(1, 6):
+            for c in range(3, 8):
+                self.sandbox.active_cells.add((c, r))
         self.sandbox.active_cells.discard((5, 3))
         self.sandbox.update()
 
@@ -1143,57 +2630,42 @@ class PathGeneratorDialog(QDialog):
         self.sandbox.update()
 
     # --------------------------------------------------------------------------
-    # SAVED AUTOTILES MANAGEMENT
+    # COMPACT PRESET LOADER (NO DUPLICATED LIBRARY)
     # --------------------------------------------------------------------------
     def _populate_saved_autotiles(self) -> None:
         self.cmb_saved.blockSignals(True)
         self.cmb_saved.clear()
+        self.cmb_saved.addItem(tr("path_gen.load_preset_placeholder"), None)
         rpg_map = getattr(self.engine, "rpg_autotiles", {})
+        count = 0
         for at_id, at in rpg_map.items():
             if at.archived:
                 continue
             preview = at.get_preview_pixmap(16)
-            self.cmb_saved.addItem(QIcon(preview), f"{at.name} [{at.terrain_type}]", at_id)
+            self.cmb_saved.addItem(QIcon(preview), f"{at.name}", at_id)
+            count += 1
+        self.cmb_saved.setVisible(count > 0)
         self.cmb_saved.blockSignals(False)
 
     def _on_saved_autotile_selected(self, index: int) -> None:
-        if index < 0:
+        if index <= 0:
             return
         at_id = self.cmb_saved.itemData(index)
-        at = self.engine.get_rpg_autotile(at_id)
-        if at:
-            self._editing_autotile_id = at.id
-            self.current_autotile = at.clone_as_new_definition()
-            self._custom_variants = [v.clone() for v in at.custom_variants]
-            self._refresh_custom_variants_combo()
-            self.sandbox.set_active_rpg_autotile(self.current_autotile)
-            self.sandbox.update()
-
-    def _delete_saved_autotile(self) -> None:
-        idx = self.cmb_saved.currentIndex()
-        if idx < 0:
-            return
-        at_id = self.cmb_saved.itemData(idx)
-        if not self.engine.archive_rpg_autotile(at_id):
-            return
-        if self.current_autotile and self.current_autotile.id == at_id:
-            self.current_autotile = None
-            self.sandbox.set_active_rpg_autotile(None)
-        parent_w = self.parent()
-        while parent_w:
-            if hasattr(parent_w, "tileset_palette"):
-                parent_w.tileset_palette.refresh_autotiles()
-                break
-            parent_w = parent_w.parent()
-        self._populate_saved_autotiles()
+        if at_id:
+            self._load_autotile_for_editing(at_id)
 
     # --------------------------------------------------------------------------
-    # ACCEPT & PAINT
+    # SAVE PATH / SAVE & PAINT
     # --------------------------------------------------------------------------
-    def _accept_and_paint(self) -> None:
+    def _commit_current_path(self, activate_paint: bool) -> bool:
         if not self.current_autotile:
             QMessageBox.warning(self, tr("dialog.error"), tr("path_gen.err_select_tile"))
-            return
+            return False
+
+        # Ensure latest name is applied before saving
+        entered_name = self.edit_name.text().strip()
+        if entered_name:
+            self.current_autotile.name = entered_name
 
         if not self.current_autotile.has_valid_atlas(self.asset_manager):
             if not self.current_autotile.rebuild_atlas(self.asset_manager) or not self.current_autotile.has_valid_atlas(self.asset_manager):
@@ -1202,7 +2674,7 @@ class PathGeneratorDialog(QDialog):
                     tr("path_gen.err_atlas_title"),
                     tr("path_gen.err_atlas_body"),
                 )
-                return
+                return False
 
         if self._editing_autotile_id and self._editing_autotile_id in self.engine.rpg_autotiles:
             self.current_autotile = self.engine.update_rpg_autotile_definition(
@@ -1210,22 +2682,37 @@ class PathGeneratorDialog(QDialog):
             )
         else:
             self.engine.register_rpg_autotile(self.current_autotile, self.asset_manager)
-            self.engine.active_rpg_autotile_id = self.current_autotile.id
             if self.asset_manager and hasattr(self.asset_manager, "register_rpg_autotile"):
                 self.asset_manager.register_rpg_autotile(self.current_autotile)
+
+        if activate_paint:
+            self.engine.active_rpg_autotile_id = self.current_autotile.id
+
+        self.activate_paint_on_accept = activate_paint
         self.autotile_created.emit(self.current_autotile)
         self.path_rulesets_changed.emit()
 
-        # Update parent window if applicable
         parent_w = self.parent()
         while parent_w:
+            if hasattr(parent_w, "paths_panel") and parent_w.paths_panel is not None:
+                parent_w.paths_panel.refresh()
+                if activate_paint:
+                    parent_w.paths_panel.set_active_path(self.current_autotile.id)
             if hasattr(parent_w, "tileset_palette"):
                 parent_w.tileset_palette.refresh_autotiles()
-                parent_w.tileset_palette._select_autotile(self.current_autotile)
-            if hasattr(parent_w, "tool_panel"):
+                if activate_paint:
+                    parent_w.tileset_palette._select_autotile(self.current_autotile)
+            if activate_paint and hasattr(parent_w, "tool_panel"):
                 parent_w.tool_panel.select_tool_by_key("brush")
             if hasattr(parent_w, "tileset_palette") or hasattr(parent_w, "tool_panel"):
                 break
             parent_w = parent_w.parent()
 
         self.accept()
+        return True
+
+    def _save_path_only(self) -> None:
+        self._commit_current_path(activate_paint=False)
+
+    def _accept_and_paint(self) -> None:
+        self._commit_current_path(activate_paint=True)

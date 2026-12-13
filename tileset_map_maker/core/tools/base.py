@@ -128,6 +128,7 @@ class BaseTool(ABC):
                 source_h=sh,
                 dest_w=dest_ts,
                 dest_h=dest_ts,
+                animation=getattr(autotile, "animation", None),
             )
             return [item]
 

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
 import os
+import time
 import uuid
 from enum import Enum
 from typing import Dict, List, Optional, Tuple, Any
@@ -24,6 +25,7 @@ from .paths.models import (
     VARIANT_ROLES,
     CustomPathVariant,
 )
+from .localization import tr as _tr
 
 
 class AutotileFormat(str, Enum):
@@ -352,6 +354,7 @@ def synthesize_from_single_tile(
     tile_size: int = 32,
     edge_style: str = "organic",
     tile_height: Optional[int] = None,
+    preserve_transparency: bool = False,
 ) -> QImage:
     """
     Synthesizes a complete RPG Maker VX Ace (2x3 tiles = 4x6 half-tiles)
@@ -369,7 +372,8 @@ def synthesize_from_single_tile(
     hw = tw // 2
     hh = th // 2
     ts_min = min(tw, th)
-    tile = _fill_enclosed_transparency(tile)
+    if not preserve_transparency:
+        tile = _fill_enclosed_transparency(tile)
     res = QImage(2 * tw, 3 * th, QImage.Format.Format_ARGB32)
     res.fill(QColor(0, 0, 0, 0))
 
@@ -410,6 +414,10 @@ def synthesize_from_single_tile(
                   top: bool = False, bottom: bool = False,
                   left: bool = False, right: bool = False,
                   inner_corner_dir: Optional[str] = None):
+        if preserve_transparency:
+            qx, qy = ox // hw, oy // hh
+            ox, oy = qx * tw // 2, qy * th // 2
+            w, h = (qx + 1) * tw // 2 - ox, (qy + 1) * th // 2 - oy
         for y in range(h):
             for x in range(w):
                 px = ox + x
@@ -986,6 +994,7 @@ def _synthesize_interior_fill_from_ring(
     chopped half-features or dead flat bands.
     """
     fill = QImage(ts, ts, QImage.Format.Format_ARGB32)
+    fill.fill(Qt.GlobalColor.transparent)
     pw, ph = patch.width(), patch.height()
     ht = ts // 2
     cx = (pw - ts) // 2
@@ -1254,6 +1263,7 @@ def _copy_cyclic_strip(
     ):
         return tile.copy(x_start % ts, y_start % ts, w, h)
     out = QImage(w, h, QImage.Format.Format_ARGB32)
+    out.fill(Qt.GlobalColor.transparent)
     if axis == "h":
         for y in range(h):
             for x in range(w):
@@ -1622,6 +1632,7 @@ def synthesize_vx_ace_from_3x3(
                 quads.append(c_quad.copy())
                 continue
             q = QImage(ht, ht, QImage.Format.Format_ARGB32)
+            q.fill(Qt.GlobalColor.transparent)
             rx_f = float(max(1, rx))
             ry_f = float(max(1, ry))
             for y in range(ht):
@@ -1717,6 +1728,7 @@ def synthesize_vx_ace_from_3x3(
                 return None
             sx_off, sy_off, _ = best_off
             q = QImage(ht, ht, QImage.Format.Format_ARGB32)
+            q.fill(Qt.GlobalColor.transparent)
             for y in range(ht):
                 for x in range(ht):
                     src_x = (ts + sx_off + x) if cut_left else (ts - sx_off - ht + x)
@@ -1961,6 +1973,7 @@ def _scale_path_cap(patch: QImage, ts: int, extent: int) -> QImage:
         return patch.scaled(ts, ts)
     last = patch.width() - 1
     region = QImage(2 * extent, 2 * extent, QImage.Format.Format_ARGB32)
+    region.fill(Qt.GlobalColor.transparent)
     for y in range(2 * extent):
         sy = max(0, min(last, mid - extent + y))
         for x in range(2 * extent):
@@ -2253,7 +2266,7 @@ def analyze_tileset_region(
             "confidence": 0.2,
             "center_is_transparent": False,
             "continuity": 0.0,
-            "summary": "Zaznaczenie wykracza poza arkusz — użyto bezpiecznego fallbacku.",
+            "summary": _tr("path_gen.desc_out_of_bounds"),
         }
 
     if w_t == 2 and h_t == 2:
@@ -2289,9 +2302,10 @@ def analyze_tileset_region(
                 "continuity": round(cont, 2),
                 "representative_col": representative_col,
                 "representative_row": representative_row,
-                "summary": (
-                    "Pojedynczy kafelek z nieciągłego zaznaczenia 2×2; "
-                    f"źródło ({representative_col}, {representative_row})"
+                "summary": _tr(
+                    "path_gen.desc_discontinuous_2x2",
+                    col=representative_col,
+                    row=representative_row,
                 ),
             }
         return {
@@ -2299,7 +2313,7 @@ def analyze_tileset_region(
             "confidence": round(min(1.0, 0.55 + cont * 0.45), 2),
             "center_is_transparent": False,
             "continuity": round(cont, 2),
-            "summary": f"Wykryto blok 2×2 (ciągłość krawędzi: {int(cont * 100)}%)",
+            "summary": _tr("path_gen.desc_block_2x2", pct=int(cont * 100)),
         }
 
     if w_t == 3 and h_t == 3:
@@ -2308,13 +2322,13 @@ def analyze_tileset_region(
         top = sheet.copy((col + 1) * ts, row * ts, ts, ts)
         left = sheet.copy(col * ts, (row + 1) * ts, ts, ts)
         cont = (_border_continuity(top, center, "bottom") + _border_continuity(left, center, "right")) / 2.0
-        extra = " (automatyczne wypełnienie przezroczystego środka)" if c_alpha < 0.25 else ""
+        extra = _tr("path_gen.desc_transparent_center_fill") if c_alpha < 0.25 else ""
         return {
             "suggested_mode": "block_3x3_tl",
             "confidence": round(min(1.0, 0.65 + cont * 0.35), 2),
             "center_is_transparent": c_alpha < 0.25,
             "continuity": round(cont, 2),
-            "summary": f"Wykryto blok 3×3{extra}",
+            "summary": _tr("path_gen.desc_block_3x3", extra=extra),
         }
 
     if w_t == 2 and h_t == 3:
@@ -2323,7 +2337,7 @@ def analyze_tileset_region(
             "confidence": 0.9,
             "center_is_transparent": False,
             "continuity": 0.9,
-            "summary": "Wykryto układ RPG Maker VX 2×3",
+            "summary": _tr("path_gen.desc_vx_2x3"),
         }
 
     if w_t > 1 or h_t > 1:
@@ -2332,7 +2346,7 @@ def analyze_tileset_region(
             "confidence": 0.85,
             "center_is_transparent": False,
             "continuity": 0.85,
-            "summary": f"Własny obszar wielokafelkowy {w_t}×{h_t}",
+            "summary": _tr("path_gen.desc_custom_region", w=w_t, h=h_t),
         }
 
     # Single tile selected: inspect surrounding 3x3 continuity before assuming it's a 3x3 block
@@ -2353,13 +2367,13 @@ def analyze_tileset_region(
             + _border_continuity(target, t_e, "right")
         ) / 4.0
         if neighbors_opaque and (cont >= 0.45 or c_alpha < 0.25):
-            extra = " + auto-wypełnienie środka" if c_alpha < 0.25 else ""
+            extra = _tr("path_gen.desc_transparent_center_fill") if c_alpha < 0.25 else ""
             return {
                 "suggested_mode": "block_3x3_center",
                 "confidence": round(min(1.0, 0.5 + cont * 0.5), 2),
                 "center_is_transparent": c_alpha < 0.25,
                 "continuity": round(cont, 2),
-                "summary": f"Wykryto spójny blok 3×3 (ciągłość {int(cont * 100)}%{extra})",
+                "summary": _tr("path_gen.desc_block_3x3_coherent", pct=int(cont * 100), extra=extra),
             }
 
     return {
@@ -2367,7 +2381,7 @@ def analyze_tileset_region(
         "confidence": 0.8,
         "center_is_transparent": _tile_alpha_ratio(target) < 0.25,
         "continuity": 0.0,
-        "summary": "Pojedynczy kafelek (synteza krawędzi i narożników)",
+        "summary": _tr("path_gen.desc_single_tile"),
     }
 
 
@@ -2509,13 +2523,23 @@ def synthesize_from_tileset_context(
     h_tiles: int = 1,
     rim_balance: float = 0.40,
     tile_height: Optional[int] = None,
+    material_type: str = "auto",
+    texture_orientation: str = "auto",
+    inspect_adjacent: bool = False,
+    properties=None,
 ) -> Tuple[QImage, AutotileFormat, str]:
     """
-    Extracts a tile or WxH region from a tileset sheet and synthesizes an
-    accurate 47-combination Autotile (or preserves a logical WxH multi-cell
-    composition) with proper multi-layer inner corners, texture continuity,
-    and transparent-center handling.
+    Extracts a tile or WxH region and creates an Autotile using measured image
+    properties, compatible original variants, or a dedicated RPG Maker layout.
     """
+    from tileset_map_maker.core.paths.material_classifier import (
+        MaterialType,
+        TextureOrientation,
+        analyze_material_properties,
+        synthesize_fence_structure,
+        synthesize_wxh_surface,
+    )
+
     if sheet.format() != QImage.Format.Format_ARGB32:
         sheet = sheet.convertToFormat(QImage.Format.Format_ARGB32)
     ts = max(8, int(tile_size))
@@ -2529,19 +2553,81 @@ def synthesize_from_tileset_context(
         or col * ts + w_t * ts > sheet.width()
         or row * th + h_t * th > sheet.height()
     ):
+        if mode in ("prebuilt_tiles", "texture_synthesis", "automatic", "block_3x4_xp"):
+            blank = QImage(2 * ts, 3 * th, QImage.Format.Format_ARGB32)
+            blank.fill(Qt.GlobalColor.transparent)
+            return blank, AutotileFormat.VX_ACE_2X3, _tr("path_gen.desc_out_of_bounds")
         blank = QImage(ts, th, QImage.Format.Format_ARGB32)
         blank.fill(QColor("#3b82f6"))
         return (
-            synthesize_from_single_tile(blank, ts, edge_style),
+            synthesize_from_single_tile(blank, ts, edge_style, tile_height=th),
             AutotileFormat.VX_ACE_2X3,
-            "Zaznaczenie poza zakresem arkusza",
+            _tr("path_gen.desc_out_of_bounds"),
         )
+
+    if mode == "block_3x4_xp" and (col + 3) * ts <= sheet.width() and (row + 4) * th <= sheet.height():
+        return sheet.copy(col * ts, row * th, 3 * ts, 4 * th), AutotileFormat.XP_3X4, _tr("path_gen.mode_xp3x4")
+
+    if mode in ("prebuilt_tiles", "prebuilt_analysis"):
+        preview = sheet.copy(col * ts, row * th, w_t * ts, h_t * th)
+        return preview, AutotileFormat.VX_ACE_2X3, _tr("path_gen.desc_prebuilt", w=w_t, h=h_t)
+
+    if mode in ("automatic", "texture_synthesis"):
+        if properties is None:
+            properties = analyze_material_properties(sheet, col, row, w_t, h_t, ts, th)
+        if mode == "automatic":
+            from .paths.prebuilt_analyzer import detect_prebuilt_layout_organization
+
+            detected_layout = detect_prebuilt_layout_organization(
+                sheet, col, row, w_t, h_t, ts, th
+            )
+            if detected_layout.layout_kind == "rpg_vx_2x3":
+                return (
+                    sheet.copy(col * ts, row * th, 2 * ts, 3 * th),
+                    AutotileFormat.VX_ACE_2X3,
+                    _tr("path_gen.desc_vx_2x3"),
+                )
+        if properties.has_linear_connections:
+            source = synthesize_fence_structure(sheet, col, row, w_t, h_t, ts, th, properties)
+        elif w_t == h_t == 1:
+            style = edge_style
+            if style == "subtle":
+                style = "alpha_fade"
+            if style == "auto":
+                style = "organic" if properties.border_transparent and properties.orientation == TextureOrientation.AUTO else "flat"
+            source = synthesize_from_single_tile(sheet.copy(col * ts, row * th, ts, th), ts, style, tile_height=th, preserve_transparency=True)
+        elif ts == th and ts % 2 == 0 and (w_t, h_t) == (2, 2):
+            source = synthesize_vx_ace_from_2x2(sheet.copy(col * ts, row * th, 2 * ts, 2 * th), ts, rim_balance=rim_balance)
+        elif ts == th and ts % 2 == 0 and (w_t, h_t) == (3, 3):
+            patch = sheet.copy(col * ts, row * th, 3 * ts, 3 * th)
+            companion = None
+            if inspect_adjacent:
+                companion = _find_companion_inner_corners(sheet, col, row, ts, _analyze_patch_materials(patch, ts))
+            source = synthesize_vx_ace_from_3x3(patch, ts, companion_2x2=companion, rim_balance=rim_balance)
+        else:
+            source = synthesize_wxh_surface(sheet, col, row, w_t, h_t, ts, th, analysis=properties,
+                                            orientation=TextureOrientation(texture_orientation)
+                                            if texture_orientation in ("vertical", "horizontal") else properties.orientation)
+        return source, AutotileFormat.VX_ACE_2X3, _tr("path_gen.mode_single")
+
+    # Normalize material_type and texture_orientation strings safely
+    try:
+        req_mat = MaterialType(material_type)
+    except ValueError:
+        req_mat = MaterialType.AUTO
+    try:
+        req_ori = TextureOrientation(texture_orientation)
+    except ValueError:
+        req_ori = TextureOrientation.AUTO
 
     # Fast path for native 2x3 RPG Maker VX/MV/MZ layout (supports both square e.g. 48x48 and non-square e.g. 32x48!)
     has_2x3_rect = (col + 2) * ts <= sheet.width() and (row + 3) * th <= sheet.height()
-    if has_2x3_rect and (mode == "block_2x3_vx" or (mode == "auto" and w_t == 2 and h_t == 3)):
+    if has_2x3_rect and (
+        mode == "block_2x3_vx"
+        or (mode == "auto" and w_t == 2 and h_t == 3 and req_mat == MaterialType.AUTO)
+    ):
         patch_2x3 = sheet.copy(col * ts, row * th, 2 * ts, 3 * th)
-        return patch_2x3, AutotileFormat.VX_ACE_2X3, "Układ 2×3 RPG Maker VX z arkusza"
+        return patch_2x3, AutotileFormat.VX_ACE_2X3, _tr("path_gen.desc_vx_2x3")
 
     effective_mode = mode
     analysis = analyze_tileset_region(sheet, col, row, w_t, h_t, ts)
@@ -2550,15 +2636,14 @@ def synthesize_from_tileset_context(
 
     # 0. Explicit multi-cell logical composition WxH (occupies WxH map cells as 1 indivisible unit!)
     if effective_mode == "composition_wxh" and (w_t > 1 or h_t > 1):
-        comp_patch = sheet.copy(col * ts, row * ts, w_t * ts, h_t * ts)
-        # Also synthesize a clean VX Ace fallback atlas (with representative 1x1 thumbnail from comp_patch)
-        if w_t == 2 and h_t == 2:
+        comp_patch = sheet.copy(col * ts, row * th, w_t * ts, h_t * th)
+        if w_t == 2 and h_t == 2 and ts == th:
             fallback_vx = synthesize_vx_ace_from_2x2(comp_patch, ts, rim_balance=rim_balance)
-        elif w_t == 3 and h_t == 3:
+        elif w_t == 3 and h_t == 3 and ts == th:
             fallback_vx = synthesize_vx_ace_from_3x3(comp_patch, ts, rim_balance=rim_balance)
         else:
             fallback_vx = synthesize_from_single_tile(
-                sheet.copy(col * ts, row * ts, ts, ts), ts, edge_style
+                sheet.copy(col * ts, row * th, ts, th), ts, edge_style, tile_height=th
             )
         return (
             fallback_vx,
@@ -2566,9 +2651,55 @@ def synthesize_from_tileset_context(
             f"Kompozycja wielokafelkowa {w_t}×{h_t} (1 wariant = {w_t * h_t} komórek mapy)",
         )
 
+    # Legacy modes use independent image properties, not a required material label.
+    # Explicit saved categories remain honored only as compatibility overrides.
+    mat_analysis = None
+    if effective_mode == "custom_region" or (w_t > 1 or h_t > 1) or req_mat != MaterialType.AUTO:
+        mat_analysis = analyze_material_properties(
+            sheet, col, row, w_t, h_t, ts, th, inspect_adjacent=inspect_adjacent
+        )
+
+    legacy_fence_override = req_mat == MaterialType.FENCE
+    if legacy_fence_override or (mat_analysis is not None and mat_analysis.has_linear_connections):
+        properties = mat_analysis or analyze_material_properties(sheet, col, row, w_t, h_t, ts, th)
+        img = synthesize_fence_structure(sheet, col, row, w_t, h_t, ts, th, analysis=properties)
+        return img, AutotileFormat.VX_ACE_2X3, f"Fence / linear structure {w_t}×{h_t}"
+
+    # Multi-tile selections retain their measured pattern, transparency and
+    # orientation regardless of material identity.
+    if mat_analysis is not None and (w_t > 1 or h_t > 1) and (
+        effective_mode == "custom_region"
+        or req_mat in (
+            MaterialType.DIRECTIONAL,
+            MaterialType.STRUCTURED,
+            MaterialType.COMPLEX_AUTOTILE,
+        )
+    ):
+        img = synthesize_wxh_surface(
+            sheet,
+            col,
+            row,
+            w_t,
+            h_t,
+            ts,
+            th,
+            analysis=mat_analysis,
+            orientation=req_ori,
+        )
+        return (
+            img,
+            AutotileFormat.VX_ACE_2X3,
+            f"Measured {w_t}×{h_t} ({mat_analysis.orientation.value})",
+        )
+
     # 1. Explicit or detected 2x2 block
-    if effective_mode == "block_2x2" and (col + 2) * ts <= sheet.width() and (row + 2) * ts <= sheet.height():
-        patch_2x2 = sheet.copy(col * ts, row * ts, 2 * ts, 2 * ts)
+    if effective_mode == "block_2x2" and (col + 2) * ts <= sheet.width() and (row + 2) * th <= sheet.height():
+        patch_2x2 = sheet.copy(col * ts, row * th, 2 * ts, 2 * th)
+        if ts != th:
+            img = synthesize_wxh_surface(
+                sheet, col, row, 2, 2, ts, th, analysis=mat_analysis, orientation=req_ori
+            )
+            return img, AutotileFormat.VX_ACE_2X3, f"Blok 2×2 ({ts}×{th})"
         is_tight, _ = _is_closed_2x2_patch(patch_2x2, ts)
         img = synthesize_vx_ace_from_2x2(patch_2x2, ts, rim_balance=rim_balance)
         extra = " (ciągła ścieżka z kompozycji 2×2)" if is_tight else ""
@@ -2578,9 +2709,14 @@ def synthesize_from_tileset_context(
     has_3x3_center = (
         col >= 1 and row >= 1 and
         (col + 2) * ts <= sheet.width() and
-        (row + 2) * ts <= sheet.height()
+        (row + 2) * th <= sheet.height()
     )
     if has_3x3_center and effective_mode == "block_3x3_center":
+        if ts != th:
+            img = synthesize_wxh_surface(
+                sheet, col - 1, row - 1, 3, 3, ts, th, analysis=mat_analysis, orientation=req_ori
+            )
+            return img, AutotileFormat.VX_ACE_2X3, f"Blok 3×3 (środek, {ts}×{th})"
         patch_3x3 = sheet.copy((col - 1) * ts, (row - 1) * ts, 3 * ts, 3 * ts)
         mat = _analyze_patch_materials(patch_3x3, ts)
         comp = _find_companion_inner_corners(sheet, col - 1, row - 1, ts, mat)
@@ -2589,8 +2725,13 @@ def synthesize_from_tileset_context(
         return img, AutotileFormat.VX_ACE_2X3, f"Blok 3×3 (środek) + {ic_tag} ({analysis['summary']})"
 
     # 3. 3x3 block starting at (col, row) as Top-Left
-    has_3x3_tl = (col + 3) * ts <= sheet.width() and (row + 3) * ts <= sheet.height()
+    has_3x3_tl = (col + 3) * ts <= sheet.width() and (row + 3) * th <= sheet.height()
     if has_3x3_tl and effective_mode == "block_3x3_tl":
+        if ts != th:
+            img = synthesize_wxh_surface(
+                sheet, col, row, 3, 3, ts, th, analysis=mat_analysis, orientation=req_ori
+            )
+            return img, AutotileFormat.VX_ACE_2X3, f"Blok 3×3 ({ts}×{th})"
         patch_3x3 = sheet.copy(col * ts, row * ts, 3 * ts, 3 * ts)
         mat = _analyze_patch_materials(patch_3x3, ts)
         comp = _find_companion_inner_corners(sheet, col, row, ts, mat)
@@ -2599,49 +2740,28 @@ def synthesize_from_tileset_context(
         return img, AutotileFormat.VX_ACE_2X3, f"Blok 3×3 z tilesetu (róg TL + {ic_tag})"
 
     # 4. 2x3 RPG Maker VX Ace block starting at (col, row)
-    has_2x3 = (col + 2) * ts <= sheet.width() and (row + 3) * ts <= sheet.height()
+    has_2x3 = (col + 2) * ts <= sheet.width() and (row + 3) * th <= sheet.height()
     if has_2x3 and effective_mode == "block_2x3_vx":
-        patch_2x3 = sheet.copy(col * ts, row * ts, 2 * ts, 3 * ts)
-        return patch_2x3, AutotileFormat.VX_ACE_2X3, "Układ 2×3 RPG Maker VX z arkusza"
+        patch_2x3 = sheet.copy(col * ts, row * th, 2 * ts, 3 * th)
+        return patch_2x3, AutotileFormat.VX_ACE_2X3, _tr("path_gen.desc_vx_2x3")
 
-    # 5. Arbitrary WxH rectangular region (2x1, 1x2, 4x2, etc.)
-    if effective_mode == "custom_region" and (w_t > 1 or h_t > 1):
-        representative = QImage(2 * ts, 2 * ts, QImage.Format.Format_ARGB32)
-        painter = QPainter(representative)
-        corner_tiles = (
-            (col, row),
-            (col + w_t - 1, row),
-            (col, row + h_t - 1),
-            (col + w_t - 1, row + h_t - 1),
-        )
-        for (src_col, src_row), (dst_col, dst_row) in zip(
-            corner_tiles, ((0, 0), (1, 0), (0, 1), (1, 1))
-        ):
-            painter.drawImage(
-                dst_col * ts,
-                dst_row * ts,
-                sheet,
-                src_col * ts,
-                src_row * ts,
-                ts,
-                ts,
-            )
-        painter.end()
-        img = synthesize_vx_ace_from_2x2(representative, ts, rim_balance=rim_balance)
-        return img, AutotileFormat.VX_ACE_2X3, f"Obszar niestandardowy {w_t}×{h_t} z arkusza"
-
-    # 6. Default: single tile organic/soft/outline synthesis
+    # 5. Default: single tile synthesis (preserve clean edges for directional/structured single tiles)
     source_col = col
     source_row = row
     if mode == "auto" and effective_mode == "single_tile":
         source_col = int(analysis.get("representative_col", col))
         source_row = int(analysis.get("representative_row", row))
     target_tile = sheet.copy(source_col * ts, source_row * th, ts, th)
-    img = synthesize_from_single_tile(target_tile, ts, edge_style, tile_height=th)
+    # Old saved directional/structured presets used clean contours; retain that
+    # behavior while new presets leave the choice to the independent edge data.
+    eff_edge_style = "clean" if req_mat in (
+        MaterialType.DIRECTIONAL, MaterialType.STRUCTURED
+    ) else edge_style
+    img = synthesize_from_single_tile(target_tile, ts, eff_edge_style, tile_height=th)
     description = (
         analysis["summary"]
         if mode == "auto" and effective_mode == "single_tile"
-        else "Pojedynczy kafelek (synteza krawędzi)"
+        else _tr("path_gen.desc_single_tile")
     )
     return img, AutotileFormat.VX_ACE_2X3, description
 
@@ -2673,7 +2793,7 @@ class RPGAutotile:
     that is selected with ONE click and automatically adapts to any painted shape.
     """
 
-    ATLAS_SCHEMA_VERSION = 2
+    ATLAS_SCHEMA_VERSION = 3
 
     def __init__(
         self,
@@ -2693,6 +2813,9 @@ class RPGAutotile:
         source_h_tiles: int = 1,
         generation_mode: str = "auto",
         edge_style: str = "organic",
+        material_type: str = "auto",
+        texture_orientation: str = "auto",
+        inspect_adjacent: bool = False,
         composition_width: int = 1,
         composition_height: int = 1,
         path_width: int = 1,
@@ -2700,6 +2823,12 @@ class RPGAutotile:
         id: Optional[str] = None,
         tileset_id: Optional[str] = None,
         archived: bool = False,
+        folder: str = "",
+        is_favorite: bool = False,
+        created_at: Optional[float] = None,
+        last_used_at: float = 0.0,
+        sort_order: int = 0,
+        animation: Optional[Any] = None,
         **kwargs: Any,
     ):
         self.id = autotile_id or id or str(uuid.uuid4())
@@ -2715,6 +2844,8 @@ class RPGAutotile:
         self.source_image_path = source_image_path
         self.source_asset_id = source_asset_id or tileset_id
         self.source_rect = source_rect
+        self.synthesis_rect = kwargs.get("synthesis_rect")
+        self.originals_only = kwargs.get("originals_only", generation_mode == "prebuilt_tiles")
         self.seed = seed
         self.source_col = source_col
         self.source_row = source_row
@@ -2722,6 +2853,9 @@ class RPGAutotile:
         self.source_h_tiles = max(1, int(source_h_tiles))
         self.generation_mode = generation_mode
         self.edge_style = edge_style
+        self.material_type = str(material_type or "auto")
+        self.texture_orientation = str(texture_orientation or "auto")
+        self.inspect_adjacent = bool(inspect_adjacent)
         self.composition_width = max(1, int(composition_width))
         self.composition_height = max(1, int(composition_height))
         if self.generation_mode == "composition_wxh" and self.composition_width == 1 and self.composition_height == 1:
@@ -2730,6 +2864,12 @@ class RPGAutotile:
         self.path_width = max(1, min(6, int(path_width)))
         self.rim_balance = max(0.18, min(0.65, float(rim_balance)))
         self.archived = bool(archived)
+        self.folder = str(folder or "").strip("/")
+        self.is_favorite = bool(is_favorite)
+        self.created_at = float(created_at) if created_at is not None else time.time()
+        self.last_used_at = float(last_used_at or 0.0)
+        self.sort_order = int(sort_order or 0)
+        self.animation = kwargs.get("animation", animation)
 
         # Center / decorative variants: list of dicts with {"weight": float, "sub_coords": tuple}
         self.center_variants: List[Dict[str, Any]] = []
@@ -2740,6 +2880,7 @@ class RPGAutotile:
         self._atlas_image: Optional[QImage] = None
         self._atlas_pixmap: Optional[QPixmap] = None
         self._preview_pixmap: Optional[QPixmap] = None
+        self._composite_preview_cache: Dict[int, QPixmap] = {}
         self._source_qimage: Optional[QImage] = None
 
     @property
@@ -2780,14 +2921,21 @@ class RPGAutotile:
                     sheet, _, _ = extract_packed_tileset_image(sheet, ts_cfg)
                 elif sheet.format() != QImage.Format.Format_ARGB32:
                     sheet = sheet.convertToFormat(QImage.Format.Format_ARGB32)
+                if self.originals_only and self.source_rect:
+                    self._source_qimage = sheet.copy(*self.source_rect)
+                    return self._source_qimage
                 src_img, fmt, _ = synthesize_from_tileset_context(
-                    sheet, self.source_col, self.source_row, self.tile_size,
+                    sheet.copy(*self.synthesis_rect) if self.synthesis_rect else sheet,
+                    0 if self.synthesis_rect else self.source_col, 0 if self.synthesis_rect else self.source_row, self.tile_size,
                     mode=self.generation_mode,
                     edge_style=self.edge_style,
-                    w_tiles=self.source_w_tiles,
-                    h_tiles=self.source_h_tiles,
+                    w_tiles=1 if self.synthesis_rect else self.source_w_tiles,
+                    h_tiles=1 if self.synthesis_rect else self.source_h_tiles,
                     rim_balance=self.rim_balance,
                     tile_height=self.tile_height,
+                    material_type=self.material_type,
+                    texture_orientation=self.texture_orientation,
+                    inspect_adjacent=self.inspect_adjacent,
                 )
                 self.format = fmt
                 self._source_qimage = src_img
@@ -2854,6 +3002,14 @@ class RPGAutotile:
         for idx, mask in enumerate(CANONICAL_47_MASKS):
             tx = (idx % cols) * ts
             ty = (idx // cols) * th
+            if self.originals_only:
+                variant = self.get_matching_custom_variant(mask)
+                if variant and variant.source_asset_id == self.source_asset_id and variant.source_rect and self.source_rect:
+                    x, y, w, h = variant.source_rect
+                    rect = QRect(x - self.source_rect[0], y - self.source_rect[1], w, h)
+                    if src.rect().contains(rect) and (w, h) == (ts, th):
+                        painter.drawImage(tx, ty, src, rect.x(), rect.y(), w, h)
+                continue
             states = mask_to_quadrant_states(mask)
 
             # Preserve the native edge profile where its wall is exposed.
@@ -2887,17 +3043,23 @@ class RPGAutotile:
             for q_idx in range(4):
                 state = states[q_idx]
                 hx, hy = sub_map[q_idx].get(state, (0, 0))
-                src_rect = QRect(hx * ht, hy * hh, ht, hh)
+                if self.generation_mode in ("automatic", "texture_synthesis", "block_2x3_vx", "block_3x4_xp"):
+                    qw = ts - ht if q_idx % 2 else ht
+                    qh = th - hh if q_idx >= 2 else hh
+                    src_rect = QRect(hx * ts // 2, hy * th // 2, qw, qh)
+                else:
+                    src_rect = QRect(hx * ht, hy * hh, ht, hh)
                 dest_x = tx + quad_offsets[q_idx][0]
                 dest_y = ty + quad_offsets[q_idx][1]
                 quarter_source = center_sources.get(key, tile_source) if state == QUAD_CENTER else tile_source
-                painter.drawImage(dest_x, dest_y, quarter_source, src_rect.x(), src_rect.y(), ht, hh)
+                painter.drawImage(dest_x, dest_y, quarter_source, src_rect.x(), src_rect.y(), src_rect.width(), src_rect.height())
 
         # Slot 47 (last slot at bottom-right, (7, 5)): Representative / Preview tile!
         # In VX/Ace and XP, top-left 1x1 full tile of source is the designated preview tile!
         preview_dest_x = 7 * ts
         preview_dest_y = 5 * th
-        painter.drawImage(preview_dest_x, preview_dest_y, src, 0, 0, ts, th)
+        if not self.originals_only:
+            painter.drawImage(preview_dest_x, preview_dest_y, src, 0, 0, ts, th)
 
         painter.end()
 
@@ -2907,8 +3069,75 @@ class RPGAutotile:
         # Extract representative 1x1 preview tile
         prev_img = src.copy(0, 0, ts, th)
         self._preview_pixmap = QPixmap.fromImage(prev_img)
+        self._composite_preview_cache.clear()
 
         return True
+
+    def get_composite_preview_pixmap(
+        self, size: int = 48, asset_manager: Optional[Any] = None
+    ) -> QPixmap:
+        """
+        Renders a cached mini path-connection thumbnail (L-bend for surfaces or
+        3-cell straight run for fences/linear structures) using the actual
+        generated atlas so thumbnails show real connected path graphics.
+        """
+        size = max(16, int(size))
+        cached = self._composite_preview_cache.get(size)
+        if cached is not None and not cached.isNull():
+            return cached
+
+        atlas_pm = self.get_atlas_pixmap(asset_manager)
+        if atlas_pm.isNull():
+            return self.get_preview_pixmap(size, asset_manager)
+
+        ts = self.tile_size
+        th = self.tile_height
+        is_fence = self.material_type == "fence"
+
+        if is_fence:
+            # 3x1 horizontal fence run: left cap (E), middle (W+E), right cap (W)
+            grid_w, grid_h = 3, 1
+            cells = [
+                (0, 0, MASK_E),
+                (1, 0, MASK_W | MASK_E),
+                (2, 0, MASK_W),
+            ]
+        else:
+            # 2x2 L-bend connection: TL corner (E+S), TR cap (W), BL cap (N)
+            grid_w, grid_h = 2, 2
+            cells = [
+                (0, 0, MASK_E | MASK_S),
+                (1, 0, MASK_W),
+                (0, 1, MASK_N),
+            ]
+
+        comp = QImage(grid_w * ts, grid_h * th, QImage.Format.Format_ARGB32)
+        comp.fill(Qt.GlobalColor.transparent)
+        p = QPainter(comp)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        for cx, cy, mask in cells:
+            cv = self.get_matching_custom_variant(mask, cx, cy)
+            drawn = False
+            if cv is not None and asset_manager is not None and hasattr(asset_manager, "get_pixmap"):
+                src_pm = asset_manager.get_pixmap(cv.source_asset_id)
+                if src_pm and not src_pm.isNull():
+                    if cv.source_rect:
+                        rx, ry, rw, rh = cv.source_rect
+                    else:
+                        rx, ry, rw, rh = cv.source_col * ts, cv.source_row * th, ts, th
+                    p.drawPixmap(QRect(cx * ts, cy * th, ts, th), src_pm, QRect(rx, ry, rw, rh))
+                    drawn = True
+            if not drawn:
+                sx, sy, sw, sh = self.get_tile_slice_for_mask(mask, cx, cy)
+                p.drawPixmap(QRect(cx * ts, cy * th, ts, th), atlas_pm, QRect(sx, sy, sw, sh))
+        p.end()
+
+        pm = QPixmap.fromImage(comp).scaled(
+            size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation
+        )
+        self._composite_preview_cache[size] = pm
+        return pm
 
     def get_preview_pixmap(
         self, size: Optional[int] = None, asset_manager: Optional[Any] = None
@@ -2971,7 +3200,7 @@ class RPGAutotile:
         pm = self.get_atlas_pixmap(asset_manager)
         if not pm or pm.isNull():
             return False
-        return pm.width() >= 8 * self.tile_size and pm.height() >= 6 * self.tile_size
+        return pm.width() >= 8 * self.tile_size and pm.height() >= 6 * self.tile_height
 
     def add_custom_variant(self, variant: CustomPathVariant) -> None:
         self.custom_variants.append(variant)
@@ -3040,14 +3269,25 @@ class RPGAutotile:
             "source_w_tiles": self.source_w_tiles,
             "source_h_tiles": self.source_h_tiles,
             "generation_mode": self.generation_mode,
+            "synthesis_rect": self.synthesis_rect,
+            "originals_only": self.originals_only,
             "edge_style": self.edge_style,
+            "material_type": self.material_type,
+            "texture_orientation": self.texture_orientation,
+            "inspect_adjacent": self.inspect_adjacent,
             "composition_width": self.composition_width,
             "composition_height": self.composition_height,
             "path_width": self.path_width,
             "rim_balance": self.rim_balance,
             "archived": self.archived,
+            "folder": self.folder,
+            "is_favorite": self.is_favorite,
+            "created_at": self.created_at,
+            "last_used_at": self.last_used_at,
+            "sort_order": self.sort_order,
             "center_variants": self.center_variants,
             "custom_variants": [v.to_dict() for v in self.custom_variants],
+            "animation": self.animation.to_dict() if hasattr(self.animation, "to_dict") else self.animation,
         }
 
     @classmethod
@@ -3068,18 +3308,47 @@ class RPGAutotile:
             source_w_tiles=int(data.get("source_w_tiles", 1)),
             source_h_tiles=int(data.get("source_h_tiles", 1)),
             generation_mode=data.get("generation_mode", "auto"),
+            synthesis_rect=data.get("synthesis_rect"),
+            originals_only=data.get("originals_only", data.get("generation_mode") == "prebuilt_tiles"),
             edge_style=data.get("edge_style", "organic"),
+            material_type=data.get("material_type", "auto"),
+            texture_orientation=data.get("texture_orientation", "auto"),
+            inspect_adjacent=bool(data.get("inspect_adjacent", False)),
             composition_width=int(data.get("composition_width", 1)),
             composition_height=int(data.get("composition_height", 1)),
             path_width=int(data.get("path_width", 1)),
             rim_balance=float(data.get("rim_balance", 0.40)),
             archived=bool(data.get("archived", False)),
+            folder=str(data.get("folder", "")),
+            is_favorite=bool(data.get("is_favorite", False)),
+            created_at=data.get("created_at"),
+            last_used_at=float(data.get("last_used_at", 0.0)),
+            sort_order=int(data.get("sort_order", 0)),
+            animation=data.get("animation"),
         )
         autotile.center_variants = list(data.get("center_variants", []))
         autotile.custom_variants = [
             CustomPathVariant.from_dict(v) for v in data.get("custom_variants", [])
         ]
         return autotile
+
+
+def choose_original_source(sheet, mode, variants, missing_masks):
+    """Resolve the atlas source after compatible original masks have been assigned."""
+    if mode != "automatic":
+        return mode, None
+    if not missing_masks:
+        return "prebuilt_tiles", None
+    candidates = []
+    for variant in variants:
+        if variant.origin == "auto" and variant.source_rect:
+            rect = tuple(variant.source_rect)
+            coverage = _tile_alpha_ratio(sheet.copy(*rect))
+            if coverage > 0:
+                candidates.append((variant.mask.bit_count(), coverage, rect))
+    if candidates:
+        return mode, max(candidates)[2]
+    return mode, None
 
 
 def create_rpg_autotile_from_tile(
@@ -3089,31 +3358,59 @@ def create_rpg_autotile_from_tile(
     col: int,
     row: int,
     tile_size: int = 32,
-    mode: str = "auto",
-    edge_style: str = "organic",
+    mode: Optional[str] = None,
+    edge_style: Optional[str] = None,
     terrain_type: str = "path",
     seed: int = 42,
     w_tiles: int = 1,
     h_tiles: int = 1,
     path_width: int = 1,
     rim_balance: float = 0.40,
+    tile_height: Optional[int] = None,
+    material_type: str = "auto",
+    texture_orientation: str = "auto",
+    inspect_adjacent: bool = False,
 ) -> RPGAutotile:
     """
     Factory creating a ready-to-paint RPGAutotile from a selected tile or WxH region
     in an existing tileset.
     """
-    src_img, fmt, desc = synthesize_from_tileset_context(
-        sheet, col, row, tile_size, mode=mode, edge_style=edge_style,
-        w_tiles=w_tiles, h_tiles=h_tiles, rim_balance=rim_balance,
-    )
     ts = max(8, int(tile_size))
+    th = max(8, int(tile_height)) if tile_height is not None else ts
+    if mode is None:
+        mode = "automatic" if material_type == "auto" else "auto"
+    if edge_style is None:
+        edge_style = "auto" if mode in ("automatic", "texture_synthesis") else "organic"
+    variants = []
+    scale = 1
+    source_mode, fallback = mode, None
+    if mode in ("automatic", "prebuilt_tiles"):
+        from .paths.prebuilt_analyzer import analyze_prebuilt_region, detect_prebuilt_layout_organization
+        layout = detect_prebuilt_layout_organization(sheet, col, row, w_tiles, h_tiles, ts, th)
+        if mode == "prebuilt_tiles" or layout.is_prebuilt:
+            result = analyze_prebuilt_region(sheet, source_asset_id, col, row, w_tiles, h_tiles, ts, th)
+            variants = result.variants
+            scale = layout.scale
+            source_mode, fallback = choose_original_source(sheet, mode, variants, result.missing_masks)
+    src_img, fmt, desc = synthesize_from_tileset_context(
+        sheet.copy(*fallback) if fallback else sheet,
+        0 if fallback else col, 0 if fallback else row, ts * scale if fallback else ts, mode=source_mode, edge_style=edge_style,
+        w_tiles=1 if fallback else w_tiles, h_tiles=1 if fallback else h_tiles, rim_balance=rim_balance,
+        tile_height=th * scale if fallback else th,
+        material_type=material_type,
+        texture_orientation=texture_orientation,
+        inspect_adjacent=inspect_adjacent,
+    )
     autotile = RPGAutotile(
         name=name,
         terrain_type=terrain_type,
         autotile_format=fmt,
-        tile_size=ts,
+        tile_size=ts * scale,
+        tile_height=th * scale,
+        originals_only=source_mode == "prebuilt_tiles",
+        synthesis_rect=fallback,
         source_asset_id=source_asset_id,
-        source_rect=(col * ts, row * ts, w_tiles * ts, h_tiles * ts),
+        source_rect=(col * ts, row * th, w_tiles * ts, h_tiles * th),
         seed=seed,
         source_col=col,
         source_row=row,
@@ -3121,11 +3418,15 @@ def create_rpg_autotile_from_tile(
         source_h_tiles=h_tiles,
         generation_mode=mode,
         edge_style=edge_style,
+        material_type=material_type,
+        texture_orientation=texture_orientation,
+        inspect_adjacent=inspect_adjacent,
         composition_width=w_tiles if mode == "composition_wxh" else 1,
         composition_height=h_tiles if mode == "composition_wxh" else 1,
         path_width=path_width,
         rim_balance=rim_balance,
     )
+    autotile.custom_variants = variants
     autotile.set_source_qimage(src_img)
     return autotile
 

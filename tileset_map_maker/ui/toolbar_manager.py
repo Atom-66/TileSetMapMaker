@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Dict, List, Optional, Any, Tuple
 
-from PyQt6.QtCore import Qt, QObject, pyqtSignal, QSize, QPoint, QRect, QEvent, QMimeData
+from PyQt6.QtCore import Qt, QObject, pyqtSignal, QSize, QPoint, QRect, QEvent, QMimeData, QTimer
 from PyQt6.QtGui import (
     QAction,
     QDrag,
@@ -190,6 +190,9 @@ class ToolbarCategoryWidget(QWidget):
         self.layout_box.addWidget(grip)
 
     def sizeHint(self) -> QSize:
+        return self.layout_box.unwrapped_size()
+
+    def minimumSizeHint(self) -> QSize:
         return self.layout_box.unwrapped_size()
 
     def heightForWidth(self, width: int) -> int:
@@ -642,9 +645,12 @@ class FlowLayout(QLayout):
         return self.minimumSize()
 
     def minimumSize(self) -> QSize:
-        # Never propagate the widest category's width upward to QMainWindow;
-        # FlowLayout adapts to whatever width the window gives it.
+        # Never propagate the widest category's width upward to QMainWindow,
+        # and never force narrow single-button categories wider than their content.
         m = self.contentsMargins()
+        if self._minimum_height == 0:
+            unwrapped = self.unwrapped_size()
+            return QSize(min(unwrapped.width(), 40), max(26, unwrapped.height()))
         return QSize(60 + m.left() + m.right(), 26 + m.top() + m.bottom())
 
     def unwrapped_size(self) -> QSize:
@@ -2011,6 +2017,8 @@ class ToolbarCustomizerDialog(QDialog):
         super().__init__(parent)
         self.manager = manager
         self.setWindowTitle(tr("dialog.toolbar.title"))
+        from .dock_manager import configure_resizable_dialog
+        configure_resizable_dialog(self)
         self.setMinimumSize(750, 560)
         self.resize(780, 590)
         self.setModal(True)
@@ -2701,6 +2709,7 @@ class ToolbarCustomizerDialog(QDialog):
         self.accept()
 
     def _reset_to_default(self) -> None:
+        """Resets dialog working copy using ToolbarManager's single source of truth."""
         self.working_category_order = list(self.manager.default_category_order)
         self.working_categories = {}
         for cat_id, cat in self.manager.categories.items():
@@ -2708,10 +2717,10 @@ class ToolbarCustomizerDialog(QDialog):
                 id=cat.id,
                 title=cat.title,
                 icon_name=cat.icon_name,
-                visible=True,
+                visible=cat_id not in self.manager.DEFAULT_HIDDEN_CATEGORIES,
                 order=cat.order,
-                toolbar_id=cat.default_toolbar_id,
-                default_toolbar_id=cat.default_toolbar_id,
+                toolbar_id="main",
+                default_toolbar_id="main",
                 item_ids=list(cat.default_item_ids),
                 default_item_ids=list(cat.default_item_ids),
             )
@@ -2725,7 +2734,7 @@ class ToolbarCustomizerDialog(QDialog):
                 default_category_id=item.default_category_id,
                 icon_name=item.icon_name,
                 tooltip=item.tooltip,
-                visible=True,
+                visible=item_id not in self.manager.DEFAULT_HIDDEN_ITEMS,
                 order=item.order,
                 action=item.action,
                 widget=item.widget,
@@ -3576,6 +3585,29 @@ class ToolbarManager(QObject):
         finally:
             self._is_loading = False
 
+    def get_default_layout_dict(self) -> Dict[str, Any]:
+        """Single source of truth for the default toolbar layout (used on first launch and Restore Default)."""
+        categories = []
+        for cat_id in self.default_category_order:
+            cat = self.categories.get(cat_id)
+            if not cat:
+                continue
+            categories.append({
+                "id": cat.id,
+                "visible": cat_id not in self.DEFAULT_HIDDEN_CATEGORIES,
+                "toolbar_id": "main",
+                "items": list(cat.default_item_ids),
+            })
+        item_vis = {
+            item_id: (item_id not in self.DEFAULT_HIDDEN_ITEMS)
+            for item_id in self.items
+        }
+        return {
+            "version": TOOLBAR_LAYOUT_VERSION,
+            "categories": categories,
+            "item_visibility": item_vis,
+        }
+
     def reset_to_default(self, save: bool = True) -> None:
         self.category_order = list(self.default_category_order)
         self.item_order = list(self.default_item_order)
@@ -3589,6 +3621,9 @@ class ToolbarManager(QObject):
             item.visible = item_id not in self.DEFAULT_HIDDEN_ITEMS
 
         self.build_toolbar()
+        if hasattr(self.toolbar, "_sync_container"):
+            self.toolbar._sync_container()
+            QTimer.singleShot(0, self.toolbar._sync_container)
         if save:
             self.save_layout()
 
@@ -3650,8 +3685,8 @@ class ToolbarManager(QObject):
         self.show_all_items(save=save)
 
     def reset_visibility_to_default(self, save: bool = True) -> None:
-        """Resets visibility of all items to default (all visible)."""
-        self.show_all_items(save=save)
+        """Resets toolbar categories and item visibility to the canonical default layout."""
+        self.reset_to_default(save=save)
 
     def get_visible_items(self) -> List[ToolbarItemDef]:
         """Returns list of visible item definitions in current item_order."""

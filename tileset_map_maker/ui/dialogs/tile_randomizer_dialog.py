@@ -48,6 +48,8 @@ class TileRandomizerDialog(QDialog):
     ):
         super().__init__(parent)
         self.setWindowTitle(tr("dialog.randomizer.title"))
+        from ..dock_manager import configure_resizable_dialog
+        configure_resizable_dialog(self)
         self.setMinimumSize(540, 520)
         self.resize(580, 560)
 

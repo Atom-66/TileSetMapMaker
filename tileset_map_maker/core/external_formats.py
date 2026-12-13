@@ -327,6 +327,61 @@ class TiledTMX:
 
         next_object_id = 1
         tile_properties_by_gid: Dict[int, Dict[str, object]] = {}
+        for map_layer in map_model.layers:
+            for animated_item in list(map_layer.tiles.values()) + map_layer.objects:
+                animation_payload = getattr(animated_item, "animation", None)
+                if not isinstance(animation_payload, dict):
+                    continue
+                frames = animation_payload.get("frames")
+                if not isinstance(frames, list) or len(frames) < 2:
+                    continue
+                base_gid = gid_lookup.get(
+                    (animated_item.asset_id, animated_item.source_x, animated_item.source_y),
+                    0,
+                )
+                tileset = gid_to_tileset.get(base_gid)
+                if not base_gid or tileset is None:
+                    continue
+                first_gid = int(tileset.get("firstgid", "1"))
+                tile_node = next(
+                    (
+                        node for node in tileset.findall("tile")
+                        if int(node.get("id", "-1")) == base_gid - first_gid
+                    ),
+                    None,
+                )
+                if tile_node is None:
+                    tile_node = ET.SubElement(
+                        tileset,
+                        "tile",
+                        id=str(base_gid - first_gid),
+                    )
+                animation_node = tile_node.find("animation")
+                if animation_node is not None:
+                    continue
+                animation_node = ET.SubElement(tile_node, "animation")
+                for frame in frames:
+                    if not isinstance(frame, dict):
+                        continue
+                    frame_gid = gid_lookup.get(
+                        (
+                            str(frame.get("asset_id", "")),
+                            int(frame.get("source_x", 0)),
+                            int(frame.get("source_y", 0)),
+                        ),
+                        0,
+                    )
+                    if frame_gid:
+                        frame_tileset = gid_to_tileset.get(frame_gid)
+                        if frame_tileset is None:
+                            continue
+                        frame_first_gid = int(frame_tileset.get("firstgid", "1"))
+                        ET.SubElement(
+                            animation_node,
+                            "frame",
+                            tileid=str(frame_gid - frame_first_gid),
+                            duration=str(max(1, int(frame.get("duration_ms", 250)))),
+                        )
         for layer in map_model.layers:
             if layer.is_group:
                 continue
@@ -600,6 +655,7 @@ class TiledTMX:
         gid_tiles: Dict[
             int, Tuple[str, int, int, int, int, int, int, int, int, Dict[str, object]]
         ] = {}
+        gid_animations: Dict[int, Dict[str, object]] = {}
         tileset_nodes = root.findall("tileset")
         first_gids = sorted({int(node.get("firstgid", "1")) for node in tileset_nodes})
         gid_ranges = {start: end - start for start, end in zip(first_gids, first_gids[1:])}
@@ -638,6 +694,31 @@ class TiledTMX:
                 for tnode in effective.findall("tile")
                 if tnode.find("./properties/property") is not None
             }
+            for tnode in effective.findall("tile"):
+                local_id = int(tnode.get("id", "0"))
+                animation_node = tnode.find("animation")
+                if animation_node is None:
+                    continue
+                frames = []
+                for frame_node in animation_node.findall("frame"):
+                    frame_gid = first_gid + int(frame_node.get("tileid", "0"))
+                    duration = max(1, int(frame_node.get("duration", "250")))
+                    frames.append({
+                        "gid": frame_gid,
+                        "duration_ms": duration,
+                    })
+                if frames:
+                    gid_animations[first_gid + local_id] = {
+                        "enabled": True,
+                        "frames": frames,
+                        "playback_mode": "loop",
+                        "sync_mode": "global",
+                        "speed": 1.0,
+                        "uniform_duration_ms": frames[0]["duration_ms"],
+                        "phase": 0,
+                        "preset_id": "",
+                        "manual_frame": None,
+                    }
             if image_node is None:
                 tile_nodes = effective.findall("tile")
                 if tile_nodes:
@@ -830,6 +911,35 @@ class TiledTMX:
                 if not tile:
                     missing_gids.add(gid)
                     continue
+                animation_payload = gid_animations.get(gid)
+                resolved_animation = None
+                if animation_payload:
+                    resolved_frames = []
+                    for frame_info in animation_payload["frames"]:
+                        frame_tile = gid_tiles.get(int(frame_info["gid"]))
+                        if not frame_tile:
+                            continue
+                        resolved_frames.append({
+                            "asset_id": frame_tile[0],
+                            "source_x": frame_tile[1],
+                            "source_y": frame_tile[2],
+                            "source_w": frame_tile[3],
+                            "source_h": frame_tile[4],
+                            "duration_ms": frame_info["duration_ms"],
+                            "autotile_id": "",
+                        })
+                    if resolved_frames:
+                        resolved_animation = {
+                            "enabled": True,
+                            "frames": resolved_frames,
+                            "playback_mode": "loop",
+                            "sync_mode": "global",
+                            "speed": 1.0,
+                            "uniform_duration_ms": resolved_frames[0]["duration_ms"],
+                            "phase": 0,
+                            "preset_id": "",
+                            "manual_frame": None,
+                        }
                 item = MapItem(
                     tile[0],
                     index % layer_width,
@@ -846,6 +956,7 @@ class TiledTMX:
                     flip_x=flip_x,
                     flip_y=flip_y,
                     properties={"tiled_tile_properties": tile[9]} if tile[9] else {},
+                    animation=resolved_animation,
                 )
                 layer.set_tile(item.col, item.row, item)
 

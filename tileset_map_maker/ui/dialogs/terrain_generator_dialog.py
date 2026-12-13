@@ -124,6 +124,8 @@ class TerrainGeneratorDialog(QDialog):
         self.result: Optional[TerrainResult] = None
         self._generation_running = False
         self.setWindowTitle(tr("dialog.terrain.title"))
+        from ..dock_manager import configure_resizable_dialog
+        configure_resizable_dialog(self)
         self.resize(760, 620)
         self._init_ui()
         self._load_config(generator.last_config)

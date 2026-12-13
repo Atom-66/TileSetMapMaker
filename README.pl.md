@@ -6,6 +6,8 @@
 
 Interfejs łączy ergonomiczne rozwiązania inspirowane profesjonalnymi narzędziami graficznymi (swobodne dokowanie paneli, przestrzenie robocze, system motywów, wybór dowolnego koloru akcentu, pojedynczy dynamiczny pasek narzędzi), pozostając niezależnym, wyspecjalizowanym edytorem.
 
+Edytor obsługuje animowane autotile i kafelki stempli ze wspólnym zegarem klatek, sterowaniem odtwarzania w sandboxie Paths, zapisaniem w projektach oraz eksportem GIF/APNG.
+
 ## Szybkie odnośniki
 
 - [Lista zmian (Changelog)](CHANGELOG.pl.md) | [Changelog (EN)](CHANGELOG.md)
@@ -59,6 +61,8 @@ QT_QPA_PLATFORM=offscreen python3 run_app.py --smoke-test
 - Generator ścieżek (Paths) oraz generator terenu (Terrain Generator) do szybkiego prototypowania poziomów 2D.
 - Interaktywna Minimapa, inspektor Właściwości ze zwijanymi sekcjami oraz panel Historii operacji.
 - Automatyczne kopie zapasowe sesji i odzyskiwanie po awarii.
+
+Zaznacz kafelek lub obszar w **Generatorze ścieżek**. Tryb **Automatyczny** najpierw wykorzystuje rozpoznane oryginały i może uzupełnić brakujące połączenia przez syntezę. Tryb **Gotowe kafelki** pozostawia braki do ręcznego przypisania. **Synteza tekstury** tworzy warianty z zaznaczenia. Dla znanego układu RPG Maker VX 2×3 wybierz jego dedykowany tryb.
 
 ### Podgląd tilesetu, Biblioteka i Stemple
 - Dedykowany panel **Podgląd tilesetu** z powiększaniem, dopasowaniem do widoku / 1:1, siatką, wyborem pod-kafelków oraz opcją PPM **Utwórz stempel z zaznaczenia**.

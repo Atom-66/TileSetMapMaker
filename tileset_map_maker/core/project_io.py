@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 from typing import Optional, List, Dict, Any
-from PyQt6.QtGui import QColor
+from PyQt6.QtGui import QColor, QImageWriter
 from PyQt6.QtCore import Qt
 
 from ..models.project import Project
@@ -266,6 +266,148 @@ class ProjectIO:
         except Exception as e:
             logging.getLogger("tileset_map_maker.project_io").error("PNG export error: %s", e)
             return False
+
+    @classmethod
+    def export_animated_map(
+        cls,
+        project: Project,
+        render_engine: RenderEngine,
+        file_path: str,
+        frame_count: int = 0,
+        transparent_bg: bool = True,
+        crop_to_content: bool = False,
+        scale: float = 1.0,
+    ) -> bool:
+        """Exports an animated map as GIF or APNG, using the MapItem animation definitions."""
+        try:
+            import copy
+            extension = os.path.splitext(file_path)[1].lower()
+            if extension not in (".gif", ".apng"):
+                cls._set_error("Eksport animacji obsługuje tylko format GIF i APNG.")
+                return False
+
+            animated_items = []
+            frame_total = max(1, int(frame_count))
+            max_frames = frame_total
+            for map_model in project.maps.values():
+                for layer in map_model.layers:
+                    for item in list(layer.tiles.values()) + layer.objects:
+                        animation = getattr(item, "animation", None)
+                        if isinstance(animation, dict) and animation.get("enabled"):
+                            frames = animation.get("frames", [])
+                            if frames:
+                                animated_items.append(item)
+                                max_frames = max(max_frames, len(frames))
+            if frame_count <= 0:
+                frame_total = max_frames
+
+            animated_project = copy.deepcopy(project)
+            render_engine.animation_scheduler.pause()
+            images = []
+            delays = []
+            first_delay = 250
+
+            for frame_index in range(frame_total):
+                for map_model in animated_project.maps.values():
+                    for layer in map_model.layers:
+                        for item in list(layer.tiles.values()) + layer.objects:
+                            animation = getattr(item, "animation", None)
+                            if not isinstance(animation, dict):
+                                continue
+                            frames = animation.get("frames", [])
+                            if not frames:
+                                continue
+                            animation["manual_frame"] = frame_index % len(frames)
+                            frame = frames[animation["manual_frame"]]
+                            delays.append(max(1, int(frame.get("duration_ms", 250))))
+                options = RenderOptions(
+                    show_grid=False,
+                    show_selection=False,
+                    preview_items=[],
+                    render_checkerboard=False,
+                    ignore_hidden_layers=True,
+                    transparent_bg=transparent_bg,
+                )
+                qimg = render_engine.export_to_image(
+                    project=animated_project,
+                    options=options,
+                    crop_to_content=crop_to_content,
+                )
+                if scale != 1.0 and scale > 0.1:
+                    qimg = qimg.scaled(
+                        int(qimg.width() * scale),
+                        int(qimg.height() * scale),
+                        Qt.AspectRatioMode.IgnoreAspectRatio,
+                        Qt.TransformationMode.FastTransformation,
+                    )
+                images.append(qimg)
+                if frame_index == 0:
+                    first_delay = delays[-1] if delays else 250
+
+            if not images:
+                cls._set_error("Mapa nie zawiera animowanych kafelków.")
+                return False
+
+            os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
+            if extension == ".gif":
+                # QImageWriter provides a portable GIF/APNG fallback without duplicating tilesets.
+                writer = QImageWriter(file_path, b"gif")
+                writer.setQuality(100)
+                success = writer.write(images[0])
+                if success:
+                    for qimg in images[1:]:
+                        success = writer.write(qimg)
+                        if not success:
+                            break
+                if not success:
+                    cls._set_error(f"Błąd zapisu GIF: {writer.errorString()}")
+                    return False
+            else:
+                writer = QImageWriter(file_path, b"apng")
+                success = writer.write(images[0])
+                if success:
+                    for qimg in images[1:]:
+                        success = writer.write(qimg)
+                        if not success:
+                            break
+                if not success:
+                    cls._set_error(f"Błąd zapisu APNG: {writer.errorString()}")
+                    return False
+            cls._last_error = None
+            return True
+        except Exception as exc:
+            cls._set_error(f"Błąd eksportu animacji '{file_path}': {exc}")
+            return False
+
+    @classmethod
+    def export_gif(
+        cls,
+        project: Project,
+        render_engine: RenderEngine,
+        file_path: str,
+        frame_count: int = 0,
+        **options: Any,
+    ) -> bool:
+        if not file_path.lower().endswith(".gif"):
+            file_path += ".gif"
+        return cls.export_animated_map(
+            project, render_engine, file_path, frame_count=frame_count, **options
+        )
+
+    @classmethod
+    def export_apng(
+        cls,
+        project: Project,
+        render_engine: RenderEngine,
+        file_path: str,
+        frame_count: int = 0,
+        **options: Any,
+    ) -> bool:
+        if not file_path.lower().endswith(".apng"):
+            file_path += ".apng"
+        return cls.export_animated_map(
+            project, render_engine, file_path, frame_count=frame_count, **options
+        )
 
     @staticmethod
     def validate_project_assets(project: Project, asset_manager: AssetManager) -> List[str]:

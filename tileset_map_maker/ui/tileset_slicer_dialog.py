@@ -256,6 +256,8 @@ class TilesetSlicerDialog(QDialog):
         self.asset = asset
         self.asset_manager = asset_manager
         self.setWindowTitle(tr("dialog.slicer.title", name=asset.name))
+        from .dock_manager import configure_resizable_dialog
+        configure_resizable_dialog(self)
         self.resize(1000, 700)
 
         if not self.asset.tileset_config:

@@ -6,7 +6,7 @@ import threading
 from typing import Optional, Tuple, List, Set, Dict, Any
 from PyQt6.QtCore import (
     Qt, QRect, QRectF, QPointF, pyqtSignal, QSize, QSettings, QByteArray, QTimer,
-    QMimeData, QItemSelectionModel, QThread,
+    QMimeData, QItemSelectionModel, QThread, QEvent,
 )
 from PyQt6.QtWidgets import (
     QWidget,
@@ -208,6 +208,16 @@ class TilesetCanvas(QWidget):
             if self.width() > 20 and self.height() > 20:
                 self.fit_to_view()
 
+    def event(self, ev: QEvent) -> bool:
+        if ev.type() in (
+            getattr(QEvent.Type, "DevicePixelRatioChange", None),
+            getattr(QEvent.Type, "ScreenChangeInternal", None),
+        ):
+            # Repaint crisply when moved to a monitor with a different DPI
+            # without reloading the tileset asset or resetting zoom/pan.
+            self.update()
+        return super().event(ev)
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if not self.current_asset or self.width() <= 20 or self.height() <= 20:
@@ -397,6 +407,7 @@ class TilesetCanvas(QWidget):
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
 
         # Background
         app = QApplication.instance()
@@ -1077,10 +1088,13 @@ class TilesetPaletteWidget(QWidget):
         self.active_asset_id: Optional[str] = None
         self.open_tileset_ids: List[str] = []  # For backward compatibility
         self.expanded_folders: List[str] = []
+        self._library_showing_empty: bool = False
         self._hidden_selection: Set[Tuple[str, str]] = set()
         self.autotile_buttons: Dict[str, QToolButton] = {}
         self.selected_autotile_id: Optional[str] = None
         self.autotile_engine: Optional[Any] = None
+        self.paths_panel: Optional[Any] = None
+        self._switching_active_asset: bool = False
         self._export_worker: Optional[TilesetZipExportWorker] = None
         self._export_progress_dialog: Optional[QProgressDialog] = None
         self._exporting_tileset_name: str = ""
@@ -1115,9 +1129,8 @@ class TilesetPaletteWidget(QWidget):
         self.btn_rename.setToolTip(tr("palette.rename_tooltip"))
         self.btn_delete.setToolTip(tr("palette.delete_tooltip"))
         self.btn_settings.setToolTip(tr("palette.settings_tooltip"))
-        self.lbl_autotiles_title.setText(tr("palette.autotile_label"))
-        self.btn_add_autotile.setToolTip(tr("palette.add_autotile_tooltip"))
         self.txt_library_search.setPlaceholderText(tr("palette.search_placeholder"))
+        self.btn_clear_search.setText(tr("palette.search_clear"))
         self.canvas.update()
         self.refresh_tilesets()
         self.refresh_autotiles()
@@ -1240,42 +1253,7 @@ class TilesetPaletteWidget(QWidget):
 
         top_layout.addLayout(top_header)
 
-        # RPG Maker Autotiles Quick Selection Strip
-        self.autotile_strip = QWidget(self.top_widget)
-        autotile_strip_layout = QHBoxLayout(self.autotile_strip)
-        autotile_strip_layout.setContentsMargins(2, 0, 2, 2)
-        autotile_strip_layout.setSpacing(4)
-
-        self.lbl_autotiles_title = QLabel(tr("palette.autotile_label"), self.autotile_strip)
-        self.lbl_autotiles_title.setStyleSheet("color: #a1a1aa; font-size: 11px; font-weight: 600;")
-        autotile_strip_layout.addWidget(self.lbl_autotiles_title)
-
-        self.autotiles_scroll = QScrollArea(self.autotile_strip)
-        self.autotiles_scroll.setFixedHeight(34)
-        self.autotiles_scroll.setWidgetResizable(True)
-        self.autotiles_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.autotiles_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.autotiles_scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
-
-        self.autotiles_content = QWidget()
-        self.autotiles_layout = QHBoxLayout(self.autotiles_content)
-        self.autotiles_layout.setContentsMargins(0, 0, 0, 0)
-        self.autotiles_layout.setSpacing(4)
-        self.autotiles_layout.addStretch(1)
-        self.autotiles_scroll.setWidget(self.autotiles_content)
-        autotile_strip_layout.addWidget(self.autotiles_scroll, 1)
-
-        self.btn_add_autotile = QToolButton(self.autotile_strip)
-        self.btn_add_autotile.setIcon(IconFactory.get_icon("plus", 14))
-        self.btn_add_autotile.setFixedSize(26, 26)
-        self.btn_add_autotile.setToolTip(tr("palette.add_autotile_tooltip"))
-        self.btn_add_autotile.setStyleSheet(self._button_style())
-        self.btn_add_autotile.clicked.connect(self._open_autotile_import_dialog)
-        autotile_strip_layout.addWidget(self.btn_add_autotile)
-
-        top_layout.addWidget(self.autotile_strip)
-
-        # Central 2D Interactive Canvas
+        # Central 2D Interactive Canvas (full space dedicated to Tileset Preview; Paths live in PathsDock)
         self.canvas = TilesetCanvas(self.asset_manager, self.top_widget)
         self.canvas.selection_changed.connect(self._on_selection_changed)
         top_layout.addWidget(self.canvas, 1)
@@ -1419,12 +1397,15 @@ class TilesetPaletteWidget(QWidget):
         self.txt_library_search.setClearButtonEnabled(True)
         self.library_search_timer = QTimer(self)
         self.library_search_timer.setSingleShot(True)
-        self.library_search_timer.setInterval(75)
+        self.library_search_timer.setInterval(120)
         self.library_search_timer.timeout.connect(self._apply_library_filter)
-        self.txt_library_search.textChanged.connect(
-            lambda _text: self.library_search_timer.start()
-        )
+        self.txt_library_search.textChanged.connect(self._on_library_search_text_changed)
         bottom_layout.addWidget(self.txt_library_search)
+
+        self.lbl_search_results = QLabel(self.bottom_widget)
+        self.lbl_search_results.setStyleSheet("color: #9ca3af; font-size: 11px; padding: 0px 2px;")
+        self.lbl_search_results.setVisible(False)
+        bottom_layout.addWidget(self.lbl_search_results)
 
         # Compact Library Controls: View Mode (List / Compact / Grid), Sort, Filter (All / Fav / Recent)
         self._library_view_mode: str = "list"
@@ -1521,6 +1502,26 @@ class TilesetPaletteWidget(QWidget):
         self.grid_list.itemClicked.connect(self._on_grid_item_clicked)
         self.grid_list.itemDoubleClicked.connect(lambda _it: self._open_slicer_dialog())
         bottom_layout.addWidget(self.grid_list, 1)
+
+        # Empty search/filter state overlay
+        self.library_empty_widget = QWidget(self.bottom_widget)
+        empty_layout = QVBoxLayout(self.library_empty_widget)
+        empty_layout.setContentsMargins(12, 20, 12, 20)
+        empty_layout.setSpacing(8)
+        empty_layout.addStretch(1)
+        self.lbl_library_empty = QLabel(self.library_empty_widget)
+        self.lbl_library_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_library_empty.setWordWrap(True)
+        self.lbl_library_empty.setStyleSheet("color: #9ca3af; font-size: 12px;")
+        empty_layout.addWidget(self.lbl_library_empty)
+        self.btn_clear_search = QPushButton(tr("palette.search_clear"), self.library_empty_widget)
+        self.btn_clear_search.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_clear_search.setFixedHeight(26)
+        self.btn_clear_search.clicked.connect(self._clear_library_search_and_filter)
+        empty_layout.addWidget(self.btn_clear_search, 0, Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addStretch(1)
+        self.library_empty_widget.setVisible(False)
+        bottom_layout.addWidget(self.library_empty_widget, 1)
 
         if self.standalone:
             self.splitter.addWidget(self.bottom_widget)
@@ -1687,7 +1688,31 @@ class TilesetPaletteWidget(QWidget):
         self.asset_manager.assets_changed.emit()
         return True
 
+    def _is_library_search_active(self) -> bool:
+        return bool(self.txt_library_search.text().strip())
+
+    def _on_library_search_text_changed(self, text: str) -> None:
+        if not text.strip():
+            self.library_search_timer.stop()
+            self._apply_library_filter()
+        else:
+            self.library_search_timer.start()
+
+    def _clear_library_search_and_filter(self) -> None:
+        self.library_search_timer.stop()
+        if self.txt_library_search.text():
+            self.txt_library_search.clear()
+        elif self._library_filter_mode != "all":
+            idx = self.combo_lib_filter.findData("all")
+            if idx >= 0:
+                self.combo_lib_filter.setCurrentIndex(idx)
+            else:
+                self._library_filter_mode = "all"
+                self._apply_library_filter()
+
     def _on_item_expanded(self, item: QTreeWidgetItem) -> None:
+        if self._is_library_search_active():
+            return
         itype = item.data(0, Qt.ItemDataRole.UserRole)
         if itype == "folder":
             fpath = item.data(0, Qt.ItemDataRole.UserRole + 1)
@@ -1696,6 +1721,8 @@ class TilesetPaletteWidget(QWidget):
                 self._auto_save_library()
 
     def _on_item_collapsed(self, item: QTreeWidgetItem) -> None:
+        if self._is_library_search_active():
+            return
         itype = item.data(0, Qt.ItemDataRole.UserRole)
         if itype == "folder":
             fpath = item.data(0, Qt.ItemDataRole.UserRole + 1)
@@ -1859,15 +1886,23 @@ class TilesetPaletteWidget(QWidget):
             for item in self.tree.selected_library_items()
         } | self._hidden_selection
         self._hidden_selection = set()
-        query = self.txt_library_search.text().strip().casefold()
+        raw_query = self.txt_library_search.text().strip()
+        query = raw_query.casefold()
+        filter_active = bool(query) or self._library_filter_mode != "all"
+
         matching_ids = {
             asset.id
             for asset in self.asset_manager.search_assets(
                 query=query, asset_type=AssetType.TILESET
             )
         }
+        total_tilesets = sum(
+            1 for a in self.asset_manager.assets.values() if a.asset_type == AssetType.TILESET
+        )
+        matched_count = 0
 
         def filter_item(item: QTreeWidgetItem) -> bool:
+            nonlocal matched_count
             item_type = item.data(0, Qt.ItemDataRole.UserRole)
             key = (item_type, item.data(0, Qt.ItemDataRole.UserRole + 1))
             if item_type == "tileset":
@@ -1877,6 +1912,8 @@ class TilesetPaletteWidget(QWidget):
                     visible = asset_id in self._favorite_asset_ids
                 elif visible and self._library_filter_mode == "recent":
                     visible = asset_id in self._recent_asset_ids
+                if visible:
+                    matched_count += 1
                 item.setHidden(not visible)
                 if key in selected:
                     if visible:
@@ -1887,7 +1924,7 @@ class TilesetPaletteWidget(QWidget):
             child_visible = False
             for child_index in range(item.childCount()):
                 child_visible = filter_item(item.child(child_index)) or child_visible
-            item.setHidden(bool(query) and not child_visible)
+            item.setHidden(filter_active and not child_visible)
             if key in selected:
                 if item.isHidden():
                     self._hidden_selection.add(key)
@@ -1904,8 +1941,35 @@ class TilesetPaletteWidget(QWidget):
         for index in range(self.tree.topLevelItemCount()):
             filter_item(self.tree.topLevelItem(index))
         self.tree.blockSignals(False)
+
         if self._library_view_mode == "grid":
             self._populate_grid_view()
+
+        if filter_active:
+            self.lbl_search_results.setText(
+                tr("palette.search_results_count", found=matched_count, total=total_tilesets)
+            )
+            self.lbl_search_results.setVisible(True)
+        else:
+            self.lbl_search_results.setVisible(False)
+
+        show_empty = filter_active and total_tilesets > 0 and matched_count == 0
+        self._library_showing_empty = show_empty
+        if show_empty:
+            if raw_query:
+                self.lbl_library_empty.setText(
+                    tr("palette.search_no_results", query=raw_query)
+                )
+            else:
+                self.lbl_library_empty.setText(tr("palette.filter_no_results"))
+            self.library_empty_widget.setVisible(True)
+            self.tree.setVisible(False)
+            self.grid_list.setVisible(False)
+        else:
+            self.library_empty_widget.setVisible(False)
+            is_grid = self._library_view_mode == "grid"
+            self.tree.setVisible(not is_grid)
+            self.grid_list.setVisible(is_grid)
 
     def _on_library_selection_changed(self) -> None:
         modifiers = QApplication.keyboardModifiers()
@@ -2014,7 +2078,12 @@ class TilesetPaletteWidget(QWidget):
         self._record_recent_asset(asset.id)
 
         if is_different_asset:
-            self.canvas.set_asset(asset)
+            prev_switching = self._switching_active_asset
+            self._switching_active_asset = True
+            try:
+                self.canvas.set_asset(asset)
+            finally:
+                self._switching_active_asset = prev_switching
             current = self.tree.currentItem()
             if not current or current.data(0, Qt.ItemDataRole.UserRole + 1) != asset.id:
                 self._select_tree_item_for_asset(asset.id)
@@ -2663,10 +2732,10 @@ class TilesetPaletteWidget(QWidget):
         self._render_thumb(asset, sub_tile)
 
     def _on_selection_changed(self, sub_tile: SelectedSubTile) -> None:
-        if self.selected_autotile_id:
+        if not self._switching_active_asset and self.selected_autotile_id:
             self.selected_autotile_id = None
-            for btn in self.autotile_buttons.values():
-                btn.setChecked(False)
+            if self.paths_panel is not None:
+                self.paths_panel.set_active_path(None)
         if self.canvas.current_asset:
             self._update_info_label(self.canvas.current_asset, sub_tile)
         self._update_export_zip_menu_state()
@@ -2854,67 +2923,19 @@ class TilesetPaletteWidget(QWidget):
             worker.deleteLater()
 
     # --------------------------------------------------------------------------
-    # RPG MAKER AUTOTILES PALETTE INTEGRATION
+    # RPG MAKER AUTOTILES INTEGRATION (DELEGATED TO INDEPENDENT PATHS PANEL)
     # --------------------------------------------------------------------------
     def refresh_autotiles(self) -> None:
-        """Repopulates the autotiles strip from AssetManager and AutoTileEngine."""
-        while self.autotiles_layout.count() > 1:
-            item = self.autotiles_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-        self.autotile_buttons.clear()
-
-        autotiles = {}
-        if hasattr(self.asset_manager, "rpg_autotiles"):
-            autotiles.update(self.asset_manager.rpg_autotiles)
-        if hasattr(self, "autotile_engine") and self.autotile_engine:
-            autotiles.update(getattr(self.autotile_engine, "rpg_autotiles", {}))
-
-        for at_id, at in autotiles.items():
-            if at.archived:
-                continue
-            btn = QToolButton(self.autotiles_content)
-            btn.setCheckable(True)
-            btn.setFixedSize(28, 28)
-            preview = at.get_preview_pixmap(24)
-            btn.setIcon(QIcon(preview))
-            btn.setIconSize(QSize(24, 24))
-            btn.setToolTip(
-                tr(
-                    "palette.autotile_tooltip",
-                    name=at.name,
-                    terrain=at.terrain_type,
-                    fmt=at.format.value,
-                )
-            )
-            btn.setStyleSheet("""
-                QToolButton {
-                    background: #27272a;
-                    border: 1px solid #3f3f46;
-                    border-radius: 4px;
-                }
-                QToolButton:hover {
-                    background: #3f3f46;
-                    border-color: #60a5fa;
-                }
-                QToolButton:checked {
-                    background: #1e3a8a;
-                    border: 2px solid #3b82f6;
-                }
-            """)
-            btn.clicked.connect(lambda checked, autotile=at: self._select_autotile(autotile))
-            self.autotiles_layout.insertWidget(self.autotiles_layout.count() - 1, btn)
-            self.autotile_buttons[at_id] = btn
-
-        if self.selected_autotile_id in self.autotile_buttons:
-            self.autotile_buttons[self.selected_autotile_id].setChecked(True)
+        """Refreshes the dedicated PathsPanel when attached."""
+        if self.paths_panel is not None and hasattr(self.paths_panel, "refresh"):
+            self.paths_panel.refresh()
 
     def _select_autotile(self, autotile: RPGAutotile) -> None:
         self.selected_autotile_id = autotile.id
         if self.asset_manager and hasattr(self.asset_manager, "register_rpg_autotile"):
             self.asset_manager.register_rpg_autotile(autotile)
-        for at_id, btn in self.autotile_buttons.items():
-            btn.setChecked(at_id == autotile.id)
+        if self.paths_panel is not None and hasattr(self.paths_panel, "set_active_path"):
+            self.paths_panel.set_active_path(autotile.id)
 
         selected = SelectedAutotile(autotile)
         self.asset_manager.selected_item = selected
@@ -3005,8 +3026,14 @@ class TilesetPaletteWidget(QWidget):
         self.btn_view_compact.setChecked(mode == "compact")
         self.btn_view_grid.setChecked(mode == "grid")
         is_grid = (mode == "grid")
-        self.tree.setVisible(not is_grid)
-        self.grid_list.setVisible(is_grid)
+        if self._library_showing_empty:
+            self.tree.setVisible(False)
+            self.grid_list.setVisible(False)
+            self.library_empty_widget.setVisible(True)
+        else:
+            self.tree.setVisible(not is_grid)
+            self.grid_list.setVisible(is_grid)
+            self.library_empty_widget.setVisible(False)
         self.slider_thumb_size.setVisible(is_grid)
         if mode == "compact":
             self.tree.setIconSize(QSize(14, 14))

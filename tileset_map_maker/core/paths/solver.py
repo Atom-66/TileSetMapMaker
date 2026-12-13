@@ -278,6 +278,10 @@ class PathSolver:
                         cell_slices[(fc, fr)] = source_rect_fn(
                             aid, chosen_v.source_col + dc, chosen_v.source_row + dr, ts
                         )
+                        if (chosen_v.edge_type == "prebuilt_47" and chosen_v.source_rect
+                                and chosen_v.source_rect[2:] == (autotile.tile_size, autotile.tile_height)):
+                            x, y, _, _ = cell_slices[(fc, fr)]
+                            cell_slices[(fc, fr)] = (x, y, autotile.tile_size, autotile.tile_height)
                         claimed.add((fc, fr))
                         placed_variants_by_cell[(fc, fr)] = chosen_v
 
@@ -302,6 +306,9 @@ class PathSolver:
                 continue
             mask = cls.compute_mask(c, r, is_path_cell)
             sx, sy, sw, sh = autotile.get_tile_slice_for_mask(mask, c, r)
+            if getattr(autotile, "originals_only", False):
+                # Preserve occupancy for future neighbor updates using the empty atlas slot.
+                sx, sy = 7 * sw, 5 * sh
             if sw <= 0 or sh <= 0 or sx < 0 or sy < 0:
                 continue
             placements.append(

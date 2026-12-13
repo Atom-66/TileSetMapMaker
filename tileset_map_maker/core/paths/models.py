@@ -117,6 +117,9 @@ class CustomPathVariant:
         edges: Optional[Dict[str, EdgeSignature]] = None,
         allow_connections: bool = True,
         alternatives: Optional[List[str]] = None,
+        locked: bool = False,
+        origin: str = "manual",
+        confidence: float = 1.0,
     ):
         self.id = variant_id or str(uuid.uuid4())
         self.mask = -1 if int(mask) < 0 else canonicalize_blob_mask(int(mask))
@@ -157,6 +160,9 @@ class CustomPathVariant:
         self.priority = int(priority)
         self.weight = max(0.01, float(weight))
         self.name = name or f"Wariant {self.width_tiles}x{self.height_tiles} (maska {self.mask})"
+        self.locked = bool(locked)
+        self.origin = str(origin or "manual")
+        self.confidence = max(0.0, min(1.0, float(confidence)))
 
     @property
     def is_multi_tile(self) -> bool:
@@ -182,6 +188,9 @@ class CustomPathVariant:
             edges={k: EdgeSignature.from_dict(e.to_dict()) for k, e in self.edges.items()},
             allow_connections=self.allow_connections,
             alternatives=list(self.alternatives),
+            locked=self.locked,
+            origin=self.origin,
+            confidence=self.confidence,
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -206,6 +215,9 @@ class CustomPathVariant:
             "priority": self.priority,
             "weight": self.weight,
             "name": self.name,
+            "locked": self.locked,
+            "origin": self.origin,
+            "confidence": self.confidence,
         }
 
     @classmethod
@@ -237,6 +249,9 @@ class CustomPathVariant:
             edges=edges,
             allow_connections=bool(data.get("allow_connections", True)),
             alternatives=data.get("alternatives"),
+            locked=bool(data.get("locked", False)),
+            origin=str(data.get("origin", "manual")),
+            confidence=float(data.get("confidence", 1.0)),
         )
         if data.get("compatible_masks"):
             v.compatible_masks = [int(m) for m in data["compatible_masks"]]

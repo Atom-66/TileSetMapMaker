@@ -6,6 +6,8 @@
 
 The interface combines ergonomic workflows inspired by professional creative tools (freely dockable panels, workspaces, custom themes, live accent picker, single adaptive top toolbar) while remaining an independent, purpose-built editor.
 
+It includes animated autotiles and stamped tiles with shared frame timing, Paths sandbox playback controls, project persistence, and GIF/APNG export.
+
 ## Quick Links
 
 - [Changelog](CHANGELOG.md) | [Lista zmian (PL)](CHANGELOG.pl.md)
@@ -59,6 +61,8 @@ QT_QPA_PLATFORM=offscreen python3 run_app.py --smoke-test
 - Paths Generator & Terrain Generator for rapid 2D level prototyping.
 - Interactive Minimap, Properties inspector with collapsible sections, and Operation History panel.
 - Automatic session backup and crash recovery.
+
+Select a tile or a region in **Paths Generator**. **Automatic** uses recognized original variants first and can synthesize missing connections. **Prebuilt Tiles** keeps missing connections empty for manual assignment. **Texture Synthesis** builds variants from the selection. For a known RPG Maker VX 2×3 source, choose its dedicated mode.
 
 ### Tileset Preview, Library & Stamps
 - Dedicated **Tileset Preview** canvas with zoom, 1:1 / Fit-to-View, grid overlay, sub-tile selection, and right-click **Create Stamp from Selection**.

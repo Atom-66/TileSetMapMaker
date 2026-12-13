@@ -77,5 +77,9 @@ class DragSafetyManager(QObject):
             if key_event is not None and key_event.key() == Qt.Key.Key_Escape:
                 self.cancel_all("escape")
         elif event_type in (QEvent.Type.WindowDeactivate,):
-            self.cancel_all("window inactive")
+            # Only cancel if focus left our application entirely — switching
+            # between MainWindow and a floating QDockWidget on another monitor
+            # must not break active interactions or mouse state.
+            if self.app.activeWindow() is None:
+                self.cancel_all("window inactive")
         return False

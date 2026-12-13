@@ -132,6 +132,7 @@ class MapItem:
         property_types: Optional[Dict[str, str]] = None,
         interaction_label: str = "",
         interaction_radius: float = 0.0,
+        animation: Optional[Any] = None,
     ):
         self.id = item_id or str(uuid.uuid4())
         self.asset_id = asset_id
@@ -164,6 +165,7 @@ class MapItem:
         self.property_types = dict(property_types or {})
         self.interaction_label = interaction_label
         self.interaction_radius = max(0.0, float(interaction_radius))
+        self.animation = copy.deepcopy(animation) if isinstance(animation, (dict, list)) else animation
 
     def get_pixel_pos(self, tile_size: int) -> Tuple[float, float]:
         """Returns pixel (x, y) accounting for free_x/y or grid alignment."""
@@ -204,6 +206,7 @@ class MapItem:
             property_types=copy.deepcopy(self.property_types),
             interaction_label=self.interaction_label,
             interaction_radius=self.interaction_radius,
+            animation=copy.deepcopy(self.animation),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -239,6 +242,7 @@ class MapItem:
             "property_types": self.property_types,
             "interaction_label": self.interaction_label,
             "interaction_radius": self.interaction_radius,
+            "animation": self.animation.to_dict() if hasattr(self.animation, "to_dict") else copy.deepcopy(self.animation),
         }
 
     @classmethod
@@ -275,6 +279,7 @@ class MapItem:
             property_types=data.get("property_types", {}),
             interaction_label=data.get("interaction_label", ""),
             interaction_radius=data.get("interaction_radius", 0.0),
+            animation=data.get("animation"),
         )
 
 

@@ -379,6 +379,8 @@ class StampEditorDialog(QDialog):
     ):
         super().__init__(parent)
         self.setWindowTitle(tr("stamp.dialog.edit_title", name=preset.name))
+        from ..dock_manager import configure_resizable_dialog
+        configure_resizable_dialog(self)
         self.resize(680, 480)
         self.stamp_manager = stamp_manager
         self.asset_manager = asset_manager

@@ -2,13 +2,14 @@
 # Copyright (C) 2026 Atom-66
 import logging
 from typing import Optional, Set, Tuple, Any
-from PyQt6.QtCore import Qt, QRect, pyqtSignal
+from PyQt6.QtCore import Qt, QRect, QPoint, pyqtSignal
 from PyQt6.QtWidgets import QWidget
 from PyQt6.QtGui import QPainter, QColor, QFont, QPen
 
 from ...core.autotile_engine import AutoTileEngine
 from ...core.asset_manager import AssetManager
 from ...core.localization import tr
+from ...core.animation import AnimationScheduler
 
 logger = logging.getLogger("AutoTileSandbox")
 
@@ -16,10 +17,11 @@ logger = logging.getLogger("AutoTileSandbox")
 class AutoTileSandboxWidget(QWidget):
     """
     Real-time interactive Path sandbox testing canvas.
-    Renders live path connectivity using the Wang 47-blob RPG Maker Autotile algorithm.
-    Allows freehand drawing, erasing, testing turns, T-junctions, crosses, and dead-ends.
+    Renders live path connectivity using the Wang 47-blob RPG Maker Autotile algorithm
+    with sharp pixel-art scaling, proper aspect ratio, zoom, pan, fit, center, and grid toggle.
     """
     coverage_changed = pyqtSignal()
+    zoom_changed = pyqtSignal(float)
 
     def __init__(
         self,
@@ -40,18 +42,85 @@ class AutoTileSandboxWidget(QWidget):
 
         self.active_cells: Set[Tuple[int, int]] = set()
         self.active_rpg_autotile: Optional[Any] = None
-        self.tool_mode: str = "brush"  # "brush" or "eraser"
+        self.tool_mode: str = "brush"  # "brush", "eraser", or "pan"
+        self.show_grid: bool = True
+        self.zoom_factor: float = 1.0  # 1.0 = auto-fit scale; >1 zooms in, <1 zooms out
+        self.pan_x: float = 0.0
+        self.pan_y: float = 0.0
+        self._hover_cell: Optional[Tuple[int, int]] = None
         self._is_mouse_down: bool = False
+        self._is_panning: bool = False
+        self._pan_last_pos: Optional[QPoint] = None
         self._mouse_button: Optional[Qt.MouseButton] = None
+        self.animation_scheduler = AnimationScheduler(self)
+        self.animation_scheduler.tick.connect(self.update)
 
         self.setMouseTracking(True)
-        self.setMinimumSize(self.cols * self.tile_size, self.rows * self.tile_size)
-        self.setStyleSheet("background-color: #121214; border: 1px solid #27272a; border-radius: 6px;")
-
+        self.setMinimumSize(240, 180)
         self.load_sample_curve()
 
     def set_active_rpg_autotile(self, autotile: Optional[Any]) -> None:
         self.active_rpg_autotile = autotile
+        self.update()
+
+    def play_animation(self) -> None:
+        self.animation_scheduler.play()
+
+    def pause_animation(self) -> None:
+        self.animation_scheduler.pause()
+
+    def stop_animation(self) -> None:
+        self.animation_scheduler.stop()
+
+    def previous_animation_frame(self, frame_count: int = 1) -> None:
+        frame_count = max(1, int(frame_count))
+        current = int(self.animation_scheduler._preview_frame or 0)
+        self.animation_scheduler.set_preview_frame((current - 1) % frame_count)
+
+    def next_animation_frame(self, frame_count: int = 1) -> None:
+        frame_count = max(1, int(frame_count))
+        current = int(self.animation_scheduler._preview_frame or 0)
+        self.animation_scheduler.set_preview_frame((current + 1) % frame_count)
+
+    def set_preview_animation_frame(self, frame_index: int) -> None:
+        self.animation_scheduler.set_preview_frame(max(0, int(frame_index)))
+
+    def set_tool_mode(self, mode: str) -> None:
+        if mode in ("brush", "eraser", "pan"):
+            self.tool_mode = mode
+            if mode == "pan":
+                self.setCursor(Qt.CursorShape.OpenHandCursor)
+            else:
+                self.setCursor(Qt.CursorShape.CrossCursor)
+            self.update()
+
+    def set_show_grid(self, visible: bool) -> None:
+        self.show_grid = bool(visible)
+        self.update()
+
+    def set_zoom(self, factor: float) -> None:
+        clamped = max(0.5, min(4.0, float(factor)))
+        if abs(clamped - self.zoom_factor) > 1e-4:
+            self.zoom_factor = clamped
+            self.zoom_changed.emit(self.zoom_factor)
+            self.update()
+
+    def zoom_in(self) -> None:
+        self.set_zoom(self.zoom_factor * 1.25)
+
+    def zoom_out(self) -> None:
+        self.set_zoom(self.zoom_factor / 1.25)
+
+    def fit_to_view(self) -> None:
+        self.zoom_factor = 1.0
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+        self.zoom_changed.emit(self.zoom_factor)
+        self.update()
+
+    def center_view(self) -> None:
+        self.pan_x = 0.0
+        self.pan_y = 0.0
         self.update()
 
     @property
@@ -80,14 +149,70 @@ class AutoTileSandboxWidget(QWidget):
         self.update()
         self.coverage_changed.emit()
 
+    def _tile_aspect_dims(self) -> Tuple[int, int]:
+        if self.active_rpg_autotile is not None:
+            tw = max(8, int(getattr(self.active_rpg_autotile, "tile_size", self.tile_size) or self.tile_size))
+            th = max(8, int(getattr(self.active_rpg_autotile, "tile_height", tw) or tw))
+            return tw, th
+        return self.tile_size, self.tile_size
+
+    def _effective_cell_size(self) -> Tuple[int, int]:
+        """Computes sharp pixel-art cell (w, h) preserving tile aspect ratio and zoom."""
+        if self.cols <= 0 or self.rows <= 0:
+            return self.tile_size, self.tile_size
+        tw, th = self._tile_aspect_dims()
+        pad = 16
+        avail_w = max(self.cols * 16, self.width() - pad)
+        avail_h = max(self.rows * 16, self.height() - pad)
+        base_scale = min(avail_w / float(self.cols * tw), avail_h / float(self.rows * th))
+        scale = max(0.25, base_scale * self.zoom_factor)
+        cw = max(12, int(round(tw * scale)))
+        ch = max(12, int(round(th * scale)))
+        return cw, ch
+
+    def _effective_tile_size(self) -> int:
+        """Backward-compatible scalar cell size helper."""
+        cw, ch = self._effective_cell_size()
+        return min(cw, ch)
+
+    def _grid_origin(self, cw: int, ch: int) -> Tuple[int, int]:
+        grid_w = self.cols * cw
+        grid_h = self.rows * ch
+        ox = int(round((self.width() - grid_w) * 0.5 + self.pan_x))
+        oy = int(round((self.height() - grid_h) * 0.5 + self.pan_y))
+        return ox, oy
+
     def _cell_at(self, pos) -> Optional[Tuple[int, int]]:
-        c = pos.x() // self.tile_size
-        r = pos.y() // self.tile_size
+        cw, ch = self._effective_cell_size()
+        ox, oy = self._grid_origin(cw, ch)
+        dx = pos.x() - ox
+        dy = pos.y() - oy
+        if dx < 0 or dy < 0:
+            return None
+        c = dx // cw
+        r = dy // ch
         if 0 <= c < self.cols and 0 <= r < self.rows:
-            return (c, r)
+            return (int(c), int(r))
         return None
 
+    def wheelEvent(self, event) -> None:
+        delta = event.angleDelta().y()
+        if delta > 0:
+            self.zoom_in()
+        elif delta < 0:
+            self.zoom_out()
+        event.accept()
+
     def mousePressEvent(self, event) -> None:
+        if (
+            event.button() == Qt.MouseButton.MiddleButton
+            or (event.button() == Qt.MouseButton.LeftButton and self.tool_mode == "pan")
+        ):
+            self._is_panning = True
+            self._pan_last_pos = event.pos()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+
         cell = self._cell_at(event.pos())
         if not cell:
             return
@@ -103,10 +228,20 @@ class AutoTileSandboxWidget(QWidget):
         self.coverage_changed.emit()
 
     def mouseMoveEvent(self, event) -> None:
-        if not self._is_mouse_down:
+        if self._is_panning and self._pan_last_pos is not None:
+            delta = event.pos() - self._pan_last_pos
+            self._pan_last_pos = event.pos()
+            self.pan_x += delta.x()
+            self.pan_y += delta.y()
+            self.update()
             return
+
         cell = self._cell_at(event.pos())
-        if not cell:
+        if cell != self._hover_cell:
+            self._hover_cell = cell
+            self.update()
+
+        if not self._is_mouse_down or not cell:
             return
 
         if self._mouse_button == Qt.MouseButton.RightButton or self.tool_mode == "eraser":
@@ -121,8 +256,22 @@ class AutoTileSandboxWidget(QWidget):
                 self.coverage_changed.emit()
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._is_panning:
+            self._is_panning = False
+            self._pan_last_pos = None
+            self.setCursor(
+                Qt.CursorShape.OpenHandCursor
+                if self.tool_mode == "pan"
+                else Qt.CursorShape.CrossCursor
+            )
+            return
         self._is_mouse_down = False
         self._mouse_button = None
+
+    def leaveEvent(self, event) -> None:
+        if self._hover_cell is not None:
+            self._hover_cell = None
+            self.update()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -132,20 +281,58 @@ class AutoTileSandboxWidget(QWidget):
         """Compatibility method for tests checking widget render."""
         self._draw_canvas(painter)
 
+    def _theme_colors(self) -> Tuple[QColor, QColor, QColor, QColor, QColor]:
+        try:
+            from ..theme_manager import get_theme_manager
+            colors = get_theme_manager().current_theme.colors
+            bg = QColor(colors.get("workspace_bg", "#18181b"))
+            grid_c = QColor(colors.get("border", "#27272a"))
+            grid_c.setAlpha(110)
+            accent = QColor(colors.get("accent", "#3b82f6"))
+            muted = QColor(colors.get("text_muted", "#71717a"))
+            border_c = QColor(colors.get("border", "#27272a"))
+            return bg, grid_c, accent, muted, border_c
+        except Exception:
+            pal = self.palette()
+            return (
+                pal.window().color().darker(115),
+                pal.mid().color(),
+                pal.highlight().color(),
+                pal.placeholderText().color(),
+                pal.mid().color(),
+            )
+
     def _draw_canvas(self, painter: QPainter) -> None:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         w = self.width()
         h = self.height()
-        painter.fillRect(0, 0, w, h, QColor("#121214"))
+        bg, grid_c, accent, muted, border_c = self._theme_colors()
+        painter.fillRect(0, 0, w, h, bg)
 
-        ts = self.tile_size
+        cw, ch = self._effective_cell_size()
+        ox, oy = self._grid_origin(cw, ch)
+        grid_w = self.cols * cw
+        grid_h = self.rows * ch
+        grid_rect = QRect(ox, oy, grid_w, grid_h)
+
+        # Subtle checkerboard / viewport boundary
+        board_bg = bg.darker(108) if bg.lightness() > 128 else bg.lighter(108)
+        painter.fillRect(grid_rect, board_bg)
 
         # Grid lines
-        grid_pen = QPen(QColor("#222226"), 1, Qt.PenStyle.SolidLine)
-        painter.setPen(grid_pen)
-        for c in range(self.cols + 1):
-            painter.drawLine(c * ts, 0, c * ts, self.rows * ts)
-        for r in range(self.rows + 1):
-            painter.drawLine(0, r * ts, self.cols * ts, r * ts)
+        if self.show_grid:
+            grid_pen = QPen(grid_c, 1, Qt.PenStyle.SolidLine)
+            painter.setPen(grid_pen)
+            for c in range(self.cols + 1):
+                x = ox + c * cw
+                painter.drawLine(x, oy, x, oy + grid_h)
+            for r in range(self.rows + 1):
+                y = oy + r * ch
+                painter.drawLine(ox, y, ox + grid_w, y)
+        else:
+            painter.setPen(QPen(border_c, 1))
+            painter.drawRect(grid_rect)
 
         # Draw path tiles via RPG autotile engine (supports custom WxH variants & multi-cell compositions!)
         if self.active_rpg_autotile:
@@ -158,7 +345,7 @@ class AutoTileSandboxWidget(QWidget):
             )
             atlas_pm = self.active_rpg_autotile.atlas_pixmap
             for (c, r), tile_info in evaluated_rpg.items():
-                rect = QRect(c * ts, r * ts, ts, ts)
+                rect = QRect(ox + c * cw, oy + r * ch, cw, ch)
                 aid, sx, sy, sw, sh = tile_info
                 src_pm = atlas_pm
                 if (
@@ -172,23 +359,36 @@ class AutoTileSandboxWidget(QWidget):
                 if src_pm and not src_pm.isNull():
                     painter.drawPixmap(rect, src_pm, QRect(sx, sy, sw, sh))
                 else:
-                    painter.fillRect(rect, QColor("#2563eb"))
+                    painter.fillRect(rect, accent)
         else:
-            painter.setPen(QColor("#71717a"))
+            painter.setPen(muted)
             painter.setFont(QFont("Sans-Serif", 9))
             painter.drawText(
-                QRect(0, 0, self.cols * ts, self.rows * ts),
+                grid_rect,
                 Qt.AlignmentFlag.AlignCenter,
                 tr("path_gen.sandbox_select_prompt"),
             )
 
+        # Hover cursor cell highlight
+        if self._hover_cell is not None and self.tool_mode != "pan":
+            hc, hr = self._hover_cell
+            hrect = QRect(ox + hc * cw, oy + hr * ch, cw, ch)
+            hcol = QColor(accent)
+            hcol.setAlpha(45)
+            painter.fillRect(hrect, hcol)
+            painter.setPen(QPen(accent, 1))
+            painter.drawRect(hrect.adjusted(0, 0, -1, -1))
+
         # Help hint when empty
-        if not self.active_cells:
-            painter.setPen(QColor("#52525b"))
-            font = QFont("Sans-Serif", 8)
-            painter.setFont(font)
+        if not self.active_cells and self.active_rpg_autotile:
+            painter.setPen(muted)
+            painter.setFont(QFont("Sans-Serif", 9))
             painter.drawText(
-                QRect(0, 0, self.cols * ts, self.rows * ts),
+                grid_rect,
                 Qt.AlignmentFlag.AlignCenter,
                 tr("path_gen.sandbox_draw_prompt"),
             )
+
+        # Outer border
+        painter.setPen(QPen(border_c, 1))
+        painter.drawRect(0, 0, w - 1, h - 1)

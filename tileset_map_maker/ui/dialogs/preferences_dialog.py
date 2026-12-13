@@ -105,6 +105,8 @@ class PreferencesDialog(QDialog):
     def __init__(self, parent: Optional[QWidget] = None, config_manager: Optional[ConfigManager] = None):
         super().__init__(parent)
         self.setWindowTitle(tr("settings.title"))
+        from ..dock_manager import configure_resizable_dialog
+        configure_resizable_dialog(self)
         default_h = 680
         screen = QApplication.primaryScreen()
         if screen is not None:

@@ -50,6 +50,7 @@ from .properties_panel import PropertiesPanel
 from .history_panel import HistoryPanel
 from .layer_panel import LayerPanel
 from .stamps_panel import StampsLibraryPanel
+from .paths_panel import PathsPanel
 from .dialogs.stamp_dialogs import LayerMappingDialog, SaveStampDialog
 from .tool_panel import ToolPanel, CompactToolDockTitleBar
 from .brush_options_bar import BrushOptionsBar
@@ -58,6 +59,7 @@ from .widgets.switch_toggle import SwitchToggle
 from .toolbar_manager import ToolbarManager, CustomizableToolBar, ToolbarEditModeBanner
 from .minimap_widget import MinimapWidget
 from .dialogs import MapSettingsDialog, ExportDialog, ShortcutsDialog, PreferencesDialog
+from .dock_manager import DockManager
 from .drag_safety import DragSafetyManager
 from .dialogs.path_generator_dialog import PathGeneratorDialog
 from .dialogs.tileset_import_dialog import TilesetImportDialog
@@ -67,7 +69,7 @@ from .theme_manager import get_theme_manager
 from ..core.localization import init_localization, tr, retranslate_application
 
 
-LAYOUT_VERSION = 4
+LAYOUT_VERSION = 5
 
 
 def _scrollable_dock_content(widget: QWidget) -> QScrollArea:
@@ -81,8 +83,13 @@ def _scrollable_dock_content(widget: QWidget) -> QScrollArea:
 class MainWindow(QMainWindow):
     """Main window for TileSet Map Maker desktop application (Etap 2 Advanced)."""
 
-    def __init__(self, config_manager: Optional[ConfigManager] = None):
+    def __init__(
+        self,
+        config_manager: Optional[ConfigManager] = None,
+        settings: Optional[QSettings] = None,
+    ):
         super().__init__()
+        self._app_settings = settings or QSettings("TileSetMapMaker", "TileSetMapMaker")
         self.drag_safety = DragSafetyManager(QApplication.instance())
         self.diagnostics = DiagnosticService()
         self.config_manager = config_manager or ConfigManager()
@@ -107,7 +114,7 @@ class MainWindow(QMainWindow):
         self.stamp_manager = StampManager()
         self.autotile_engine = AutoTileEngine(asset_manager=self.asset_manager)
         self.terrain_generator = TerrainGenerator()
-        shortcut_settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        shortcut_settings = self._app_settings
         self.shortcut_manager = ShortcutManager(shortcut_settings)
         self.profile_service = InterfaceProfileService(shortcut_settings)
         self.autosave_manager = AutosaveManager(self.project, self.asset_manager, parent=self)
@@ -258,13 +265,35 @@ class MainWindow(QMainWindow):
         self.stamps_dock.setWidget(_scrollable_dock_content(self.stamps_panel))
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.stamps_dock)
 
-        # Place ToolDock side-by-side on left of preview, split preview/library vertically, tabify Stamps with Library
-        self.splitDockWidget(self.tool_dock, self.tileset_preview_dock, Qt.Orientation.Horizontal)
-        self.splitDockWidget(self.tileset_preview_dock, self.tileset_library_dock, Qt.Orientation.Vertical)
-        self.tabifyDockWidget(self.tileset_library_dock, self.stamps_dock)
-        self.tileset_library_dock.raise_()
-        self.resizeDocks([self.tool_dock], [44], Qt.Orientation.Horizontal)
-        self.resizeDocks([self.tileset_preview_dock], [260], Qt.Orientation.Horizontal)
+        # 4c. Independent Paths Library Dock (tabbed alongside Tileset Library & Stamps by default)
+        self.paths_dock = QDockWidget(tr("dock.paths"), self)
+        self.paths_dock.setObjectName("PathsDock")
+        self.paths_dock.setFeatures(dock_features)
+        self.paths_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
+        self.paths_panel = PathsPanel(
+            self.autotile_engine,
+            self.asset_manager,
+            get_current_tileset_id=lambda: (
+                self.tileset_palette.canvas.current_asset.id
+                if hasattr(self, "tileset_palette") and self.tileset_palette.canvas.current_asset
+                else None
+            ),
+            parent=self.paths_dock,
+        )
+        self.tileset_palette.paths_panel = self.paths_panel
+        self.paths_panel.path_activated.connect(self._on_path_activated_from_panel)
+        self.paths_panel.create_path_requested.connect(self.open_path_generator_dialog)
+        self.paths_panel.edit_path_requested.connect(
+            lambda at_id: self.open_path_generator_dialog(edit_autotile_id=at_id)
+        )
+        self.paths_panel.show_source_tileset_requested.connect(self._show_source_tileset_in_library)
+        self.paths_panel.paths_modified.connect(
+            lambda: self.config_manager.save_autotile_rules(self.autotile_engine)
+            if hasattr(self, "config_manager")
+            else None
+        )
+        self.paths_dock.setWidget(_scrollable_dock_content(self.paths_panel))
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.paths_dock)
 
         # Wire StampTool multi-layer mapping resolver & Tileset Preview -> Create Stamp
         stamp_tool = self.tool_panel.get_tool("stamp")
@@ -313,11 +342,23 @@ class MainWindow(QMainWindow):
         self.minimap_dock.setWidget(self.minimap_widget)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.minimap_dock)
 
-        self.splitDockWidget(self.minimap_dock, self.layer_dock, Qt.Orientation.Vertical)
-        self.splitDockWidget(self.layer_dock, self.properties_dock, Qt.Orientation.Vertical)
-        self.tabifyDockWidget(self.properties_dock, self.history_dock)
-        self.properties_dock.raise_()
-        self.layer_dock.raise_()
+        # Unified multi-monitor DockManager for all dockable panels
+        self.dock_manager = DockManager(self)
+        for _dock in (
+            self.tool_dock,
+            self.tileset_preview_dock,
+            self.tileset_library_dock,
+            self.stamps_dock,
+            self.paths_dock,
+            self.layer_dock,
+            self.properties_dock,
+            self.history_dock,
+            self.minimap_dock,
+        ):
+            self.dock_manager.register_dock(_dock)
+
+        # Apply the single canonical default single-window dock layout
+        self._reset_dock_layout(fit_canvas=False)
 
         # Top Menu Bar & Toolbar (menubar creates shared QActions registered into MainToolBar)
         self._init_toolbar()
@@ -694,6 +735,20 @@ class MainWindow(QMainWindow):
         self.act_grid.triggered.connect(lambda: self.canvas.toggle_grid(self.act_grid.isChecked()))
         self.addAction(self.act_grid)
 
+        self.act_animation_preview = QAction(
+            IconFactory.get_icon("play", 20),
+            tr("editor.animation_preview"),
+            self,
+        )
+        self.act_animation_preview.setCheckable(True)
+        self.act_animation_preview.setChecked(True)
+        self.act_animation_preview.triggered.connect(
+            lambda: self.canvas.toggle_animation_preview(
+                self.act_animation_preview.isChecked()
+            )
+        )
+        self.addAction(self.act_animation_preview)
+
         self.act_fit = QAction(IconFactory.get_icon("fit", 20), tr("action.fit"), self)
         self.act_fit.setShortcut("Ctrl+F")
         self.act_fit.setToolTip(tr("tooltip.fit"))
@@ -952,11 +1007,32 @@ class MainWindow(QMainWindow):
         self.menu_docks.addAction(self.tileset_preview_dock.toggleViewAction())
         self.menu_docks.addAction(self.tileset_library_dock.toggleViewAction())
         self.menu_docks.addAction(self.stamps_dock.toggleViewAction())
+        self.menu_docks.addAction(self.paths_dock.toggleViewAction())
         self.menu_docks.addAction(self.layer_dock.toggleViewAction())
         self.menu_docks.addAction(self.properties_dock.toggleViewAction())
         self.menu_docks.addAction(self.history_dock.toggleViewAction())
         self.menu_docks.addAction(self.minimap_dock.toggleViewAction())
         self.menu_docks.addAction(self.tool_dock.toggleViewAction())
+        self.menu_docks.addSeparator()
+
+        self.act_bring_panels_back = QAction(
+            IconFactory.get_icon("fit", 16), tr("action.bring_panels_back"), self
+        )
+        self.act_bring_panels_back.setToolTip(tr("tooltip.bring_panels_back"))
+        self.act_bring_panels_back.triggered.connect(self._bring_all_panels_back)
+        self.menu_docks.addAction(self.act_bring_panels_back)
+
+        self.act_dock_all_panels = QAction(
+            IconFactory.get_icon("layout", 16), tr("action.dock_all_panels"), self
+        )
+        self.act_dock_all_panels.setToolTip(tr("tooltip.dock_all_panels"))
+        self.act_dock_all_panels.triggered.connect(self._dock_all_panels)
+        self.menu_docks.addAction(self.act_dock_all_panels)
+
+        # Also expose panel recovery actions directly in View -> Layout
+        self.menu_layout.addSeparator()
+        self.menu_layout.addAction(self.act_bring_panels_back)
+        self.menu_layout.addAction(self.act_dock_all_panels)
 
         # Direct shortcuts for toggling individual docks in main View menu
         menu_view.addAction(self.tileset_preview_dock.toggleViewAction())
@@ -1014,6 +1090,7 @@ class MainWindow(QMainWindow):
         self.act_toolbar_show_all.triggered.connect(lambda: self.toolbar_manager.show_all_items())
         menu_view.addAction(self.act_toolbar_show_all)
         menu_view.addAction(self.act_grid)
+        menu_view.addAction(self.act_animation_preview)
         self.act_hud = QAction(IconFactory.get_icon("hud", 16), tr("action.hud"), self)
         self.act_hud.setCheckable(True)
         self.act_hud.setChecked(self.canvas.show_hud)
@@ -1471,6 +1548,8 @@ class MainWindow(QMainWindow):
             ("act_tileset_import_folder", "action.tileset_import_folder"),
             ("act_tileset_new_folder", "action.tileset_new_folder"),
             ("act_tileset_export_zip", "action.tileset_export_zip"),
+            ("act_bring_panels_back", "action.bring_panels_back"),
+            ("act_dock_all_panels", "action.dock_all_panels"),
             ("act_about", "action.about"),
         ]
         for attr, key in action_keys:
@@ -1490,6 +1569,8 @@ class MainWindow(QMainWindow):
             ("act_customize_toolbar", "tooltip.customize_toolbar"),
             ("act_toolbar_visibility", "tooltip.toolbar_visibility"),
             ("act_toolbar_show_all", "tooltip.toolbar_show_all"),
+            ("act_bring_panels_back", "tooltip.bring_panels_back"),
+            ("act_dock_all_panels", "tooltip.dock_all_panels"),
         ]
         for attr, key in tooltip_keys:
             action = getattr(self, attr, None)
@@ -1507,6 +1588,7 @@ class MainWindow(QMainWindow):
             ("tileset_preview_dock", "dock.tileset_preview"),
             ("tileset_library_dock", "dock.tileset_library"),
             ("stamps_dock", "dock.stamps"),
+            ("paths_dock", "dock.paths"),
             ("layer_dock", "dock.layers"),
             ("properties_dock", "dock.properties"),
             ("history_dock", "dock.history"),
@@ -1919,11 +2001,39 @@ class MainWindow(QMainWindow):
                 tr("dialog.stamp.no_selection"),
             )
 
-    def open_path_generator_dialog(self) -> None:
+    def _on_path_activated_from_panel(self, autotile: Any) -> None:
+        """Activates painting with the selected path preset from PathsPanel."""
+        if hasattr(self, "tileset_palette") and self.tileset_palette:
+            self.tileset_palette._select_autotile(autotile)
+        if hasattr(self, "tool_panel") and self.tool_panel:
+            self.tool_panel.select_tool_by_key("brush")
+
+    def _show_source_tileset_in_library(self, asset_id: str) -> None:
+        """Reveals and selects the source tileset in Tileset Library and Tileset Preview."""
+        asset = self.asset_manager.get_asset(asset_id)
+        if asset is None or not hasattr(self, "tileset_palette"):
+            return
+        self.tileset_library_dock.show()
+        self.tileset_library_dock.raise_()
+        self.tileset_preview_dock.show()
+        self.tileset_preview_dock.raise_()
+        self.tileset_palette._switching_active_asset = True
+        try:
+            self.tileset_palette.set_active_asset(asset)
+        finally:
+            self.tileset_palette._switching_active_asset = False
+
+    def open_path_generator_dialog(self, edit_autotile_id: Optional[str] = None) -> None:
         initial_asset_id = None
         initial_col = 0
         initial_row = 0
-        if hasattr(self, "tileset_palette") and self.tileset_palette:
+        if edit_autotile_id and hasattr(self, "autotile_engine"):
+            existing = self.autotile_engine.get_rpg_autotile(edit_autotile_id)
+            if existing is not None:
+                initial_asset_id = existing.source_asset_id
+                initial_col = existing.source_col
+                initial_row = existing.source_row
+        if initial_asset_id is None and hasattr(self, "tileset_palette") and self.tileset_palette:
             if hasattr(self.tileset_palette, "canvas") and self.tileset_palette.canvas.current_asset:
                 initial_asset_id = self.tileset_palette.canvas.current_asset.id
                 initial_col = getattr(self.tileset_palette.canvas, "sel_start_col", 0)
@@ -1936,14 +2046,18 @@ class MainWindow(QMainWindow):
             initial_asset_id=initial_asset_id,
             initial_col=initial_col,
             initial_row=initial_row,
+            edit_autotile_id=edit_autotile_id,
         )
         if dlg.exec():
+            if hasattr(self, "paths_panel") and self.paths_panel:
+                self.paths_panel.refresh()
             if hasattr(self, "tileset_palette") and self.tileset_palette:
                 self.tileset_palette.refresh_autotiles()
-                active_at = self.autotile_engine.get_active_rpg_autotile()
-                if active_at:
-                    self.tileset_palette._select_autotile(active_at)
-            if hasattr(self, "tool_panel") and self.tool_panel:
+                if getattr(dlg, "activate_paint_on_accept", True):
+                    active_at = self.autotile_engine.get_active_rpg_autotile()
+                    if active_at:
+                        self.tileset_palette._select_autotile(active_at)
+            if getattr(dlg, "activate_paint_on_accept", True) and hasattr(self, "tool_panel") and self.tool_panel:
                 self.tool_panel.select_tool_by_key("brush")
             if hasattr(self, "brush_options") and hasattr(self.brush_options, "refresh_rulesets"):
                 self.brush_options.refresh_rulesets()
@@ -2386,6 +2500,8 @@ class MainWindow(QMainWindow):
                 QByteArray.fromBase64(data.get("state", "").encode("ascii")),
                 LAYOUT_VERSION,
             )
+            if hasattr(self, "dock_manager"):
+                self.dock_manager.ensure_all_floating_docks_visible()
             toolbar_layout = data.get("toolbar_layout")
             if toolbar_layout:
                 self.toolbar_manager.apply_layout(toolbar_layout)
@@ -2413,14 +2529,34 @@ class MainWindow(QMainWindow):
             "onboarding_completed", True
         )
 
-    def _reset_dock_layout(self) -> None:
-        """Restores the standard professional Photoshop/Tiled layout."""
-        # Ensure all docks are unfloated and visible
+    def _bring_all_panels_back(self) -> None:
+        """Recovers any off-screen or buried floating panels onto available monitors."""
+        if hasattr(self, "dock_manager"):
+            self.dock_manager.bring_all_panels_back()
+            if hasattr(self, "status_bar"):
+                self.status_bar.showMessage(tr("status.panels_recovered"), 3000)
+
+    def _dock_all_panels(self) -> None:
+        """Re-docks all floating panels back into the main window."""
+        if hasattr(self, "dock_manager"):
+            self.dock_manager.dock_all_panels()
+            QTimer.singleShot(0, self._snap_tool_dock_compact_size)
+            QTimer.singleShot(0, self._polish_dock_tab_bars)
+            if hasattr(self, "status_bar"):
+                self.status_bar.showMessage(tr("status.panels_docked"), 3000)
+
+    def _reset_dock_layout(self, fit_canvas: bool = True) -> None:
+        """
+        Single source of truth for the default single-window Photoshop/Tiled
+        workspace layout. All 9 standard panels are docked inside MainWindow
+        with zero floating windows.
+        """
         all_docks = [
             self.tool_dock,
             self.tileset_preview_dock,
             self.tileset_library_dock,
             self.stamps_dock,
+            self.paths_dock,
             self.layer_dock,
             self.properties_dock,
             self.history_dock,
@@ -2430,14 +2566,19 @@ class MainWindow(QMainWindow):
             dock.setFloating(False)
             dock.show()
 
-        # Left side: Tools, Tileset Preview & Library (with Stamps tabbed alongside Library)
+        if hasattr(self, "dock_manager"):
+            self.dock_manager.clear_floating_history()
+
+        # Left side: Tools, Tileset Preview & Library (with Stamps & Paths tabbed alongside Library)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tool_dock)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tileset_preview_dock)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tileset_library_dock)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.stamps_dock)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.paths_dock)
         self.splitDockWidget(self.tool_dock, self.tileset_preview_dock, Qt.Orientation.Horizontal)
         self.splitDockWidget(self.tileset_preview_dock, self.tileset_library_dock, Qt.Orientation.Vertical)
         self.tabifyDockWidget(self.tileset_library_dock, self.stamps_dock)
+        self.tabifyDockWidget(self.stamps_dock, self.paths_dock)
         self.tileset_library_dock.raise_()
 
         # Right side: Minimap (top), Layers (middle - always accessible), Properties & History (bottom tabbed)
@@ -2452,6 +2593,21 @@ class MainWindow(QMainWindow):
         self.properties_dock.raise_()
         self.layer_dock.raise_()
 
+        # Unified multi-monitor DockManager for all dockable panels
+        self.dock_manager = DockManager(self)
+        for _dock in (
+            self.tool_dock,
+            self.tileset_preview_dock,
+            self.tileset_library_dock,
+            self.stamps_dock,
+            self.paths_dock,
+            self.layer_dock,
+            self.properties_dock,
+            self.history_dock,
+            self.minimap_dock,
+        ):
+            self.dock_manager.register_dock(_dock)
+
         # Proportions
         self.resizeDocks([self.tileset_preview_dock], [270], Qt.Orientation.Horizontal)
         self.resizeDocks([self.layer_dock], [250], Qt.Orientation.Horizontal)
@@ -2464,9 +2620,12 @@ class MainWindow(QMainWindow):
 
         if hasattr(self, "tileset_palette"):
             self.tileset_palette.reset_splitter_sizes()
-        self.canvas.fit_to_view()
+        if fit_canvas and hasattr(self, "canvas"):
+            self.canvas.fit_to_view()
         QTimer.singleShot(0, self._snap_tool_dock_compact_size)
         QTimer.singleShot(0, self._polish_dock_tab_bars)
+        if hasattr(self, "dock_manager"):
+            QTimer.singleShot(0, self.dock_manager.ensure_all_floating_docks_visible)
 
     def apply_layout_preset(self, preset_name: str) -> None:
         """Applies a built-in workspace / layout preset."""
@@ -2531,6 +2690,8 @@ class MainWindow(QMainWindow):
                 self.tool_dock,
                 self.tileset_preview_dock,
                 self.tileset_library_dock,
+                self.stamps_dock,
+                self.paths_dock,
                 self.layer_dock,
                 self.properties_dock,
                 self.history_dock,
@@ -2563,13 +2724,19 @@ class MainWindow(QMainWindow):
 
     def save_custom_layout(self, name: str) -> None:
         """Saves current dock & window state under a custom name."""
-        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        settings = self._app_settings
         custom_layouts = settings.value("custom_layouts", {})
         if not isinstance(custom_layouts, dict):
             custom_layouts = {}
         state_b64 = self.saveState(LAYOUT_VERSION).toBase64().data().decode("ascii")
         geom_b64 = self.saveGeometry().toBase64().data().decode("ascii")
-        custom_layouts[name] = {"state": state_b64, "geometry": geom_b64, "version": LAYOUT_VERSION}
+        dock_meta = self.dock_manager.export_metadata() if hasattr(self, "dock_manager") else {}
+        custom_layouts[name] = {
+            "state": state_b64,
+            "geometry": geom_b64,
+            "version": LAYOUT_VERSION,
+            "dock_metadata": dock_meta,
+        }
         settings.setValue("custom_layouts", custom_layouts)
         self._rebuild_layout_menu()
         if hasattr(self, "status_bar"):
@@ -2577,7 +2744,7 @@ class MainWindow(QMainWindow):
 
     def load_custom_layout(self, name: str) -> bool:
         """Loads and applies a previously saved custom layout with safe fallback."""
-        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        settings = self._app_settings
         custom_layouts = settings.value("custom_layouts", {})
         if isinstance(custom_layouts, dict) and name in custom_layouts:
             data = custom_layouts[name]
@@ -2605,6 +2772,9 @@ class MainWindow(QMainWindow):
                         tr("dialog.layout.invalid", name=name), 4000
                     )
                 return False
+
+            if hasattr(self, "dock_manager"):
+                self.dock_manager.apply_metadata(data.get("dock_metadata"))
 
             if hasattr(self, "status_bar"):
                 self.status_bar.showMessage(tr("dialog.layout.loaded", name=name), 3000)
@@ -2732,15 +2902,34 @@ class MainWindow(QMainWindow):
             self.menu_delete_layout.addAction(act_del)
 
     def _restore_settings(self) -> None:
-        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        settings = self._app_settings
         geom = settings.value("geometry")
         if geom:
             self.restoreGeometry(geom)
         state = settings.value("windowState")
-        if state:
+        saved_ver = settings.value("windowStateVersion", 0, type=int)
+        if state and saved_ver == LAYOUT_VERSION:
             success = self.restoreState(state, LAYOUT_VERSION)
             if not success:
                 self._reset_dock_layout()
+            elif hasattr(self, "dock_manager"):
+                dock_meta = settings.value("dock_floating_metadata")
+                self.dock_manager.apply_metadata(dock_meta if isinstance(dock_meta, dict) else None)
+        elif state and saved_ver < LAYOUT_VERSION:
+            # Safe migration from previous layout version: try restoring docked state
+            # without forcing stale floating metadata; fall back to clean standard layout.
+            success = self.restoreState(state, saved_ver or 4)
+            if not success:
+                self._reset_dock_layout()
+            else:
+                for dock in self.dock_manager.registered_docks():
+                    if dock.isFloating():
+                        dock.setFloating(False)
+                # Ensure newly introduced PathsDock is docked alongside Library & Stamps
+                if hasattr(self, "paths_dock") and hasattr(self, "stamps_dock"):
+                    self.paths_dock.setFloating(False)
+                    self.tabifyDockWidget(self.stamps_dock, self.paths_dock)
+                    self.tileset_library_dock.raise_()
         else:
             self._reset_dock_layout()
         QTimer.singleShot(0, self._snap_tool_dock_compact_size)
@@ -2757,6 +2946,8 @@ class MainWindow(QMainWindow):
 
         # Restore persistent autotile rules
         self.config_manager.restore_autotile_rules(self.autotile_engine, self.asset_manager)
+        if hasattr(self, "paths_panel") and self.paths_panel:
+            self.paths_panel.refresh()
         if hasattr(self, "tileset_palette") and self.tileset_palette:
             self.tileset_palette.refresh_autotiles()
         self.config_manager.restore_terrain_generator(self.terrain_generator)
@@ -2817,6 +3008,8 @@ class MainWindow(QMainWindow):
             (self.tool_dock, "brush"),
             (self.tileset_preview_dock, "palette"),
             (self.tileset_library_dock, "folder"),
+            (self.stamps_dock, "stamp"),
+            (self.paths_dock, "road"),
             (self.layer_dock, "layers"),
             (self.properties_dock, "adjustments"),
             (self.history_dock, "history"),
@@ -2889,6 +3082,8 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.toolbar._sync_container)
         QTimer.singleShot(0, self._snap_tool_dock_compact_size)
         QTimer.singleShot(0, self._polish_dock_tab_bars)
+        if hasattr(self, "dock_manager"):
+            QTimer.singleShot(0, self.dock_manager.ensure_all_floating_docks_visible)
 
     def _polish_dock_tab_bars(self) -> None:
         """Ensure dock tab bars display full readable tab titles without premature elision."""
@@ -2908,6 +3103,8 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.toolbar._sync_container)
         QTimer.singleShot(0, self._snap_tool_dock_compact_size)
         QTimer.singleShot(0, self._polish_dock_tab_bars)
+        if hasattr(self, "dock_manager"):
+            QTimer.singleShot(0, self.dock_manager.ensure_all_floating_docks_visible)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -2937,11 +3134,14 @@ class MainWindow(QMainWindow):
                     event.ignore()
                     return
         self.drag_safety.cancel_all("window closing")
-        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        settings = self._app_settings
         geom = self.saveGeometry()
         state = self.saveState(LAYOUT_VERSION)
         settings.setValue("geometry", geom)
         settings.setValue("windowState", state)
+        settings.setValue("windowStateVersion", LAYOUT_VERSION)
+        if hasattr(self, "dock_manager"):
+            settings.setValue("dock_floating_metadata", self.dock_manager.export_metadata())
         if hasattr(self, "tileset_palette"):
             self.tileset_palette.save_splitter_state()
             self.tileset_palette._auto_save_library()
