@@ -324,6 +324,77 @@ class TestMultiMonitorDocking(unittest.TestCase):
                 win3.close()
                 self.app.processEvents()
 
+    def test_05_mid_drag_undock_never_destroys_window_or_freezes_input(self) -> None:
+        """
+        Regression test for the multi-monitor drag freeze bug:
+        While a QDockWidget is actively being dragged (mouseGrabber active / mouse button held),
+        DockManager MUST NOT call setWindowFlags() mid-drag; it must defer the upgrade until
+        the drag ends cleanly, leaving zero stuck mouse grabs and full interactivity on all docks.
+        """
+        from unittest.mock import patch
+        from PyQt6.QtCore import QEvent
+        from PyQt6.QtWidgets import QWidget
+        from tileset_map_maker.ui.dock_manager import DockManager
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = os.path.join(tmpdir, "config.json")
+            ini_path = os.path.join(tmpdir, "settings.ini")
+            s = QSettings(ini_path, QSettings.Format.IniFormat)
+            win = MainWindow(config_manager=ConfigManager(config_path=cfg_path), settings=s)
+            win.resize(1400, 880)
+            win.show()
+            self.app.processEvents()
+
+            try:
+                dock = win.tileset_preview_dock
+                dm = win.dock_manager
+
+                # 1. Simulate active titlebar drag (mouse held down) during topLevelChanged(True)
+                with patch.object(DockManager, "_is_drag_in_progress", return_value=True):
+                    dock.setFloating(True)
+                    self.app.processEvents()
+                    # Upgrade must be deferred, NOT executed mid-drag!
+                    self.assertIn(dock, dm._pending_float_upgrades)
+                    # ensure_all_floating_docks_visible must also defer during active drag
+                    self.assertEqual(dm.ensure_all_floating_docks_visible(), 0)
+                    self.assertTrue(dm._pending_visibility_check)
+
+                # 2. Drag ends (mouse released): flush deferred post-drag upgrade
+                dm._flush_pending_post_drag_work()
+                self.app.processEvents()
+                self.assertNotIn(dock, dm._pending_float_upgrades)
+                self.assertEqual(
+                    dock.windowFlags() & Qt.WindowType.WindowType_Mask,
+                    Qt.WindowType.Window,
+                )
+                self.assertIsNone(QWidget.mouseGrabber())
+                self.assertTrue(dock.isVisible())
+
+                # 3. Repeated DPI/screen change events never cause setWindowFlags() or freeze
+                for _ in range(5):
+                    dpr_ev_type = getattr(QEvent.Type, "DevicePixelRatioChange", QEvent.Type.UpdateRequest)
+                    self.app.sendEvent(dock, QEvent(dpr_ev_type))
+                self.app.processEvents()
+                self.assertIsNone(QWidget.mouseGrabber())
+                self.assertTrue(dock.isFloating())
+
+                # 4. Multiple simultaneous floating docks + re-docking all panels
+                win.layer_dock.setFloating(True)
+                win.paths_dock.setFloating(True)
+                self.app.processEvents()
+                self.assertTrue(win.layer_dock.isFloating())
+                self.assertTrue(win.paths_dock.isFloating())
+
+                redocked = dm.dock_all_panels()
+                self.app.processEvents()
+                self.assertGreaterEqual(redocked, 3)
+                for d in dm.registered_docks():
+                    self.assertFalse(d.isFloating())
+            finally:
+                win.project.is_modified = False
+                win.close()
+                self.app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

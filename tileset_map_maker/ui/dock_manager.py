@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from PyQt6.QtCore import QByteArray, QEvent, QObject, QPoint, QRect, QSettings, QSize, Qt, QTimer
 from PyQt6.QtGui import QGuiApplication, QScreen
-from PyQt6.QtWidgets import QApplication, QDialog, QDockWidget, QMainWindow, QSplitter
+from PyQt6.QtWidgets import QApplication, QDialog, QDockWidget, QMainWindow, QSplitter, QWidget
 
 logger = logging.getLogger("DockManager")
 
@@ -174,9 +174,17 @@ class DockManager(QObject):
         self.main_window = main_window
         self._docks: List[QDockWidget] = []
         self._applying_flags: set[int] = set()
+        self._pending_float_upgrades: set[QDockWidget] = set()
+        self._pending_visibility_check: bool = False
         self._last_floating_geometries: Dict[str, QRect] = {}
         self._last_floating_screens: Dict[str, str] = {}
         self._connected_screens: set[int] = set()
+
+        # Polls cleanly until an active OS/Qt dock drag finishes (mouseButtons==NoButton & mouseGrabber==None)
+        # so we NEVER destroy/recreate native window handles mid-drag!
+        self._drag_finish_timer = QTimer(self)
+        self._drag_finish_timer.setInterval(35)
+        self._drag_finish_timer.timeout.connect(self._poll_pending_post_drag_work)
 
         app = QGuiApplication.instance()
         if app is not None:
@@ -184,6 +192,51 @@ class DockManager(QObject):
             app.screenRemoved.connect(self._on_screens_changed)
             for scr in app.screens():
                 self._watch_screen(scr)
+
+    @staticmethod
+    def _is_drag_in_progress() -> bool:
+        """
+        Returns True while a mouse button is held down or any widget holds a
+        Qt mouse grab (e.g. during QDockWidget titlebar undock/re-dock drag).
+        Calling setWindowFlags()/setGeometry() while True destroys the native
+        window handle mid-drag and wedges Qt's mouse-grab / drag state!
+        """
+        try:
+            if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+                return True
+            if QWidget.mouseGrabber() is not None:
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _schedule_floating_upgrade(self, dock: QDockWidget) -> None:
+        self._pending_float_upgrades.add(dock)
+        if not self._drag_finish_timer.isActive():
+            self._drag_finish_timer.start()
+
+    def _poll_pending_post_drag_work(self) -> None:
+        if self._is_drag_in_progress():
+            return
+        self._drag_finish_timer.stop()
+        # Wait one event-loop tick so QDockWidgetPrivate::endDrag() finishes 100% cleanly
+        QTimer.singleShot(0, self._flush_pending_post_drag_work)
+
+    def _flush_pending_post_drag_work(self) -> None:
+        if self._is_drag_in_progress():
+            if not self._drag_finish_timer.isActive():
+                self._drag_finish_timer.start()
+            return
+
+        pending = list(self._pending_float_upgrades)
+        self._pending_float_upgrades.clear()
+        for dock in pending:
+            if dock in self._docks and dock.isFloating():
+                self._configure_floating_window(dock, allow_during_drag=False)
+
+        if self._pending_visibility_check:
+            self._pending_visibility_check = False
+            self.ensure_all_floating_docks_visible()
 
     def _watch_screen(self, screen: Optional[QScreen]) -> None:
         if screen is None or id(screen) in self._connected_screens:
@@ -221,9 +274,15 @@ class DockManager(QObject):
             return
 
         if floating:
-            self._configure_floating_window(dock)
+            # CRITICAL: If the user is actively dragging the dock titlebar (mouse held
+            # or grab active), defer setWindowFlags() until the drag ends cleanly!
+            if self._is_drag_in_progress():
+                self._schedule_floating_upgrade(dock)
+            else:
+                self._configure_floating_window(dock, allow_during_drag=False)
         else:
-            # Docked back into MainWindow: forget stale floating geometry & screen
+            # Docked back into MainWindow: cancel any pending float upgrade & forget stale floating state
+            self._pending_float_upgrades.discard(dock)
             key = dock.objectName()
             if key:
                 self._last_floating_geometries.pop(key, None)
@@ -231,12 +290,23 @@ class DockManager(QObject):
             dock.setWindowOpacity(1.0)
             dock.updateGeometry()
 
-    def _configure_floating_window(self, dock: QDockWidget) -> None:
+    def _configure_floating_window(
+        self, dock: QDockWidget, *, allow_during_drag: bool = False
+    ) -> None:
         """
         Converts a floating QDockWidget from Qt.WindowType.Tool (which Linux
         WMs and multi-monitor setups often hide or lose on deactivate) into a
         first-class independent Window owned by the application.
+
+        NEVER runs while a mouse drag or grab is active unless explicitly forced,
+        preventing native window destruction mid-drag (which freezes input).
         """
+        if not dock.isFloating():
+            return
+        if not allow_during_drag and self._is_drag_in_progress():
+            self._schedule_floating_upgrade(dock)
+            return
+
         dock_id = id(dock)
         if dock_id in self._applying_flags:
             return
@@ -249,6 +319,7 @@ class DockManager(QObject):
             # Replace WindowType.Tool with full Window while preserving Qt dock hints
             cur_flags = dock.windowFlags()
             cur_type = cur_flags & Qt.WindowType.WindowType_Mask
+            flags_changed = False
             if cur_type != Qt.WindowType.Window:
                 desired_flags = (
                     (cur_flags & ~Qt.WindowType.WindowType_Mask)
@@ -256,6 +327,7 @@ class DockManager(QObject):
                     | Qt.WindowType.WindowMinMaxButtonsHint
                 )
                 dock.setWindowFlags(desired_flags)
+                flags_changed = True
 
             dock.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
             dock.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
@@ -268,14 +340,18 @@ class DockManager(QObject):
                 dock.resize(w, h)
                 current_geom.setSize(QSize(w, h))
 
-            # On non-Wayland platforms, ensure the floating window is on a reachable screen
+            # On non-Wayland platforms, preserve exact multi-monitor position and only
+            # clamp if the window is genuinely unreachable on all active screens
             if not is_wayland_platform():
                 clamped = self._clamp_dock_rect(dock, current_geom)
                 if clamped != current_geom:
                     dock.setGeometry(clamped)
+                elif flags_changed and current_geom.isValid():
+                    # Preserve exact Monitor 2 coordinates after setWindowFlags()
+                    dock.setGeometry(current_geom)
 
-            # setWindowFlags() hides visible widgets in Qt — always restore visibility!
-            if was_visible:
+            # setWindowFlags() hides visible widgets in Qt — restore visibility only when needed
+            if was_visible and (flags_changed or not dock.isVisible()):
                 dock.show()
                 dock.raise_()
 
@@ -333,21 +409,23 @@ class DockManager(QObject):
             etype = event.type()
             if etype in (QEvent.Type.Move, QEvent.Type.Resize) and watched.isFloating():
                 self._record_dock_geometry(watched)
-            elif etype in (QEvent.Type.Show, QEvent.Type.WinIdChange) and watched.isFloating():
+            elif etype in (
+                QEvent.Type.MouseButtonRelease,
+                QEvent.Type.NonClientAreaMouseButtonRelease,
+                QEvent.Type.UngrabMouse,
+            ):
+                if self._pending_float_upgrades or self._pending_visibility_check:
+                    QTimer.singleShot(0, self._poll_pending_post_drag_work)
+            elif etype == QEvent.Type.Show and watched.isFloating():
                 if id(watched) not in self._applying_flags:
                     cur_type = watched.windowFlags() & Qt.WindowType.WindowType_Mask
                     if cur_type != Qt.WindowType.Window:
-                        QTimer.singleShot(
-                            0,
-                            lambda d=watched: self._configure_floating_window(d)
-                            if d.isFloating()
-                            else None,
-                        )
+                        self._schedule_floating_upgrade(watched)
             elif etype in (
                 getattr(QEvent.Type, "DevicePixelRatioChange", None),
                 getattr(QEvent.Type, "ScreenChangeInternal", None),
             ):
-                # Monitor/DPI changed: trigger crisp repaint without reloading assets
+                # Monitor/DPI changed: crisp repaint only — never recreate window flags or reload assets
                 watched.update()
                 inner = watched.widget()
                 if inner is not None:
@@ -365,6 +443,11 @@ class DockManager(QObject):
         Ensures every visible floating dock is reachable on an active monitor
         with a valid size. Returns the number of docks adjusted.
         """
+        if not force_onto_main_screen and self._is_drag_in_progress():
+            self._pending_visibility_check = True
+            if not self._drag_finish_timer.isActive():
+                self._drag_finish_timer.start()
+            return 0
         adjusted = 0
         screens_info = get_available_screen_rects()
         screen_rects = [r for _, r in screens_info]
