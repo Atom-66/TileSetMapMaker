@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
+import sys
 from typing import Optional, Dict
 from PyQt6.QtCore import Qt, QSettings, QSize
 from PyQt6.QtGui import QIcon
@@ -391,6 +392,24 @@ class PreferencesDialog(QDialog):
         lang_form.addRow("", QLabel(tr("settings.immediate")))
         a_root.addWidget(self.grp_lang_sec)
 
+        # --- Section 5: Linux Multi-Monitor Compatibility (opt-in, never forced) ---
+        self.chk_linux_xwayland: Optional[SwitchToggle] = None
+        if sys.platform.startswith("linux"):
+            self.grp_linux_compat = QGroupBox(tr("settings.linux_multimonitor.section"))
+            lc_layout = QVBoxLayout(self.grp_linux_compat)
+            lc_layout.setSpacing(6)
+            self.chk_linux_xwayland = SwitchToggle(
+                tr("settings.linux_multimonitor.prefer_xwayland"),
+                checked=self.settings.value("workspace/linux_prefer_xwayland", False, type=bool),
+            )
+            self.chk_linux_xwayland.setToolTip(tr("settings.linux_multimonitor.prefer_xwayland_tooltip"))
+            lc_layout.addWidget(self.chk_linux_xwayland)
+            lbl_lc_note = QLabel(tr("settings.linux_multimonitor.note"))
+            lbl_lc_note.setWordWrap(True)
+            lbl_lc_note.setObjectName("MutedLabel")
+            lc_layout.addWidget(lbl_lc_note)
+            a_root.addWidget(self.grp_linux_compat)
+
         a_root.addStretch()
         a_scroll.setWidget(a_content)
         a_outer.addWidget(a_scroll)
@@ -659,6 +678,8 @@ class PreferencesDialog(QDialog):
         self.settings.setValue("show_hud", self.chk_show_hud.isChecked())
         self.settings.setValue("render_checkerboard", self.chk_checkerboard.isChecked())
         self.settings.setValue("theme_idx", self.combo_theme.currentIndex())
+        if self.chk_linux_xwayland is not None:
+            self.settings.setValue("workspace/linux_prefer_xwayland", self.chk_linux_xwayland.isChecked())
         light_id = self.combo_sys_light.currentData() or "light"
         dark_id = self.combo_sys_dark.currentData() or "dark"
         self.theme_manager.set_system_follow(

@@ -874,16 +874,63 @@ class DockManager(QObject):
         if len(self._restore_trace) > 64:
             self._restore_trace = self._restore_trace[-64:]
 
-    def build_workspace_diagnostics(self) -> Dict[str, Any]:
+    def build_shutdown_snapshot(self) -> Dict[str, Any]:
+        """Captures the exact pre-close monitor & geometry state for shutdown/startup diagnostics."""
+        import time as _time
+        return {
+            "timestamp": round(_time.time(), 3),
+            "qt_platform": (QGuiApplication.platformName() or "") if QGuiApplication.instance() else "",
+            "main_window": self.export_main_window_metadata(),
+            "docks": self.export_metadata(),
+        }
+
+    @staticmethod
+    def _detect_kde_kwin_versions() -> Tuple[str, str]:
+        """Safely reads KDE Plasma / KWin version info on Linux without side effects."""
+        import os as _os
+        import shutil as _shutil
+        import subprocess as _subprocess
+
+        desktop = (_os.environ.get("XDG_CURRENT_DESKTOP", "") or "").upper()
+        plasma_ver = _os.environ.get("KDE_SESSION_VERSION", "")
+        kwin_ver = ""
+        if "KDE" in desktop or plasma_ver:
+            kwin_bin = _shutil.which("kwin_wayland") or _shutil.which("kwin_x11")
+            if kwin_bin:
+                try:
+                    out = _subprocess.check_output(
+                        [kwin_bin, "--version"], text=True, timeout=1.5, stderr=_subprocess.DEVNULL
+                    ).strip()
+                    kwin_ver = out.splitlines()[0] if out else ""
+                except Exception:
+                    pass
+            plasma_bin = _shutil.which("plasmashell")
+            if plasma_bin:
+                try:
+                    out = _subprocess.check_output(
+                        [plasma_bin, "--version"], text=True, timeout=1.5, stderr=_subprocess.DEVNULL
+                    ).strip()
+                    if out:
+                        plasma_ver = out.splitlines()[0]
+                except Exception:
+                    pass
+        return plasma_ver, kwin_ver
+
+    def build_workspace_diagnostics(
+        self, last_shutdown_snapshot: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         """
-        Builds a comprehensive workspace & multi-monitor diagnostics snapshot
-        for Help/View -> Export Diagnostics (no separate competing system).
+        Builds a comprehensive Multi-Monitor Workspace Diagnostics snapshot
+        for Export Diagnostics (no separate competing system).
         """
         import os as _os
+        from PyQt6.QtCore import QT_VERSION_STR, PYQT_VERSION_STR
+
         app = QGuiApplication.instance()
         platform_name = (QGuiApplication.platformName() or "") if app is not None else ""
         wayland = is_wayland_platform()
         screens = [build_screen_descriptor(s) for s in (app.screens() if app is not None else []) if s is not None]
+        plasma_ver, kwin_ver = self._detect_kde_kwin_versions()
 
         docks_report: Dict[str, Dict[str, Any]] = {}
         for dock in self._docks:
@@ -892,18 +939,25 @@ class DockManager(QObject):
                 continue
             cur_scr = dock.screen()
             cur_geom = dock.geometry()
+            actual_mon = cur_scr.name() if cur_scr is not None else ""
             tel = dict(self._dock_restore_telemetry.get(key, {}))
             tel["floating"] = dock.isFloating()
             tel["visible"] = not dock.isHidden()
-            tel["actual_monitor"] = cur_scr.name() if cur_scr is not None else ""
+            tel["actual_monitor"] = actual_mon
             tel["actual_geometry"] = [cur_geom.x(), cur_geom.y(), cur_geom.width(), cur_geom.height()]
             tel["preferred_disconnected"] = key in self._preferred_disconnected_state
+            saved_mon = str(tel.get("saved_monitor", "") or "")
+            tel["monitor_mismatch"] = bool(dock.isFloating() and saved_mon and actual_mon and saved_mon != actual_mon)
             docks_report[key] = tel
 
         mw = self.main_window
         mw_scr = mw.screen()
         mw_geom = mw.geometry()
         return {
+            "qt_version": QT_VERSION_STR,
+            "pyqt_version": PYQT_VERSION_STR,
+            "kde_plasma_version": plasma_ver,
+            "kwin_version": kwin_ver,
             "qt_platform": platform_name,
             "xdg_session_type": _os.environ.get("XDG_SESSION_TYPE", ""),
             "xdg_current_desktop": _os.environ.get("XDG_CURRENT_DESKTOP", ""),
@@ -912,7 +966,9 @@ class DockManager(QObject):
             "supports_programmatic_positioning": not wayland,
             "wayland_note": (
                 "Standard Wayland (xdg-shell) does not allow applications to force top-level "
-                "window positions or target monitors; compositor placement rules apply."
+                "window positions or target monitors; KWin places new non-fullscreen windows on "
+                "the active/parent monitor. Enable Preferences -> Appearance -> XWayland (xcb) "
+                "compatibility or use KWin Window Rules for exact per-monitor restoration."
                 if wayland
                 else ""
             ),
@@ -922,6 +978,7 @@ class DockManager(QObject):
                 "actual_geometry": [mw_geom.x(), mw_geom.y(), mw_geom.width(), mw_geom.height()],
                 "maximized": mw.isMaximized(),
             },
+            "last_shutdown_snapshot": last_shutdown_snapshot if isinstance(last_shutdown_snapshot, dict) else {},
             "restore_sequence": list(self._restore_trace),
             "docks": docks_report,
         }

@@ -4,6 +4,12 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [7.1.3] - 2026-12-13
+
+### Ulepszenia i poprawki błędów
+- **Opcjonalny tryb zgodności wielomonitorowej XWayland (`xcb`) na Linuksie:** Dodano domyślnie wyłączony przełącznik w `Preferencje → Wygląd → Kompatybilność wielomonitorowa (Linux)` (`workspace/linux_prefer_xwayland`) dla środowisk Wayland (np. Garuda Linux KDE Plasma / KWin), w których standardowy protokół `xdg-shell` zabrania aplikacjom przywracania współrzędnych odłączonych paneli na innych monitorach. Po świadomym włączeniu przez użytkownika aplikacja uruchamia się na XWayland (`xcb`), przywracając każdy panel dokładnie na zapisany monitor.
+- **Rozszerzenie `Eksportuj diagnostykę` o `Multi-Monitor Workspace Diagnostics`:** Dodano wersje Qt/PyQt/KDE Plasma/KWin, zapis migawki stanu sprzed zamknięcia (`last_shutdown_workspace_snapshot`), kolejność przywracania (`restore_sequence`) oraz flagę `monitor_mismatch` dla każdego panelu, umożliwiając bezpośrednie porównanie stanu przed i po restarcie.
+
 ## [7.1.2] - 2026-12-13
 
 ### Poprawki błędów

@@ -4,6 +4,12 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [7.1.3] - 2026-12-13
+
+### Improvements & Bug fixes
+- **Opt-In Linux XWayland (`xcb`) Multi-Monitor Compatibility Mode:** Added an optional, off-by-default switch in `Preferences → Appearance → Linux Multi-Monitor Compatibility` (`workspace/linux_prefer_xwayland`) for Wayland desktops (e.g. Garuda Linux KDE Plasma / KWin) where standard Wayland `xdg-shell` forbids apps from restoring floating panel coordinates across monitors. When explicitly enabled by the user (and `QT_QPA_PLATFORM` is not overridden), TileSet Map Maker launches on XWayland (`xcb`) so all detached panels restore pixel-exact across all monitors.
+- **Extended `Export Diagnostics` with `Multi-Monitor Workspace Diagnostics`:** Added Qt/PyQt/KDE Plasma/KWin versions, pre-close `last_shutdown_workspace_snapshot` persistence, startup `restore_sequence`, and per-dock `monitor_mismatch` flags so before-and-after restart states can be compared directly.
+
 ## [7.1.2] - 2026-12-13
 
 ### Bug fixes

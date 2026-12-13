@@ -18,6 +18,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = list(argv if argv is not None else sys.argv[1:])
     smoke_test = "--smoke-test" in args
     dock_debug = ("--dock-debug" in args) or (os.environ.get("TMM_DOCK_DEBUG", "") == "1")
+    # Optional, user-controlled Linux XWayland compatibility mode:
+    # Only activated when the user explicitly opts in via Preferences -> Appearance
+    # and no explicit QT_QPA_PLATFORM override is set in the environment.
+    if (
+        sys.platform.startswith("linux")
+        and not os.environ.get("QT_QPA_PLATFORM")
+        and os.environ.get("DISPLAY")
+    ):
+        try:
+            pre_settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+            if pre_settings.value("workspace/linux_prefer_xwayland", False, type=bool):
+                os.environ["QT_QPA_PLATFORM"] = "xcb"
+        except Exception:
+            pass
+
     qt_args = [sys.argv[0]] + [arg for arg in args if arg not in ("--smoke-test", "--dock-debug")]
     app = QApplication(qt_args)
     app.setApplicationName("TileSet Map Maker")

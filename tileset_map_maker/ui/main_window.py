@@ -2550,7 +2550,12 @@ class MainWindow(QMainWindow):
         if path:
             extra = {}
             if hasattr(self, "dock_manager"):
-                extra["workspace_and_monitors"] = self.dock_manager.build_workspace_diagnostics()
+                last_snap = self._app_settings.value("last_shutdown_workspace_snapshot")
+                ws_diag = self.dock_manager.build_workspace_diagnostics(
+                    last_shutdown_snapshot=last_snap if isinstance(last_snap, dict) else None
+                )
+                extra["multi_monitor_workspace_diagnostics"] = ws_diag
+                extra["workspace_and_monitors"] = ws_diag
             self.diagnostics.export_report(path, extra=extra)
             self.notification_banner.show_message(
                 tr("dialog.diagnostics.saved"), "success"
@@ -3195,6 +3200,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "dock_manager"):
             settings.setValue("main_window_metadata", self.dock_manager.export_main_window_metadata())
             settings.setValue("dock_floating_metadata", self.dock_manager.export_metadata())
+            settings.setValue("last_shutdown_workspace_snapshot", self.dock_manager.build_shutdown_snapshot())
         if hasattr(self, "tileset_palette"):
             self.tileset_palette.save_splitter_state()
             self.tileset_palette._auto_save_library()
