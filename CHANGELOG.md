@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.1.1] - 2026-12-13
+
+### Bug fixes
+- **Fixed Multi-Tile Animated Sprites Rendering as Single-Tile Crops on the Map:**
+  - Added `RPGAutotile.is_animated_multi_tile_object` and updated `BaseTool.create_items_from_selection()` so selecting any multi-tile animated sprite (e.g., `1×2` `48×96 px` doors, `2×2`, `2×3`, `W×H`) from the Paths panel places all synchronized sub-tile cells in one click anchored at the bottom-left tile (`col, row`) — with a full `W×H` cursor preview and zero Wang autotiling corner interference.
+  - Updated `AutoTileSandboxWidget` to preview complete multi-tile animated sprites centered with a fixed anchor instead of tiling them into 1×1 path cells.
+  - Added proportional bottom-left multi-tile frame scaling in `RenderEngine.draw_item()` so single-item multi-tile animations are never squashed into 1×1 cells, and ensured animated objects crossing 32×32 chunk boundaries render seamlessly in lockstep.
+  - Updated `EraserTool` to cascade-erase all sibling cells sharing a multi-tile animated object's `group_id` (with atomic Undo/Redo), eliminating orphaned fragments.
+
 ## [9.1.0] - 2026-12-13
 
 ### New Features & Fixes — Animated Spritesheets, Timeline & Multi-Tile Animated Objects

@@ -82,7 +82,7 @@ class BrushTool(BaseTool):
                             prev_clone = prev.clone() if prev else None
 
                             rpg_at = None
-                            if context.autotile_engine:
+                            if item.is_auto_tiled and context.autotile_engine:
                                 rpg_at = context.autotile_engine.get_rpg_autotile_for_tile(
                                     item
                                 )
@@ -148,7 +148,7 @@ class BrushTool(BaseTool):
             sample_coord = next(iter(self.painted_coords))
             sample_tile = context.active_layer.get_tile(*sample_coord)
             rpg_at = None
-            if sample_tile:
+            if sample_tile and sample_tile.is_auto_tiled:
                 rpg_at = context.autotile_engine.get_rpg_autotile_for_tile(sample_tile)
             if rpg_at:
                 autotile_changes = context.autotile_engine.apply_rpg_autotile_stroke(

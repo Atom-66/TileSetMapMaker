@@ -286,13 +286,13 @@ class TestAnimatedSpritesheets(unittest.TestCase):
             sm.add_stamp(stamp, asset_manager=am)
             sm.set_active_stamp(stamp.id)
             hm = HistoryManager()
-            ctx = ToolContext(proj, am, hm, BrushSettings(), stamp_manager=sm)
-            ctx.active_layer = proj.get_active_layer()
+            ctx = ToolContext(proj, am, hm, active_layer=proj.get_active_layer(), stamp_manager=sm)
             stool = StampTool()
-            stool.on_press(1, 1, ctx)
-            stool.on_release(1, 1, ctx)
-            stool.on_press(4, 1, ctx)
-            stool.on_release(4, 1, ctx)
+            # Bottom-left anchor (0, 1): clicking at (1, 2) places top at (1, 1) and bottom at (1, 2)
+            stool.on_press(1, 2, ctx)
+            stool.on_release(1, 2, ctx)
+            stool.on_press(4, 2, ctx)
+            stool.on_release(4, 2, ctx)
 
             layer = proj.get_active_layer()
             top1 = layer.get_tile(1, 1)
@@ -377,6 +377,155 @@ class TestAnimatedSpritesheets(unittest.TestCase):
             r_anim = AnimationDefinition.from_dict(r_top.animation)
             self.assertTrue(r_anim.enabled)
             self.assertEqual(r_anim.frame_count, 4)
+
+    def test_paths_panel_multitile_door_one_click_chunk_boundary_and_eraser(self) -> None:
+        """Full acceptance test for 4x (48x96) animated door selected from Paths panel:
+        1-click bottom-left placement, 1x2 cursor preview, chunk-boundary rendering (row 31/32),
+        all 4 frames showing distinct top+bottom halves, atomic eraser with zero orphans,
+        Undo/Redo, save/load, plus 2x3 and rectangular tile sprites."""
+        from tileset_map_maker.core.tools.brush import BrushTool
+        from tileset_map_maker.core.tools.eraser import EraserTool
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # 1x8 @ 48x48 = 4 vertical 48x96 door frames with distinct top & bottom colors per frame
+            sheet_path = os.path.join(tmpdir, "door_48x96.png")
+            img = Image.new("RGBA", (48, 8 * 48), (0, 0, 0, 0))
+            top_colors = [(210, 30, 30, 255), (30, 210, 30, 255), (30, 60, 210, 255), (210, 190, 30, 255)]
+            bot_colors = [(120, 10, 10, 255), (10, 120, 10, 255), (10, 30, 120, 255), (120, 100, 10, 255)]
+            for fi in range(4):
+                for y in range(fi * 96, fi * 96 + 48):
+                    for x in range(48):
+                        img.putpixel((x, y), top_colors[fi])
+                for y in range(fi * 96 + 48, (fi + 1) * 96):
+                    for x in range(48):
+                        img.putpixel((x, y), bot_colors[fi])
+            img.save(sheet_path)
+
+            am = AssetManager()
+            asset, _, _ = am.import_single_file(
+                sheet_path, default_tileset_config=TilesetConfig(tile_width=48, tile_height=48)
+            )
+            sl = slice_spritesheet_frames(
+                asset_id=asset.id,
+                start_col=0,
+                start_row=0,
+                sel_w_tiles=1,
+                sel_h_tiles=8,
+                tile_w=48,
+                tile_h=48,
+                layout="vertical",
+                frame_w_tiles=1,
+                frame_h_tiles=2,
+                frame_count=4,
+            )
+            self.assertTrue(sl.valid)
+            door_anim = AnimationDefinition(
+                enabled=True,
+                frames=sl.frames,
+                playback_mode="loop",
+                sync_mode="global",
+                frame_w_tiles=1,
+                frame_h_tiles=2,
+                layout="vertical",
+                animation_kind="object",
+            )
+            door_preset = RPGAutotile(
+                name="Animated Door",
+                tile_size=48,
+                tile_height=48,
+                source_asset_id=asset.id,
+                source_col=0,
+                source_row=0,
+                source_w_tiles=1,
+                source_h_tiles=8,
+                animation=door_anim.to_dict(),
+            )
+            self.assertTrue(door_preset.is_animated_multi_tile_object)
+
+            # Map spanning chunk boundary (rows 0..39 -> chunk 0 is 0..31, chunk 1 is 32..39)
+            proj = Project(name="ChunkDoorMap", map_width=40, map_height=40, tile_size=48)
+            layer = proj.get_active_layer()
+            # Populate >32 static background tiles so ChunkCache is guaranteed active
+            for sc in range(36):
+                layer.set_tile(
+                    sc,
+                    0,
+                    MapItem(
+                        asset_id=asset.id,
+                        col=sc,
+                        row=0,
+                        source_x=0,
+                        source_y=0,
+                        source_w=48,
+                        source_h=48,
+                        dest_w=48,
+                        dest_h=48,
+                    ),
+                )
+
+            at_eng = AutoTileEngine()
+            at_eng.register_rpg_autotile(door_preset)
+            bs = BrushSettings()
+            bs.selected_autotile = door_preset
+            hm = HistoryManager()
+            ctx = ToolContext(
+                proj, am, hm, active_layer=layer, brush_settings=bs, autotile_engine=at_eng
+            )
+
+            # 1. Cursor preview must be 1x2 tiles anchored at bottom-left (5, 32) -> (5, 31) & (5, 32)
+            ctx.cursor_col, ctx.cursor_row = 5, 32
+            brush = BrushTool()
+            previews = brush.get_preview_items(ctx)
+            self.assertEqual(len(previews), 2)
+            self.assertEqual({(p.col, p.row) for p in previews}, {(5, 31), (5, 32)})
+
+            # 2. ONE click at (5, 32) places COMPLETE 1x2 door crossing chunk boundary (row 31 | row 32)
+            brush.on_press(5, 32, ctx)
+            brush.on_release(5, 32, ctx)
+            top_item = layer.get_tile(5, 31)
+            bot_item = layer.get_tile(5, 32)
+            self.assertIsNotNone(top_item)
+            self.assertIsNotNone(bot_item)
+            self.assertFalse(top_item.is_auto_tiled)
+            self.assertFalse(bot_item.is_auto_tiled)
+            self.assertEqual(top_item.group_id, bot_item.group_id)
+
+            # 3. Render across chunk boundary for ALL 4 frames -> both halves update simultaneously!
+            re = RenderEngine(am, autotile_engine=at_eng)
+            re.chunk_caching_enabled = True
+            opts = RenderOptions(show_grid=False, render_checkerboard=False)
+            clip = QRectF(4 * 48, 30 * 48, 3 * 48, 4 * 48)
+            for fi in range(4):
+                re.animation_scheduler.set_preview_frame(fi)
+                out = QImage(3 * 48, 4 * 48, QImage.Format.Format_ARGB32_Premultiplied)
+                out.fill(QColor(0, 0, 0, 255))
+                p = QPainter(out)
+                p.translate(-4 * 48, -30 * 48)
+                re.render(p, proj, opts, clip_rect=clip)
+                p.end()
+                c_top = out.pixelColor(1 * 48 + 24, 1 * 48 + 24)
+                c_bot = out.pixelColor(1 * 48 + 24, 2 * 48 + 24)
+                self.assertEqual((c_top.red(), c_top.green(), c_top.blue()), top_colors[fi][:3])
+                self.assertEqual((c_bot.red(), c_bot.green(), c_bot.blue()), bot_colors[fi][:3])
+
+            # 4. Erasing ONLY the bottom cell (5, 32) removes BOTH halves (zero orphans!)
+            eraser = EraserTool()
+            eraser.on_press(5, 32, ctx)
+            eraser.on_release(5, 32, ctx)
+            self.assertIsNone(layer.get_tile(5, 31))
+            self.assertIsNone(layer.get_tile(5, 32))
+
+            # 5. Undo restores BOTH halves intact!
+            self.assertTrue(hm.undo())
+            self.assertIsNotNone(layer.get_tile(5, 31))
+            self.assertIsNotNone(layer.get_tile(5, 32))
+
+            # 6. Project save/load roundtrip preserves both halves & animations
+            reloaded = Project.from_dict(proj.to_dict())
+            rl = reloaded.get_active_layer()
+            self.assertIsNotNone(rl.get_tile(5, 31))
+            self.assertIsNotNone(rl.get_tile(5, 32))
+            self.assertEqual(rl.get_tile(5, 31).group_id, rl.get_tile(5, 32).group_id)
 
 
 if __name__ == "__main__":

@@ -250,6 +250,24 @@ class RenderEngine:
             return
 
         px_x, px_y = item.get_pixel_pos(tile_size)
+        draw_w = float(item.dest_w)
+        draw_h = float(item.dest_h)
+        # Preserve proportional multi-tile frame dimensions when a single MapItem
+        # holds a multi-tile animation frame (anchored at bottom-left, never squashed).
+        if (
+            item.source_w > 0
+            and item.source_h > 0
+            and (source_w != item.source_w or source_h != item.source_h)
+        ):
+            scale_ratio_w = draw_w / float(item.source_w)
+            scale_ratio_h = draw_h / float(item.source_h)
+            new_w = source_w * scale_ratio_w
+            new_h = source_h * scale_ratio_h
+            # Anchor at bottom-left so taller frames grow upward cleanly
+            px_y -= (new_h - draw_h)
+            draw_w = new_w
+            draw_h = new_h
+
         source_rect = QRectF(
             source_x, source_y, source_w, source_h
         )
@@ -294,8 +312,8 @@ class RenderEngine:
 
             if has_transform:
                 painter.save()
-                anchor_px_x = px_x + item.dest_w * item.anchor_x
-                anchor_px_y = px_y + item.dest_h * item.anchor_y
+                anchor_px_x = px_x + draw_w * item.anchor_x
+                anchor_px_y = px_y + draw_h * item.anchor_y
 
                 painter.translate(anchor_px_x, anchor_px_y)
                 if item.rotation != 0.0:
@@ -306,18 +324,18 @@ class RenderEngine:
                 painter.scale(sx, sy)
 
                 target = QRectF(
-                    -item.dest_w * item.anchor_x,
-                    -item.dest_h * item.anchor_y,
-                    item.dest_w,
-                    item.dest_h,
+                    -draw_w * item.anchor_x,
+                    -draw_h * item.anchor_y,
+                    draw_w,
+                    draw_h,
                 )
                 painter.drawPixmap(target, tile_pixmap, QRectF(tile_pixmap.rect()))
                 painter.restore()
             else:
-                dest_rect = QRectF(px_x, px_y, item.dest_w, item.dest_h)
+                dest_rect = QRectF(px_x, px_y, draw_w, draw_h)
                 painter.drawPixmap(dest_rect, tile_pixmap, QRectF(tile_pixmap.rect()))
         else:
-            dest_rect = QRectF(px_x, px_y, item.dest_w, item.dest_h)
+            dest_rect = QRectF(px_x, px_y, draw_w, draw_h)
             painter.drawPixmap(dest_rect, pixmap, source_rect)
 
     def _evict_tile_cache(self) -> None:
@@ -336,8 +354,8 @@ class RenderEngine:
             self._chunk_cache_bytes = max(0, self._chunk_cache_bytes - evicted_bytes)
 
     def _item_is_animated(self, item: MapItem) -> bool:
-        if not self.animation_scheduler.enabled:
-            return False
+        # Always treat items with an enabled animation as dynamic (never bake into static chunks),
+        # so pausing and manually stepping frames never serves a stale cached chunk.
         anim = getattr(item, "animation", None)
         if isinstance(anim, dict):
             if anim.get("enabled"):

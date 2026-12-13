@@ -181,14 +181,34 @@ class EraserTool(BaseTool):
                         context.project.is_modified = True
 
         # 2. Erase grid tiles within the exact shared eraser footprint
+        # (and cascade-erase all sibling cells of any hit multi-tile animated object
+        # sharing an `anim_*` group_id so no orphaned halves remain).
+        anim_groups_to_erase: set[str] = set()
         for tc, tr in footprint_cells:
             coord = (tc, tr)
             if coord not in self.session_changes:
                 prev = layer.get_tile(tc, tr)
                 if prev:
+                    gid = getattr(prev, "group_id", None)
+                    if gid and isinstance(gid, str) and gid.startswith("anim_") and getattr(prev, "animation", None):
+                        anim_groups_to_erase.add(gid)
                     layer.remove_tile(tc, tr)
                     self.session_changes[coord] = (prev.clone(), None)
                     self.erased_coords.append(coord)
+                    context.project.is_modified = True
+
+        if anim_groups_to_erase:
+            siblings = [
+                (sc, sr, stile)
+                for (sc, sr), stile in list(layer.tiles.items())
+                if getattr(stile, "group_id", None) in anim_groups_to_erase
+            ]
+            for sc, sr, stile in siblings:
+                scoord = (sc, sr)
+                if scoord not in self.session_changes:
+                    layer.remove_tile(sc, sr)
+                    self.session_changes[scoord] = (stile.clone(), None)
+                    self.erased_coords.append(scoord)
                     context.project.is_modified = True
 
     def on_release(self, col: int, row: int, context: ToolContext) -> None:

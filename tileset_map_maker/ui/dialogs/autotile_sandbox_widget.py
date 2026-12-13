@@ -363,8 +363,52 @@ class AutoTileSandboxWidget(QWidget):
             painter.setPen(QPen(border_c, 1))
             painter.drawRect(grid_rect)
 
-        # Draw path tiles via RPG autotile engine (supports custom WxH variants & multi-cell compositions!)
-        if self.active_rpg_autotile:
+        # Draw path tiles via RPG autotile engine (or complete multi-tile animated sprite!)
+        if self.active_rpg_autotile and getattr(
+            self.active_rpg_autotile, "is_animated_multi_tile_object", False
+        ):
+            active_anim = self._get_active_animation()
+            if active_anim is not None and active_anim.frames and self.asset_manager is not None:
+                f_idx = self.animation_scheduler.frame_index(active_anim)
+                frame = active_anim.frames[max(0, min(len(active_anim.frames) - 1, f_idx))]
+                src_pm = self.asset_manager.get_pixmap(
+                    frame.asset_id or self.active_rpg_autotile.source_asset_id
+                )
+                if src_pm and not src_pm.isNull() and frame.source_w > 0 and frame.source_h > 0:
+                    max_fw = max(f.source_w for f in active_anim.frames)
+                    max_fh = max(f.source_h for f in active_anim.frames)
+                    pad = 24
+                    avail_w = max(16, grid_w - pad * 2)
+                    avail_h = max(16, grid_h - pad * 2)
+                    scale = min(
+                        avail_w / float(max(1, max_fw)),
+                        avail_h / float(max(1, max_fh)),
+                    )
+                    if scale >= 1.0:
+                        scale = float(max(1, int(scale)))
+                    dst_w = max(1, int(round(frame.source_w * scale)))
+                    dst_h = max(1, int(round(frame.source_h * scale)))
+                    dst_x = grid_rect.center().x() - dst_w // 2
+                    dst_y = grid_rect.center().y() - dst_h // 2
+                    dst_rect = QRect(dst_x, dst_y, dst_w, dst_h)
+                    painter.drawPixmap(
+                        dst_rect,
+                        src_pm,
+                        QRect(frame.source_x, frame.source_y, frame.source_w, frame.source_h),
+                    )
+                    painter.setPen(QPen(accent, 1, Qt.PenStyle.DashLine))
+                    painter.drawRect(dst_rect)
+                    # Crisp frame counter badge
+                    badge = f"{f_idx + 1}/{len(active_anim.frames)} · {frame.source_w}×{frame.source_h} px"
+                    painter.fillRect(QRect(ox + 6, oy + 6, 160, 20), QColor(15, 23, 42, 215))
+                    painter.setPen(QColor("#e2e8f0"))
+                    painter.setFont(QFont("Sans-Serif", 8, QFont.Weight.Bold))
+                    painter.drawText(
+                        QRect(ox + 10, oy + 6, 152, 20),
+                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                        badge,
+                    )
+        elif self.active_rpg_autotile:
             evaluated_rpg = self.engine.evaluate_rpg_sandbox_grid(
                 self.active_cells,
                 self.active_rpg_autotile,

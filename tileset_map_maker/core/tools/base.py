@@ -106,7 +106,75 @@ class BaseTool(ABC):
         if getattr(sel, "is_autotile", False) or hasattr(sel, "autotile"):
             autotile = getattr(sel, "autotile", sel)
             ts = getattr(autotile, "tile_size", None) or getattr(context.project, "tile_size", 32)
+            th = getattr(autotile, "tile_height", None) or ts
             dest_ts = getattr(context.project, "tile_size", ts)
+            dest_th = int(round(dest_ts * (th / float(max(1, ts)))))
+
+            # Multi-tile animated sprite / object (e.g. 1x2 48x96 doors, 2x2 fountains):
+            # Place ALL synchronized sub-tile cells in one click anchored at bottom-left (col, row),
+            # with NO Wang autotiling corners or neighbor-dependent mutations.
+            if getattr(autotile, "is_animated_multi_tile_object", False):
+                anim = autotile.get_animated_object_definition()
+                if anim is not None and anim.frames:
+                    first = anim.frames[0]
+                    fw = max(
+                        1,
+                        int(getattr(anim, "frame_w_tiles", 1)),
+                        int(getattr(first, "frame_w_tiles", 1)),
+                        int(round(first.source_w / float(max(1, ts)))) if first.source_w > 0 else 1,
+                    )
+                    fh = max(
+                        1,
+                        int(getattr(anim, "frame_h_tiles", 1)),
+                        int(getattr(first, "frame_h_tiles", 1)),
+                        int(round(first.source_h / float(max(1, th)))) if first.source_h > 0 else 1,
+                    )
+                    # Bottom-left anchor: (col, row) is the bottom-left tile of the fw x fh object
+                    origin_col = col
+                    origin_row = row - (fh - 1)
+                    import uuid as _uuid
+                    anim_group_id = (
+                        f"anim_preview_{autotile.id}"
+                        if for_preview
+                        else f"anim_{_uuid.uuid4().hex[:12]}"
+                    )
+                    items: List[MapItem] = []
+                    for dr in range(fh):
+                        for dc in range(fw):
+                            dest_dc, dest_dr = transform_composition_cell(
+                                dc,
+                                dr,
+                                fw,
+                                fh,
+                                flip_x=fx,
+                                flip_y=fy,
+                                rotation=rot,
+                            )
+                            sub_anim = anim.build_subtile_animation(dc, dr, ts, th)
+                            items.append(
+                                MapItem(
+                                    asset_id=first.asset_id or autotile.source_asset_id or autotile.id,
+                                    col=origin_col + dest_dc,
+                                    row=origin_row + dest_dr,
+                                    item_type=ItemType.TILE,
+                                    offset_x=jx,
+                                    offset_y=jy,
+                                    source_x=first.source_x + dc * ts,
+                                    source_y=first.source_y + dr * th,
+                                    source_w=ts,
+                                    source_h=th,
+                                    dest_w=dest_ts,
+                                    dest_h=dest_th,
+                                    flip_x=fx,
+                                    flip_y=fy,
+                                    rotation=rot,
+                                    is_auto_tiled=False,
+                                    group_id=anim_group_id,
+                                    animation=sub_anim.to_dict(),
+                                )
+                            )
+                    return items
+
             if context.autotile_engine and hasattr(context.autotile_engine, "can_render_autotile"):
                 if not context.autotile_engine.can_render_autotile(autotile, context.asset_manager):
                     return []
@@ -127,8 +195,9 @@ class BaseTool(ABC):
                 source_w=sw,
                 source_h=sh,
                 dest_w=dest_ts,
-                dest_h=dest_ts,
-                animation=getattr(autotile, "animation", None),
+                dest_h=dest_th,
+                animation=None,
+                properties={"autotile_id": autotile.id},
             )
             return [item]
 

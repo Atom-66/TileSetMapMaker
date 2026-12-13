@@ -2894,6 +2894,34 @@ class RPGAutotile:
             self.composition_width > 1 or self.composition_height > 1
         )
 
+    def get_animated_object_definition(self) -> Optional[Any]:
+        """Returns normalized AnimationDefinition when this preset has an active animation."""
+        anim = self.animation
+        if isinstance(anim, dict):
+            from .animation import AnimationDefinition
+            anim = AnimationDefinition.from_dict(anim)
+        if anim is not None and getattr(anim, "enabled", False) and getattr(anim, "frames", None):
+            return anim
+        return None
+
+    @property
+    def is_animated_multi_tile_object(self) -> bool:
+        """True when animation frames span more than 1x1 tile (e.g. 1x2 doors, 2x2 fountains)
+        or explicitly represent an animated object rather than an autotiled path."""
+        anim = self.get_animated_object_definition()
+        if anim is None:
+            return False
+        if getattr(anim, "animation_kind", "path") == "object":
+            return True
+        if int(getattr(anim, "frame_w_tiles", 1)) > 1 or int(getattr(anim, "frame_h_tiles", 1)) > 1:
+            return True
+        first = anim.frames[0]
+        if int(getattr(first, "frame_w_tiles", 1)) > 1 or int(getattr(first, "frame_h_tiles", 1)) > 1:
+            return True
+        if first.source_w > self.tile_size or first.source_h > self.tile_height:
+            return True
+        return False
+
     def get_half_tile_size(self) -> int:
         return self.tile_size // 2
 

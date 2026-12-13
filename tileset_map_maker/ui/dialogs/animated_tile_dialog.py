@@ -564,6 +564,7 @@ class AnimatedTileDialog(QDialog):
             width=fw,
             height=fh,
             tile_size=ts,
+            anchor=(0, fh - 1),
             tags=["animated"],
         )
 

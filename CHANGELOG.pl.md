@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.1.1] - 2026-12-13
+
+### Poprawki błędów
+- **Naprawa przycinania wielokafelkowych animowanych sprite'ów do pojedynczego kafelka na mapie:**
+  - Dodano `RPGAutotile.is_animated_multi_tile_object` i zaktualizowano `BaseTool.create_items_from_selection()`, dzięki czemu wybranie wielokafelkowego animowanego sprite'a (np. drzwi `1×2` `48×96 px`, `2×2`, `2×3`, `W×H`) z panelu Ścieżki umieszcza wszystkie zsynchronizowane fragmenty jednym kliknięciem z punktem zakotwiczenia w dolnym lewym kafelku — z pełnym podglądem `W×H` pod kursorem i bez ingerencji masek autotilingu.
+  - Zaktualizowano `AutoTileSandboxWidget`, aby wyświetlał kompletny wielokafelkowy animowany sprite ze stałym punktem zakotwiczenia zamiast układać go jako ścieżkę 1×1.
+  - Dodano proporcjonalne skalowanie wielokafelkowych klatek w `RenderEngine.draw_item()` oraz potwierdzono płynne renderowanie obiektów przekraczających granice chunków 32×32 bez rozrywania animacji.
+  - Zaktualizowano `EraserTool`, aby usunięcie dowolnego fragmentu wielokafelkowego animowanego obiektu usuwało cały obiekt (z atomowym Undo/Redo), eliminując osierocone połowy.
+
 ## [9.1.0] - 2026-12-13
 
 ### Nowości i poprawki — Animowane spritesheety, oś czasu i wielokafelkowe animowane obiekty
