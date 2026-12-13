@@ -1129,6 +1129,11 @@ class MainWindow(QMainWindow):
         self.act_hud.setChecked(self.canvas.show_hud)
         self.act_hud.triggered.connect(lambda ch: setattr(self.canvas, "show_hud", ch) or self.canvas.update())
         menu_view.addAction(self.act_hud)
+        self.act_perf_hud = QAction(IconFactory.get_icon("hud", 16), tr("action.perf_hud"), self)
+        self.act_perf_hud.setCheckable(True)
+        self.act_perf_hud.setChecked(False)
+        self.act_perf_hud.triggered.connect(lambda ch: setattr(self.canvas, "show_perf_hud", ch) or self.canvas.update())
+        menu_view.addAction(self.act_perf_hud)
         menu_view.addAction(self.act_fit)
         self.act_zoom_in = QAction(IconFactory.get_icon("zoom-in", 16), tr("action.zoom_in"), self)
         self.act_zoom_in.setShortcut("Ctrl+=")
@@ -1575,6 +1580,7 @@ class MainWindow(QMainWindow):
             ("act_toolbar_visibility", "action.toolbar_visibility"),
             ("act_toolbar_show_all", "action.toolbar_show_all"),
             ("act_hud", "action.hud"),
+            ("act_perf_hud", "action.perf_hud"),
             ("act_full", "action.fullscreen"),
             ("act_zoom_in", "action.zoom_in"),
             ("act_zoom_out", "action.zoom_out"),
@@ -2656,6 +2662,10 @@ class MainWindow(QMainWindow):
                 )
                 extra["multi_monitor_workspace_diagnostics"] = ws_diag
                 extra["workspace_and_monitors"] = ws_diag
+            from ..core.performance_metrics import build_performance_diagnostics
+            extra["performance_diagnostics"] = build_performance_diagnostics(
+                getattr(self, "render_engine", None)
+            )
             self.diagnostics.export_report(path, extra=extra)
             self.notification_banner.show_message(
                 tr("dialog.diagnostics.saved"), "success"

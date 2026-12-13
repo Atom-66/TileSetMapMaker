@@ -18,6 +18,13 @@ from PIL import Image
 from PyQt6.QtCore import QPoint, QRect, Qt
 from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap, QTransform
 
+from .native_bridge import (
+    OperationTimer,
+    get_native_module,
+    qimage_to_rgba_bytes,
+    rgba_bytes_to_qimage,
+)
+
 
 # ==============================================================================
 # NON-DESTRUCTIVE PIXEL EDITS SERIALIZATION & COMPOSITING
@@ -170,10 +177,37 @@ def build_pixel_edits_from_diff(
     if orig.width() != w or orig.height() != h:
         orig = orig.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
 
-    mask_img = QImage(w, h, QImage.Format.Format_RGBA8888)
-    mask_img.fill(QColor(255, 255, 255, 255))
-    paint_img = QImage(w, h, QImage.Format.Format_RGBA8888)
-    paint_img.fill(QColor(0, 0, 0, 0))
+    native = get_native_module()
+    if native is not None:
+        with OperationTimer("pixel_diff"):
+            orig_bytes = qimage_to_rgba_bytes(orig)
+            edit_bytes = qimage_to_rgba_bytes(edit)
+            any_masked, any_painted, mask_bytes, paint_bytes = native.diff_rgba_buffers(
+                orig_bytes, edit_bytes, w, h
+            )
+        if not any_masked and not any_painted:
+            return None
+        result: Dict[str, Any] = {
+            "v": 1,
+            "w": w,
+            "h": h,
+            "apply_all_frames": bool(apply_all_frames),
+        }
+        if frame_index is not None:
+            result["frame_index"] = int(frame_index)
+        if source_sig is not None:
+            result["source_sig"] = list(source_sig)
+        if any_masked:
+            m_pil = Image.frombuffer("RGBA", (w, h), mask_bytes, "raw", "RGBA", w * 4, 1)
+            mb = io.BytesIO()
+            m_pil.save(mb, format="PNG")
+            result["mask_png"] = base64.b64encode(mb.getvalue()).decode("ascii")
+        if any_painted:
+            p_pil = Image.frombuffer("RGBA", (w, h), paint_bytes, "raw", "RGBA", w * 4, 1)
+            pb = io.BytesIO()
+            p_pil.save(pb, format="PNG")
+            result["paint_png"] = base64.b64encode(pb.getvalue()).decode("ascii")
+        return result
 
     orig_ptr = orig.constBits()
     orig_ptr.setsize(orig.bytesPerLine() * h)
@@ -470,8 +504,40 @@ class PixelEditorEngine:
             return 0
 
         before = self.image.copy()
-        tr_, tg, tb, ta = target.red(), target.green(), target.blue(), target.alpha()
         tol = max(0, int(tolerance))
+
+        native = get_native_module()
+        if native is not None:
+            with OperationTimer("pixel_flood_fill"):
+                w, h = self.width, self.height
+                rgba_in = qimage_to_rgba_bytes(self.image)
+                sel_mask: Optional[bytes] = None
+                if self.selection:
+                    mask_arr = bytearray(w * h)
+                    for px, py in self.selection:
+                        if 0 <= px < w and 0 <= py < h:
+                            mask_arr[py * w + px] = 1
+                    sel_mask = bytes(mask_arr)
+                changed, out_rgba = native.pixel_flood_fill_rgba(
+                    rgba_in,
+                    w,
+                    h,
+                    int(sx),
+                    int(sy),
+                    fill_color.red(),
+                    fill_color.green(),
+                    fill_color.blue(),
+                    fill_color.alpha(),
+                    tol,
+                    sel_mask,
+                )
+            if changed > 0:
+                self.image = rgba_bytes_to_qimage(out_rgba, w, h)
+                if before != self.image:
+                    self._push_undo(before)
+            return int(changed)
+
+        tr_, tg, tb, ta = target.red(), target.green(), target.blue(), target.alpha()
 
         def _matches(c: QColor) -> bool:
             if tol == 0:

@@ -31,6 +31,16 @@ Każdy z nich pozostaje własnością swoich autorów i podlega własnej licencj
 - **Autor / Właściciel:** Gregory Szorc oraz współtwórcy
 - **Licencja:** `BSD-3-Clause`
 
+### PyO3 *(Rust Core Python bindings — `native/`)*
+- **Autor / Właściciel:** PyO3 Project and Contributors
+- **Strona:** https://pyo3.rs / https://github.com/PyO3/pyo3
+- **Licencja:** `MIT` OR `Apache-2.0` (kompatybilna z `GPL-3.0`)
+
+### Rayon *(Rust data-parallelism library — `native/`)*
+- **Autor / Właściciel:** Rayon Developers
+- **Strona:** https://github.com/rayon-rs/rayon
+- **Licencja:** `MIT` OR `Apache-2.0` (kompatybilna z `GPL-3.0`)
+
 ---
 
 ## 2. Ikony interfejsu

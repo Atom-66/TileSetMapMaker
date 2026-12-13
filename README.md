@@ -83,8 +83,17 @@ Select a tile or a region in **Paths Generator**. **Automatic** uses recognized 
 - Tiled **TMX / TSX** import and export.
 - Game-ready bundle export.
 
+## Hybrid Architecture (Python + PyQt6 + Rust Core)
+
+Since **v9.0.0**, TileSet Map Maker uses a hybrid architecture:
+- **Python + PyQt6** for UI, multi-monitor docking, themes, and project management, paired with **32×32 Chunk-Cached Rendering** (`ChunkCache` + dirty-region invalidation + viewport culling).
+- **Compiled Rust Core (`native/` → `tmm_native`, PyO3 + Rayon)** for compute-heavy pixel flood fill, non-destructive RGBA diffing, multi-core Paths tile feature & edge compatibility analysis, map flood fill, and alpha scanning.
+- **Zero-setup for end users:** Official Windows `.exe` and Linux `.AppImage` releases bundle the compiled Rust Core binary automatically — end users do not need Rust or Python installed.
+- **Detailed benchmarks & roadmap:** See [PERFORMANCE_ROADMAP.md](PERFORMANCE_ROADMAP.md).
+
 ## Building Locally
 
+- **Rust Core (developers running from source, requires Rust/Cargo):** `python3 build.py --target native`
 - **Linux AppImage:** `./build-linux.sh` (or `python3 build.py --target appimage`)
 - **Windows EXE (on Windows):** `build-windows.bat` (or `python build.py --target exe`)
 - **Windows EXE (from Linux via Wine):** `bash build-windows.sh`

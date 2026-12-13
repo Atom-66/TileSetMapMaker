@@ -178,41 +178,47 @@ class MapItem:
         return float(self.col * tile_size + self.offset_x), float(self.row * tile_size + self.offset_y)
 
     def clone(self, preserve_id: bool = False) -> "MapItem":
-        return MapItem(
-            asset_id=self.asset_id,
-            col=self.col,
-            row=self.row,
-            item_type=self.item_type,
-            offset_x=self.offset_x,
-            offset_y=self.offset_y,
-            source_x=self.source_x,
-            source_y=self.source_y,
-            source_w=self.source_w,
-            source_h=self.source_h,
-            dest_w=self.dest_w,
-            dest_h=self.dest_h,
-            flip_x=self.flip_x,
-            flip_y=self.flip_y,
-            item_id=self.id if preserve_id else None,
-            rotation=self.rotation,
-            scale_x=self.scale_x,
-            scale_y=self.scale_y,
-            anchor_x=self.anchor_x,
-            anchor_y=self.anchor_y,
-            free_x=self.free_x,
-            free_y=self.free_y,
-            z_index=self.z_index,
-            group_id=self.group_id,
-            terrain_type=self.terrain_type,
-            is_auto_tiled=self.is_auto_tiled,
-            object_type=self.object_type,
-            properties=copy.deepcopy(self.properties),
-            property_types=copy.deepcopy(self.property_types),
-            interaction_label=self.interaction_label,
-            interaction_radius=self.interaction_radius,
-            animation=copy.deepcopy(self.animation),
-            pixel_edits=copy.deepcopy(self.pixel_edits) if self.pixel_edits else None,
+        cloned = MapItem.__new__(MapItem)
+        cloned.id = self.id if preserve_id else str(uuid.uuid4())
+        cloned.asset_id = self.asset_id
+        cloned.col = self.col
+        cloned.row = self.row
+        cloned.item_type = self.item_type
+        cloned.offset_x = self.offset_x
+        cloned.offset_y = self.offset_y
+        cloned.source_x = self.source_x
+        cloned.source_y = self.source_y
+        cloned.source_w = self.source_w
+        cloned.source_h = self.source_h
+        cloned.dest_w = self.dest_w
+        cloned.dest_h = self.dest_h
+        cloned.flip_x = self.flip_x
+        cloned.flip_y = self.flip_y
+        cloned.rotation = self.rotation
+        cloned.scale_x = self.scale_x
+        cloned.scale_y = self.scale_y
+        cloned.anchor_x = self.anchor_x
+        cloned.anchor_y = self.anchor_y
+        cloned.free_x = self.free_x
+        cloned.free_y = self.free_y
+        cloned.z_index = self.z_index
+        cloned.group_id = self.group_id
+        cloned.terrain_type = self.terrain_type
+        cloned.is_auto_tiled = self.is_auto_tiled
+        cloned.object_type = self.object_type
+        cloned.properties = copy.deepcopy(self.properties) if self.properties else {}
+        cloned.property_types = dict(self.property_types) if self.property_types else {}
+        cloned.interaction_label = self.interaction_label
+        cloned.interaction_radius = self.interaction_radius
+        cloned.animation = (
+            copy.deepcopy(self.animation)
+            if isinstance(self.animation, (dict, list))
+            else self.animation
         )
+        cloned.pixel_edits = (
+            copy.deepcopy(self.pixel_edits) if self.pixel_edits else None
+        )
+        return cloned
 
     def to_dict(self) -> Dict[str, Any]:
         data = {
@@ -295,6 +301,8 @@ class MapItem:
 class Layer:
     """A single layer or layer group in the map."""
 
+    CHUNK_SIZE = 32
+
     def __init__(
         self,
         name: str = "Layer",
@@ -332,6 +340,24 @@ class Layer:
         # Freeform objects / props
         self.objects: List[MapItem] = []
         self.collisions: List[CollisionObject] = []
+        # Lightweight dirty-tracking revisions for chunk-cached rendering
+        self._revision: int = 0
+        self._clear_revision: int = 0
+        self._chunk_revisions: Dict[Tuple[int, int], int] = {}
+
+    def bump_revision(self, col: Optional[int] = None, row: Optional[int] = None) -> None:
+        """Marks either a specific chunk (col, row) or the entire layer dirty."""
+        self._revision += 1
+        if col is not None and row is not None:
+            cs = self.CHUNK_SIZE
+            self._chunk_revisions[(col // cs, row // cs)] = self._revision
+        else:
+            self._clear_revision = self._revision
+            self._chunk_revisions.clear()
+
+    def get_chunk_revision(self, cx: int, cy: int) -> Tuple[int, int]:
+        """Returns a monotonic revision token for chunk (cx, cy)."""
+        return (self._clear_revision, self._chunk_revisions.get((cx, cy), 0))
 
     def set_tile(self, col: int, row: int, item: Optional[MapItem]) -> Optional[MapItem]:
         prev = self.tiles.get((col, row))
@@ -342,13 +368,17 @@ class Layer:
             item.row = row
             item.item_type = ItemType.TILE
             self.tiles[(col, row)] = item
+        self.bump_revision(col, row)
         return prev
 
     def get_tile(self, col: int, row: int) -> Optional[MapItem]:
         return self.tiles.get((col, row))
 
     def remove_tile(self, col: int, row: int) -> Optional[MapItem]:
-        return self.tiles.pop((col, row), None)
+        removed = self.tiles.pop((col, row), None)
+        if removed is not None:
+            self.bump_revision(col, row)
+        return removed
 
     def add_object(self, obj: MapItem) -> None:
         obj.item_type = ItemType.OBJECT
@@ -391,6 +421,7 @@ class Layer:
         self.tiles.clear()
         self.objects.clear()
         self.collisions.clear()
+        self.bump_revision()
 
     def clone(self, new_name: Optional[str] = None) -> "Layer":
         cloned = Layer(

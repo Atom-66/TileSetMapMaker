@@ -71,16 +71,62 @@ class RenderEngine:
     Supports layer groups, opacity hierarchies, freeform objects with rotation and scaling.
     """
 
+    CHUNK_SIZE = 32  # 32x32 tiles per cached layer chunk
+
     def __init__(self, asset_manager: AssetManager, autotile_engine: Optional[object] = None):
         self.asset_manager = asset_manager
         self.autotile_engine = autotile_engine
         self.animation_scheduler = AnimationScheduler()
         self.metrics = PerformanceMetrics()
         self._tile_pixmap_cache: OrderedDict[
-            Tuple[str, int, int, int, int], QPixmap
+            Tuple, QPixmap
         ] = OrderedDict()
+        self._tile_cache_bytes: int = 0
         self._tile_cache_limit = 2048
         self._tile_cache_limit_bytes = 64 * 1024 * 1024
+        # Bounded LRU ChunkCache: key -> (QPixmap | None, bytes)
+        self.chunk_caching_enabled: bool = True
+        self._chunk_cache: OrderedDict[Tuple, Tuple[Optional[QPixmap], int]] = OrderedDict()
+        self._chunk_cache_bytes: int = 0
+        self._chunk_cache_limit_bytes: int = 96 * 1024 * 1024
+        self._chunk_generation: int = 0
+        self._chunk_hits: int = 0
+        self._chunk_misses: int = 0
+
+    def invalidate_chunks(self, layer_id: Optional[str] = None) -> None:
+        """Invalidates cached chunks globally or for a specific layer."""
+        if layer_id is None:
+            self._chunk_generation += 1
+            self._chunk_cache.clear()
+            self._chunk_cache_bytes = 0
+            return
+        to_del = [k for k in self._chunk_cache.keys() if k[1] == layer_id]
+        for k in to_del:
+            _, b = self._chunk_cache.pop(k)
+            self._chunk_cache_bytes = max(0, self._chunk_cache_bytes - b)
+
+    def clear_caches(self) -> None:
+        """Clears both tile pixmap and layer chunk caches."""
+        self._tile_pixmap_cache.clear()
+        self._tile_cache_bytes = 0
+        self.invalidate_chunks()
+
+    def get_cache_stats(self) -> dict:
+        """Returns bounded cache diagnostics for Performance Diagnostics and HUD."""
+        total = self._chunk_hits + self._chunk_misses
+        hit_rate = (self._chunk_hits / total * 100.0) if total > 0 else 0.0
+        return {
+            "chunk_caching_enabled": self.chunk_caching_enabled,
+            "chunk_size_tiles": self.CHUNK_SIZE,
+            "chunk_count": len(self._chunk_cache),
+            "chunk_cache_mb": round(self._chunk_cache_bytes / (1024 * 1024), 2),
+            "chunk_cache_limit_mb": round(self._chunk_cache_limit_bytes / (1024 * 1024), 2),
+            "chunk_hits": self._chunk_hits,
+            "chunk_misses": self._chunk_misses,
+            "chunk_hit_rate_pct": round(hit_rate, 1),
+            "tile_cache_count": len(self._tile_pixmap_cache),
+            "tile_cache_mb": round(self._tile_cache_bytes / (1024 * 1024), 2),
+        }
 
     def set_animation_preview_enabled(self, enabled: bool) -> None:
         """Enables or pauses all application animations without deleting definitions."""
@@ -251,6 +297,7 @@ class RenderEngine:
                 if has_pe:
                     tile_pixmap = apply_pixel_edits_to_pixmap(tile_pixmap, pe)
                 self._tile_pixmap_cache[cache_key] = tile_pixmap
+                self._tile_cache_bytes += tile_pixmap.width() * tile_pixmap.height() * 4
                 self._evict_tile_cache()
 
             if has_transform:
@@ -284,13 +331,128 @@ class RenderEngine:
     def _evict_tile_cache(self) -> None:
         while len(self._tile_pixmap_cache) > 1 and (
             len(self._tile_pixmap_cache) > self._tile_cache_limit
-            or sum(
-                pixmap.width() * pixmap.height() * 4
-                for pixmap in self._tile_pixmap_cache.values()
-            )
-            > self._tile_cache_limit_bytes
+            or self._tile_cache_bytes > self._tile_cache_limit_bytes
         ):
-            self._tile_pixmap_cache.popitem(last=False)
+            _, evicted = self._tile_pixmap_cache.popitem(last=False)
+            self._tile_cache_bytes = max(
+                0, self._tile_cache_bytes - evicted.width() * evicted.height() * 4
+            )
+
+    def _evict_chunk_cache(self) -> None:
+        while len(self._chunk_cache) > 1 and self._chunk_cache_bytes > self._chunk_cache_limit_bytes:
+            _, (_, evicted_bytes) = self._chunk_cache.popitem(last=False)
+            self._chunk_cache_bytes = max(0, self._chunk_cache_bytes - evicted_bytes)
+
+    def _item_is_animated(self, item: MapItem) -> bool:
+        if not self.animation_scheduler.enabled:
+            return False
+        anim = getattr(item, "animation", None)
+        if isinstance(anim, dict):
+            if anim.get("enabled"):
+                return True
+        elif isinstance(anim, AnimationDefinition) and anim.enabled:
+            return True
+        props = getattr(item, "properties", None)
+        if props and self.autotile_engine is not None:
+            autotile_id = props.get("autotile_id")
+            if autotile_id:
+                autotile = self.autotile_engine.get_rpg_autotile(autotile_id)
+                if autotile is not None:
+                    a2 = getattr(autotile, "animation", None)
+                    if isinstance(a2, dict) and a2.get("enabled"):
+                        return True
+                    if isinstance(a2, AnimationDefinition) and a2.enabled:
+                        return True
+        return False
+
+    def _item_overflows_cell(self, item: MapItem, ts: int) -> bool:
+        return (
+            item.dest_w > ts
+            or item.dest_h > ts
+            or item.offset_x != 0
+            or item.offset_y != 0
+            or abs(item.scale_x) > 1.0001
+            or abs(item.scale_y) > 1.0001
+            or abs(item.rotation % 90.0) > 0.001
+        )
+
+    def _render_layer_tiles_chunked(
+        self,
+        painter: QPainter,
+        layer: Layer,
+        ts: int,
+        min_col: int,
+        max_col: int,
+        min_row: int,
+        max_row: int,
+    ) -> None:
+        cs = self.CHUNK_SIZE
+        min_cx = min_col // cs
+        max_cx = max_col // cs
+        min_cy = min_row // cs
+        max_cy = max_row // cs
+        chunk_px = cs * ts
+        tiles_dict = layer.tiles
+        tile_count = len(tiles_dict)
+        get_tile = tiles_dict.get
+        asset_gen = getattr(self.asset_manager, "cache_generation", 0)
+
+        for cy in range(min_cy, max_cy + 1):
+            r0 = cy * cs
+            r1 = r0 + cs
+            y_px = r0 * ts
+            for cx in range(min_cx, max_cx + 1):
+                c0 = cx * cs
+                c1 = c0 + cs
+                x_px = c0 * ts
+                rev = layer.get_chunk_revision(cx, cy) if hasattr(layer, "get_chunk_revision") else (0, 0)
+                ckey = (self._chunk_generation, asset_gen, layer.id, cx, cy, ts, rev, tile_count)
+
+                cached = self._chunk_cache.get(ckey)
+                if cached is not None:
+                    self._chunk_hits += 1
+                    self._chunk_cache.move_to_end(ckey)
+                    pm, _ = cached
+                    if pm is not None:
+                        painter.drawPixmap(x_px, y_px, pm)
+                    continue
+
+                self._chunk_misses += 1
+                chunk_items: List[MapItem] = []
+                can_cache = True
+                for r in range(r0, r1):
+                    for c in range(c0, c1):
+                        item = get_tile((c, r))
+                        if item is not None:
+                            chunk_items.append(item)
+                            if can_cache and (self._item_is_animated(item) or self._item_overflows_cell(item, ts)):
+                                can_cache = False
+
+                if not chunk_items:
+                    # Cache empty chunk sentinel (0 bytes)
+                    self._chunk_cache[ckey] = (None, 0)
+                    continue
+
+                if not can_cache:
+                    for item in chunk_items:
+                        self.draw_item(painter, item, ts)
+                    continue
+
+                pm = QPixmap(chunk_px, chunk_px)
+                pm.fill(Qt.GlobalColor.transparent)
+                cp = QPainter(pm)
+                cp.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+                cp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+                cp.translate(-x_px, -y_px)
+                for item in chunk_items:
+                    self.draw_item(cp, item, ts)
+                cp.end()
+
+                byte_size = chunk_px * chunk_px * 4
+                self._chunk_cache[ckey] = (pm, byte_size)
+                self._chunk_cache_bytes += byte_size
+                self._evict_chunk_cache()
+                painter.drawPixmap(x_px, y_px, pm)
 
     def render_layer(
         self,
@@ -324,9 +486,23 @@ class RenderEngine:
         elif bm == "add":
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
 
-        # 1. Grid tiles with Viewport Culling (TASK-1403)
+        # 1. Grid tiles with Chunk Caching & Viewport Culling
         ts = project.tile_size
-        if local_clip is not None and len(layer.tiles) > 32:
+        if self.chunk_caching_enabled and len(layer.tiles) > 32:
+            if local_clip is not None:
+                min_col = int(math.floor(local_clip.left() / ts)) - 1
+                max_col = int(math.ceil(local_clip.right() / ts)) + 1
+                min_row = int(math.floor(local_clip.top() / ts)) - 1
+                max_row = int(math.ceil(local_clip.bottom() / ts)) + 1
+            else:
+                min_col = 0
+                max_col = max(0, project.map_width - 1)
+                min_row = 0
+                max_row = max(0, project.map_height - 1)
+            self._render_layer_tiles_chunked(
+                painter, layer, ts, min_col, max_col, min_row, max_row
+            )
+        elif local_clip is not None and len(layer.tiles) > 32:
             min_col = int(math.floor(local_clip.left() / ts)) - 1
             max_col = int(math.ceil(local_clip.right() / ts)) + 1
             min_row = int(math.floor(local_clip.top() / ts)) - 1

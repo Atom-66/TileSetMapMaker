@@ -1,0 +1,20 @@
+[package]
+name = "tmm_native"
+version = "9.0.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Native Rust computational core for TileSet Map Maker (PyO3 + Rayon)"
+
+[lib]
+name = "tmm_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = { version = "0.24", features = ["extension-module", "abi3-py310"] }
+rayon = "1.10"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

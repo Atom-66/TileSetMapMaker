@@ -83,8 +83,17 @@ Zaznacz kafelek lub obszar w **Generatorze ścieżek**. Tryb **Automatyczny** na
 - Import i eksport formatu **TMX / TSX** (Tiled).
 - Eksport gotowego pakietu zasobów (bundle).
 
+## Architektura hybrydowa (Python + PyQt6 + Rust Core)
+
+Od wersji **v9.0.0** TileSet Map Maker wykorzystuje architekturę hybrydową:
+- **Python + PyQt6** do interfejsu, dokowania na wielu monitorach, motywów i zarządzania projektami, w połączeniu z **renderowaniem kafelkowym z Chunk Cache (32×32)** (`ChunkCache` + dirty regions + viewport culling).
+- **Kompilowany silnik Rust Core (`native/` → `tmm_native`, PyO3 + Rayon)** do obliczeniowo wymagających operacji: Flood Fill i diff RGBA w Edytorze pikselowym, wielowątkowej analizy cech i zgodności krawędzi w generatorze Paths, wypełniania mapy oraz skanowania przezroczystości.
+- **Brak wymagań dla użytkownika końcowego:** Oficjalne paczki Windows `.exe` i Linux `.AppImage` zawierają gotowy, skompilowany moduł Rust Core — użytkownik nie musi instalować Rusta ani Pythona.
+- **Szczegółowe benchmarki i mapa drogowa:** Zobacz [PERFORMANCE_ROADMAP.pl.md](PERFORMANCE_ROADMAP.pl.md).
+
 ## Budowanie lokalne
 
+- **Rust Core (dla deweloperów uruchamiających ze źródeł, wymaga Rust/Cargo):** `python3 build.py --target native`
 - **Linux AppImage:** `./build-linux.sh` (lub `python3 build.py --target appimage`)
 - **Windows EXE (na Windowsie):** `build-windows.bat` (lub `python build.py --target exe`)
 - **Windows EXE (z Linuxa przez Wine):** `bash build-windows.sh`

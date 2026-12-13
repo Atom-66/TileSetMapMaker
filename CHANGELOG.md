@@ -4,6 +4,25 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.0.0] - 2026-12-13
+
+### Major Architecture Upgrade — Hybrid Python + Rust Core & Chunk-Cached Rendering
+- **Compiled Rust Core (`native/` → `tmm_native`, PyO3 `abi3-py310` + Rayon):**
+  - Added a compiled Rust acceleration engine (`native/src/{lib,pixels,map,paths}.rs`) with explicit runtime loader & status reporting (`tileset_map_maker/core/native_bridge.py`).
+  - Accelerated **Pixel Editor** flood fill (`pixel_flood_fill_rgba`, up to **1,592× faster** on 256×256 RGBA) and non-destructive pixel diffing (`diff_rgba_buffers`, up to **13.9× faster**) with bit-exact parity.
+  - Accelerated **Paths Generator** prebuilt tile feature extraction & edge compatibility scoring across all CPU threads via Rayon (`analyze_tileset_features_rgba`, **32.4× faster** on 48-tile sets).
+  - Accelerated **Map Flood Fill** (`grid_flood_fill_i32`) + eliminated redundant `MapItem.clone()` allocations (**3.5× faster**, **-45% peak RAM** on 128×128 maps).
+  - Accelerated empty-tile alpha detection in `TilesetExporter` (`is_rgba_completely_transparent`, contributing to **8.0× faster** selected-tile ZIP export).
+- **Chunk-Cached Rendering (`ChunkCache` 32×32 tiles/layer + Dirty Regions):**
+  - Added per-layer 32×32-tile `QPixmap` chunk caching with bounded 96 MB LRU eviction, O(1) dirty-chunk tracking (`Layer._chunk_revisions` + `AssetManager.cache_generation`), and automatic live bypass for animated or overflowing tiles.
+  - Reduced viewport frame time from **221–437 ms** down to **1.99–2.78 ms** (**111×–157× faster**) while maintaining exact nearest-neighbor pixel-art fidelity.
+- **Performance Diagnostics & Optional Performance Monitor HUD:**
+  - Extended `Help → Export Diagnostics...` with `performance_diagnostics` (Rust Core status/version/Rayon threads, render backend, frame time/FPS, cross-platform RAM usage, bounded cache stats, recent operation timings).
+  - Added an off-by-default `View → Performance Monitor (HUD)` toggle displaying live frame time, FPS, RAM, chunk cache hit rate, and Rust Core status.
+- **Zero-Setup Distribution & Documentation:**
+  - Integrated Rust Core release compilation into `build.py` (`--target native`, `exe`, `appimage`, `source`), `TileSetMapMaker.spec`, and `.github/workflows/build.yml` (with Cargo caching) so end users of Windows EXE and Linux AppImage need zero Rust/Python setup.
+  - Added repeatable benchmark suite (`benchmarks/run_benchmarks.py`), parity tests (`tests/test_rust_core_and_performance.py`), and bilingual `PERFORMANCE_ROADMAP.md` / `PERFORMANCE_ROADMAP.pl.md`.
+
 ## [8.0.2] - 2026-12-13
 
 ### Bug fixes

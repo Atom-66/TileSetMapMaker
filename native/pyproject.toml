@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "tmm-native"
+version = "9.0.0"
+requires-python = ">=3.10"
+license = { text = "GPL-2.0-or-later" }
+
+[tool.maturin]
+module-name = "tmm_native"
+features = ["pyo3/extension-module"]

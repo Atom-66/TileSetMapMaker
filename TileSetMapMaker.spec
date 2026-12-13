@@ -1,17 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
 
+_native_binaries = []
+for _fname in ('tmm_native.so', 'tmm_native.pyd'):
+    _candidate = os.path.join('tileset_map_maker', _fname)
+    if os.path.isfile(_candidate):
+        _native_binaries.append((_candidate, 'tileset_map_maker'))
 
 a = Analysis(
     ['run_app.py'],
     pathex=[],
-    binaries=[],
+    binaries=_native_binaries,
     datas=[
         ('icons', 'icons'),
         ('LICENSE', '.'),
         ('THIRD_PARTY_NOTICES.md', '.'),
         ('AUTHORS.md', '.'),
     ],
-    hiddenimports=[],
+    hiddenimports=['tileset_map_maker.tmm_native'] if _native_binaries else [],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

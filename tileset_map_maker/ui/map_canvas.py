@@ -89,6 +89,7 @@ class MapCanvas(QWidget):
         self.show_grid = True
         self.grid_color = QColor(255, 255, 255, 35)
         self.show_hud = True
+        self.show_perf_hud = False
         self.cursor_tile_col: int = 0
         self.cursor_tile_row: int = 0
         self.cursor_px_x: float = 0.0
@@ -411,6 +412,48 @@ class MapCanvas(QWidget):
 
             painter.setPen(QColor(theme_colors["hud_text"]))
             painter.drawText(hud_rect, Qt.AlignmentFlag.AlignCenter, hud_text)
+            painter.restore()
+
+        # Optional Performance Monitor HUD (off by default)
+        if self.show_perf_hud:
+            from ..core.native_bridge import get_native_status
+            metrics = self.render_engine.metrics
+            cache = self.render_engine.get_cache_stats()
+            nst = get_native_status()
+            core_str = (
+                f"Rust v{nst['version']} ({nst['rayon_threads']}T)"
+                if nst["active"]
+                else "Python fallback"
+            )
+            perf_text = (
+                f"Frame: {metrics.last_render_ms:.2f} ms ({metrics.estimated_fps:.0f} FPS)"
+                f"  |  RAM: {metrics.process_memory_mb():.0f} MB"
+                f"  |  Chunks: {cache['chunk_count']} ({cache['chunk_hit_rate_pct']:.0f}% hit)"
+                f"  |  Core: {core_str}"
+            )
+            painter.save()
+            font = painter.font()
+            font.setPointSize(9)
+            font.setFamily("Consolas")
+            painter.setFont(font)
+            fm = painter.fontMetrics()
+            text_w = fm.horizontalAdvance(perf_text)
+            text_h = fm.height()
+            pad_x, pad_y = 12, 6
+            box_w = text_w + pad_x * 2
+            box_h = text_h + pad_y * 2
+            box_x = self.width() - box_w - 14
+            box_y = 14
+            perf_rect = QRectF(box_x, box_y, box_w, box_h)
+
+            painter.setPen(QPen(QColor(theme_colors["hud_border"]), 1))
+            hud_background = QColor(theme_colors["hud_background"])
+            hud_background.setAlpha(215)
+            painter.setBrush(QBrush(hud_background))
+            painter.drawRoundedRect(perf_rect, 6, 6)
+
+            painter.setPen(QColor(theme_colors["hud_text"]))
+            painter.drawText(perf_rect, Qt.AlignmentFlag.AlignCenter, perf_text)
             painter.restore()
 
     def _theme_grid_color(self, theme_color: tuple[int, int, int, int]) -> QColor:

@@ -4,6 +4,25 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.0.0] - 2026-12-13
+
+### Duża modernizacja architektury — Hybrydowy silnik Python + Rust Core i Chunk Rendering
+- **Kompilowany silnik Rust Core (`native/` → `tmm_native`, PyO3 `abi3-py310` + Rayon):**
+  - Dodano natywny moduł obliczeniowy w języku Rust (`native/src/{lib,pixels,map,paths}.rs`) z jawnym loaderem i raportowaniem statusu (`tileset_map_maker/core/native_bridge.py`).
+  - Przyspieszono **Edytor pikselowy**: Flood Fill (`pixel_flood_fill_rgba`, do **1 592× szybciej** na 256×256 RGBA) oraz niedestrukcyjny diff pikseli (`diff_rgba_buffers`, do **13,9× szybciej**) z pełną zgodnością pikselową.
+  - Przyspieszono **Generator Paths**: równoległą ekstrakcję cech kafelków i macierz zgodności krawędzi na wszystkich rdzeniach CPU przez Rayon (`analyze_tileset_features_rgba`, **32,4× szybciej** na zestawie 48 kafelków).
+  - Przyspieszono **Wypełnianie mapy (Flood Fill)** (`grid_flood_fill_i32`) i wyeliminowano zbędne klonowanie `MapItem.clone()` (**3,5× szybciej**, **-45% szczytowego RAM** na mapie 128×128).
+  - Przyspieszono wykrywanie pustych kafelków w `TilesetExporter` (`is_rgba_completely_transparent`, łącznie **8,0× szybszy** eksport zaznaczonych kafelków do ZIP).
+- **Renderowanie kafelkowe z Chunk Cache (`ChunkCache` 32×32 kafelków/warstwę + Dirty Regions):**
+  - Dodano buforowanie warstw w chunkach `QPixmap` 32×32 z limitem pamięci LRU 96 MB, śledzeniem zmian O(1) (`Layer._chunk_revisions` + `AssetManager.cache_generation`) oraz automatycznym renderowaniem na żywo dla kafelków animowanych i wystających poza kratkę.
+  - Skrócono czas renderowania widoku z **221–437 ms** do **1,99–2,78 ms** (**111×–157× szybciej**) przy zachowaniu idealnej ostrości pixel artu.
+- **Diagnostyka wydajności i opcjonalny Monitor wydajności (HUD):**
+  - Rozszerzono `Pomoc → Eksportuj diagnostykę...` o sekcję `performance_diagnostics` (status/wersja Rust Core, liczba wątków Rayon, backend renderowania, czas klatki/FPS, zużycie RAM na Linux/Windows, statystyki cache, czasy ostatnich operacji).
+  - Dodano domyślnie wyłączony przełącznik `Widok → Monitor wydajności (HUD)` wyświetlający czas klatki, FPS, RAM, trafienia chunk cache oraz status Rust Core.
+- **Dystrybucja bez instalacji Rust po stronie użytkownika i dokumentacja:**
+  - Zintegrowano kompilację release Rust Core z `build.py` (`--target native`, `exe`, `appimage`, `source`), `TileSetMapMaker.spec` oraz `.github/workflows/build.yml` (z cache Cargo), dzięki czemu paczki Windows EXE i Linux AppImage działają od razu bez instalowania Rust czy Pythona.
+  - Dodano powtarzalny zestaw benchmarków (`benchmarks/run_benchmarks.py`), testy zgodności (`tests/test_rust_core_and_performance.py`) oraz dwujęzyczną mapę drogową `PERFORMANCE_ROADMAP.md` / `PERFORMANCE_ROADMAP.pl.md`.
+
 ## [8.0.2] - 2026-12-13
 
 ### Poprawki błędów

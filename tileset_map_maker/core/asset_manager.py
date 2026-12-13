@@ -46,6 +46,7 @@ class AssetManager(QObject):
         self.assets_changed.connect(self._missing_asset_ids.clear)
         self.rpg_autotiles: Dict[str, Any] = {}
         self._import_defaults_provider: Optional[Any] = None
+        self.cache_generation: int = 0
 
     def set_import_defaults_provider(self, provider: Any) -> None:
         """Bind a ConfigManager or callable returning the current global import_settings dict."""
@@ -92,6 +93,8 @@ class AssetManager(QObject):
 
     def invalidate_asset_caches(self, asset_id: str) -> None:
         """Evicts cached tile regions, thumbnails, and decoded images when tileset config changes."""
+        self.cache_generation += 1
+        self._pixmap_cache.pop(asset_id, None)
         self._image_cache.pop(asset_id, None)
         for key in [k for k in self._tile_region_cache if k[0] == asset_id]:
             self._tile_region_cache.pop(key, None)
@@ -99,6 +102,7 @@ class AssetManager(QObject):
             self._thumbnail_cache.pop(key, None)
 
     def _evict_autotile_caches(self, autotile_id: str) -> None:
+        self.cache_generation += 1
         self._pixmap_cache.pop(autotile_id, None)
         for key in [k for k in self._tile_region_cache if k[0] == autotile_id]:
             self._tile_region_cache.pop(key, None)

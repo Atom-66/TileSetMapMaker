@@ -46,6 +46,61 @@ def _copy_license_docs(target_dir: Path) -> None:
         shutil.copy2(doc_path, target_dir / doc)
 
 
+def build_native_core() -> Optional[Path]:
+    """Compiles the Rust Core PyO3 extension (`tmm_native`) and installs it into `tileset_map_maker/`."""
+    native_dir = ROOT / "native"
+    cargo_toml = native_dir / "Cargo.toml"
+    require_native = os.environ.get("TMM_REQUIRE_NATIVE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    if not cargo_toml.is_file():
+        if require_native:
+            raise RuntimeError("Missing native/Cargo.toml for Rust Core build.")
+        return None
+
+    cargo_bin = shutil.which("cargo")
+    if not cargo_bin:
+        msg = "Rust toolchain (cargo) not found; skipping native Rust Core compilation."
+        if require_native:
+            raise RuntimeError(msg)
+        print(f"Warning: {msg}", file=sys.stderr)
+        return None
+
+    print("Building Rust Core (tmm_native) in release mode...")
+    subprocess.run([cargo_bin, "build", "--release"], cwd=native_dir, check=True)
+
+    release_dir = native_dir / "target" / "release"
+    if os.name == "nt":
+        src = release_dir / "tmm_native.dll"
+        dst = ROOT / "tileset_map_maker" / "tmm_native.pyd"
+    elif sys.platform == "darwin":
+        src = release_dir / "libtmm_native.dylib"
+        dst = ROOT / "tileset_map_maker" / "tmm_native.so"
+    else:
+        src = release_dir / "libtmm_native.so"
+        dst = ROOT / "tileset_map_maker" / "tmm_native.so"
+
+    if not src.is_file():
+        raise RuntimeError(f"Expected compiled Rust Core library not found: {src}")
+
+    shutil.copy2(src, dst)
+    print(f"Installed Rust Core binary: {dst}")
+    return dst
+
+
+def _native_pyinstaller_args(native_path: Optional[Path]) -> list[str]:
+    if native_path is None or not native_path.is_file():
+        return []
+    return [
+        "--add-binary",
+        f"{native_path}{os.pathsep}tileset_map_maker",
+        "--hidden-import",
+        "tileset_map_maker.tmm_native",
+    ]
+
+
 def build_source_archive() -> Path:
     """Creates a GPL-compliant corresponding source archive for the current release."""
     output = ROOT / "dist" / f"{APP_NAME}-{APP_VERSION}-src.tar.gz"
@@ -68,6 +123,8 @@ def build_source_archive() -> Path:
         "LICENSE_AUDIT.md",
         "README.md",
         "README.pl.md",
+        "PERFORMANCE_ROADMAP.md",
+        "PERFORMANCE_ROADMAP.pl.md",
         "AGENTS.md",
         "pyproject.toml",
         "requirements-build.txt",
@@ -80,6 +137,8 @@ def build_source_archive() -> Path:
     ]
     include_dirs = [
         "tileset_map_maker",
+        "native",
+        "benchmarks",
         "icons",
         "schema",
         "scripts",
@@ -97,7 +156,11 @@ def build_source_archive() -> Path:
             if not d.is_dir():
                 continue
             for item in sorted(d.rglob("*")):
-                if "__pycache__" in item.parts or item.suffix == ".pyc":
+                if (
+                    "__pycache__" in item.parts
+                    or "target" in item.parts
+                    or item.suffix in {".pyc", ".so", ".pyd", ".dll", ".dylib"}
+                ):
                     continue
                 if item.is_file():
                     tf.add(item, arcname=f"{prefix}/{item.relative_to(ROOT).as_posix()}")
@@ -157,6 +220,7 @@ def build_executable() -> None:
     if os.name != "nt":
         raise RuntimeError("Plik EXE należy budować w systemie Windows.")
 
+    native_path = build_native_core()
     spec_dir = ROOT / "build" / "windows-spec"
     spec_dir.mkdir(parents=True, exist_ok=True)
     ico_path = _generate_windows_icon(spec_dir / "TileSetMapMaker.ico")
@@ -181,6 +245,7 @@ def build_executable() -> None:
             *icon_args,
             "--add-data",
             f"{ROOT / 'icons'}{os.pathsep}icons",
+            *_native_pyinstaller_args(native_path),
             *_license_add_data_args(),
             str(ROOT / "run_app.py"),
         ],
@@ -201,6 +266,7 @@ def build_appimage() -> None:
             "Nie znaleziono appimagetool. Zainstaluj appimagetool i dodaj go do PATH."
         )
 
+    native_path = build_native_core()
     output = ROOT / "dist" / f"{APP_NAME}-{platform.machine()}.AppImage"
     output.parent.mkdir(parents=True, exist_ok=True)
     staging_root = ROOT / "build" / "appimage"
@@ -226,6 +292,7 @@ def build_appimage() -> None:
                 str(staging),
                 "--add-data",
                 f"{ROOT / 'icons'}{os.pathsep}icons",
+                *_native_pyinstaller_args(native_path),
                 *_license_add_data_args(),
                 str(ROOT / "run_app.py"),
             ],
@@ -299,7 +366,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--target",
-        choices=("appimage", "exe", "source"),
+        choices=("appimage", "exe", "source", "native"),
         default=default_target,
         required=default_target is None,
         help="format do zbudowania (domyślnie: format bieżącego systemu)",
@@ -330,6 +397,8 @@ def main() -> int:
             build_executable()
         elif args.target == "source":
             build_source_archive()
+        elif args.target == "native":
+            build_native_core()
         else:
             build_appimage()
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:

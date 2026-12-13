@@ -6,3 +6,6 @@ __pycache__/
 *.py[cod]
 build-version.txt
 /.git-credentials
+native/target/
+tileset_map_maker/tmm_native.so
+tileset_map_maker/tmm_native.pyd

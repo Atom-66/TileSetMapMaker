@@ -126,7 +126,24 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install -r requirements-build.txt
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Build & verify Rust Core (tmm_native)
+        env:
+          TMM_REQUIRE_NATIVE: "1"
+        run: |
+          python build.py --target native
+          python -c "from tileset_map_maker.core.native_bridge import get_native_status; st = get_native_status(); print(st); assert st['active']"
+
       - name: Build Windows EXE
+        env:
+          TMM_REQUIRE_NATIVE: "1"
         run: python build.py --target exe
 
       - name: Package & verify Windows EXE
@@ -205,6 +222,21 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install -r requirements-build.txt
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Build & verify Rust Core (tmm_native)
+        env:
+          TMM_REQUIRE_NATIVE: "1"
+        run: |
+          python build.py --target native
+          python -c "from tileset_map_maker.core.native_bridge import get_native_status; st = get_native_status(); print(st); assert st['active']"
+
       - name: Cache appimagetool
         id: cache-appimagetool
         uses: actions/cache@v4
@@ -222,6 +254,8 @@ jobs:
           chmod +x ~/.cache/appimagetool/appimagetool
 
       - name: Build AppImage
+        env:
+          TMM_REQUIRE_NATIVE: "1"
         run: |
           chmod +x "$HOME/.cache/appimagetool/appimagetool"
           APPIMAGETOOL="$HOME/.cache/appimagetool/appimagetool" python build.py --target appimage

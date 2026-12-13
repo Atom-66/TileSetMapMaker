@@ -11,6 +11,7 @@ from typing import Callable, Iterable, List, Optional, Tuple
 from PIL import Image
 
 from ..models.asset import Asset, TilesetConfig
+from .native_bridge import get_native_module, qimage_to_rgba_bytes
 
 
 class TilesetExportError(Exception):
@@ -254,11 +255,14 @@ def is_qimage_completely_transparent(image: object) -> bool:
 
     if not isinstance(image, QImage) or image.isNull():
         return True
-    rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
-    w = rgba.width()
-    h = rgba.height()
+    w = image.width()
+    h = image.height()
     if w <= 0 or h <= 0:
         return True
+    native = get_native_module()
+    if native is not None:
+        return bool(native.is_rgba_completely_transparent(qimage_to_rgba_bytes(image)))
+    rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
     bpl = rgba.bytesPerLine()
     ptr = rgba.constBits()
     ptr.setsize(bpl * h)

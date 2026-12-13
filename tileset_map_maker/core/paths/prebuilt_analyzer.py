@@ -41,6 +41,7 @@ from .material_classifier import (
     analyze_material_properties,
 )
 from .models import CustomPathVariant, EDGE_DIRECTIONS, EdgeSignature, OPPOSITE_EDGE
+from ..native_bridge import OperationTimer, get_native_module, qimage_to_rgba_bytes
 
 
 # 4-way cardinal mask -> all canonical 8-way blob masks sharing those cardinal bits
@@ -442,6 +443,7 @@ def detect_prebuilt_layout_organization(
         max_cols = sheet.width() // tw
         max_rows = sheet.height() // th
         feats: List[TileEdgeFeature] = []
+        non_empty_cells: List[Tuple[int, int]] = []
         for lr in range(h_tiles):
             rr = row + lr
             if rr < 0 or rr >= max_rows:
@@ -451,7 +453,9 @@ def detect_prebuilt_layout_organization(
                 if cc < 0 or cc >= max_cols:
                     continue
                 if not _cell_is_empty(sheet, cc * tw, rr * th, tw, th):
-                    feats.append(extract_tile_feature(sheet, cc, rr, tw, th))
+                    non_empty_cells.append((cc, rr))
+        if non_empty_cells:
+            feats, _ = extract_tile_features_batch(sheet, non_empty_cells, tw, th, compute_compat=False)
 
         if len(feats) >= 4:
             def _q_edge(val: float) -> int:
@@ -700,6 +704,108 @@ def extract_tile_feature(sheet: QImage, col: int, row: int, tw: int, th: int) ->
         while len(_FEATURE_CACHE) > _FEATURE_CACHE_MAX:
             _FEATURE_CACHE.popitem(last=False)
     return feat
+
+
+def extract_tile_features_batch(
+    sheet: QImage,
+    cells: Sequence[Tuple[int, int]],
+    tw: int,
+    th: int,
+    *,
+    compute_compat: bool = False,
+) -> Tuple[List[TileEdgeFeature], List[Tuple[int, int, str, float]]]:
+    """
+    Batch-extracts TileEdgeFeature for all `cells` (using Rust + Rayon when active),
+    populating `_FEATURE_CACHE` and optionally computing the all-pairs compatibility
+    list `[(i, j, direction, score), ...]` in parallel.
+    """
+    cell_list = [(int(c), int(r)) for c, r in cells]
+    if not cell_list or sheet.isNull() or tw <= 0 or th <= 0:
+        return [], []
+
+    native = get_native_module()
+    if native is not None and len(cell_list) >= 4:
+        ckey_sheet = int(sheet.cacheKey())
+        # Check if everything is already cached (only skip native when compute_compat is False)
+        if not compute_compat:
+            cached_all: List[Optional[TileEdgeFeature]] = []
+            missing = False
+            with _FEATURE_CACHE_LOCK:
+                for c, r in cell_list:
+                    hit = _FEATURE_CACHE.get((ckey_sheet, tw, th, c, r))
+                    if hit is None:
+                        missing = True
+                        break
+                    cached_all.append(hit)
+            if not missing:
+                return [f for f in cached_all if f is not None], []
+
+        with OperationTimer("paths_analyze_batch"):
+            min_c = min(c for c, _ in cell_list)
+            max_c = max(c for c, _ in cell_list)
+            min_r = min(r for _, r in cell_list)
+            max_r = max(r for _, r in cell_list)
+            span_c = max_c - min_c + 1
+            span_r = max_r - min_r + 1
+            rgba = qimage_to_rgba_bytes(sheet)
+            raw_feats, compat_vec = native.analyze_tileset_features_rgba(
+                rgba,
+                sheet.width(),
+                sheet.height(),
+                min_c,
+                min_r,
+                span_c,
+                span_r,
+                int(tw),
+                int(th),
+                1 if compute_compat else None,
+            )
+            by_pos: Dict[Tuple[int, int], TileEdgeFeature] = {}
+            with _FEATURE_CACHE_LOCK:
+                for rf in raw_feats:
+                    col = int(rf["col"])
+                    row = int(rf["row"])
+                    mrgb = rf["mean_rgb"]
+                    feat = TileEdgeFeature(
+                        col=col,
+                        row=row,
+                        tw=int(tw),
+                        th=int(th),
+                        alpha_ratio=float(rf["alpha_ratio"]),
+                        mean_rgb=(float(mrgb[0]), float(mrgb[1]), float(mrgb[2])),
+                        edge_bins=dict(rf["edge_bins"]),
+                        edge_alpha=dict(rf["edge_alpha"]),
+                        corner_alpha=dict(rf["corner_alpha"]),
+                        gx=0.0,
+                        gy=0.0,
+                        is_empty=bool(rf["is_empty"]),
+                    )
+                    by_pos[(col, row)] = feat
+                    _FEATURE_CACHE[(ckey_sheet, tw, th, col, row)] = feat
+                while len(_FEATURE_CACHE) > _FEATURE_CACHE_MAX:
+                    _FEATURE_CACHE.popitem(last=False)
+            feats = [by_pos[pos] for pos in cell_list if pos in by_pos]
+            compat_out: List[Tuple[int, int, str, float]] = []
+            if compute_compat and compat_vec is not None:
+                n = len(raw_feats)
+                if n > 0 and len(compat_vec) == n * n:
+                    compat_out = [(i // n, i % n, "E", float(v)) for i, v in enumerate(compat_vec)]
+            return feats, compat_out
+
+    # Python fallback
+    feats = [extract_tile_feature(sheet, c, r, tw, th) for c, r in cell_list]
+    compat_out: List[Tuple[int, int, str, float]] = []
+    if compute_compat:
+        n = len(feats)
+        for i in range(n):
+            if feats[i].is_empty:
+                continue
+            for j in range(n):
+                if feats[j].is_empty:
+                    continue
+                for d in ("N", "E", "S", "W"):
+                    compat_out.append((i, j, d, compute_edge_compatibility(feats[i], d, feats[j])))
+    return feats, compat_out
 
 
 def compute_edge_compatibility(
@@ -1125,23 +1231,23 @@ def analyze_prebuilt_region(
                         cancelled=False,
                     )
 
-    # Step 1: Extract features for all non-empty tiles in the region
+    # Step 1: Extract features for all non-empty tiles in the region (batch-accelerated in Rust+Rayon)
     features: Dict[Tuple[int, int], TileEdgeFeature] = {}
-    total_cells = w_t * h_t
-    done = 0
+    region_cells: List[Tuple[int, int]] = []
     for dr in range(h_t):
-        if cancel_check and cancel_check():
-            return PrebuiltAnalysisResult(variants=preserved, cancelled=True)
         for dc in range(w_t):
             tc, tr_r = c0 + dc, r0 + dr
             if allowed_cells is not None and (tc, tr_r) not in allowed_cells:
                 continue
-            feat = extract_tile_feature(sheet, tc, tr_r, tw, th)
-            if not feat.is_empty:
-                features[(tc, tr_r)] = feat
-            done += 1
-        if progress_callback:
-            progress_callback(done, total_cells)
+            region_cells.append((tc, tr_r))
+    if cancel_check and cancel_check():
+        return PrebuiltAnalysisResult(variants=preserved, cancelled=True)
+    batch_feats, _ = extract_tile_features_batch(sheet, region_cells, tw, th, compute_compat=False)
+    for feat in batch_feats:
+        if not feat.is_empty:
+            features[(feat.col, feat.row)] = feat
+    if progress_callback:
+        progress_callback(len(region_cells), max(1, w_t * h_t))
 
     if not features:
         return PrebuiltAnalysisResult(
