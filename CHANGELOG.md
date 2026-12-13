@@ -4,6 +4,11 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [7.0.2] - 2026-12-13
+
+### Bug fixes
+- Fixed Paths painting the wrong preset when multiple paths share a tileset and terrain type. Brush and neighbor updates now preserve each tile's explicit preset identity, preventing independent paths from being mixed; identity is retained through erase, undo/redo, and project reload.
+
 ## [7.0.1] - 2026-12-13
 
 ### Bug fixes

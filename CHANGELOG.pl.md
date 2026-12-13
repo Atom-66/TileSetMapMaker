@@ -4,6 +4,11 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [7.0.2] - 2026-12-13
+
+### Poprawki błędów
+- Naprawiono malowanie niewłaściwym presetem Paths, gdy kilka ścieżek korzysta z tego samego tilesetu i rodzaju terenu. Pędzel i aktualizacja sąsiedztwa zachowują teraz jawne ID presetu kafelka, nie mieszając niezależnych ścieżek; tożsamość jest zachowywana także po usuwaniu, Undo/Redo oraz ponownym otwarciu projektu.
+
 ## [7.0.1] - 2026-12-13
 
 ### Poprawki błędów
