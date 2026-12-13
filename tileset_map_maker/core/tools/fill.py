@@ -4,7 +4,7 @@ from collections import deque
 from typing import Dict, List, Tuple, Optional, Set
 from .base import BaseTool, ToolContext
 from ...models.layer import MapItem
-from ..history import TileBatchCommand
+from ..history import TileBatchCommand, TileFillCommand
 from ..native_bridge import OperationTimer, get_native_module
 
 
@@ -104,17 +104,18 @@ class FillTool(BaseTool):
             use_random = bool(context.brush_settings.random_variant)
             avoid_adj = bool(context.brush_settings.avoid_adjacent)
             if not use_random:
-                batch_items: Dict[Tuple[int, int], Optional[MapItem]] = {}
-                tiles_get = layer.tiles.get
-                tpl_clone = replacement_template.clone
-                for cx, cy in coords:
-                    prev_tile = tiles_get((cx, cy))
-                    new_tile = tpl_clone()
-                    new_tile.col = cx
-                    new_tile.row = cy
-                    batch_items[(cx, cy)] = new_tile
-                    changes[(cx, cy)] = (prev_tile, new_tile)
-                layer.set_tiles_batch(batch_items)
+                if coords:
+                    before_non_empty = layer.fill_uniform_coords(coords, replacement_template)
+                    cmd = TileFillCommand(
+                        context.project,
+                        layer.id,
+                        coords,
+                        before_non_empty,
+                        replacement_template.clone(),
+                        description="Wypełnienie wiadrem",
+                    )
+                    context.history_manager.push(cmd)
+                return
             else:
                 for cx, cy in coords:
                     prev_tile = layer.get_tile(cx, cy)

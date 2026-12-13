@@ -103,7 +103,46 @@
 
 *\*Kolumna Python fallback dla testów renderowania była mierzona przed zmianą `CHUNK_SIZE=16` (przy `CHUNK_SIZE=32`).*
 
-## 7. Ocena architektoniczna — osiągnięty punkt malejącej opłacalności
-- **Renderowanie GPU (`QOpenGLWidget`):** Celowo niewłączane — `ChunkCache` 16×16 `QPixmap` zapewnia już **2,7–4,2 ms** w warm cache (~240–370 FPS) i **16,4 ms** przy aktywnym malowaniu (60+ FPS) przy idealnej ostrości pixel artu i braku regresji Wayland / KDE KWin / wielu monitorów / mieszanego DPI.
-- **Dalsza migracja do Rust:** **Osiągnięto punkt malejącej opłacalności dla aktualnego modelu danych w Pythonie.** Wszystkie czyste wąskie gardła CPU (flood fill i diff RGBA, skan alfa, równoległa analiza cech i krawędzi Paths na Rayon, flood fill siatki dla `FillTool` i `WandTool`) działają już w Rust. Pozostały narzut w `map_flood_fill_128x128` (~245 ms; sam Rust zajmuje <2 ms) oraz w cold chunk build wynika z tworzenia obiektów `MapItem` w Pythonie oraz wywołań C++ `QPainter.drawPixmap`. Przeniesienie tego do Rust wymagałoby przepisania modelu danych `Layer.tiles: Dict[(col, row), MapItem]` na gęste tablice Struct-of-Arrays w Rust w całej aplikacji — osobny projekt architektoniczny `v10+`.
-- **Weryfikacja Windows EXE:** Kompilacja Rust Core + PyInstaller + GitHub Actions (`build-windows`) są gotowe; kompilacja `.pyd` i smoke-test `.exe` wykonują się na `windows-latest` w CI.
+## 7. Końcowa optymalizacja po migracji Rust (`v9.5.0`) i rygorystyczne benchmarki v3
+- **Artefakty:** `benchmarks/v3_rust_v9.5.0.json` vs `benchmarks/v3_python_v9.5.0.json` (identyczna konfiguracja `CHUNK_SIZE=16`, zero rozbieżności, pomiary pamięci w izolowanych podprocesach).
+- **Optymalizacje wdrożone w `v9.5.0`:**
+  1. **Rozdzielenie statycznych i animowanych kafelków w `ChunkCache`:** Kafelki statyczne w chunku pozostają w cache `QPixmap` nawet gdy w tym samym chunku są animowane obiekty — skrócenie renderowania 50 animowanych obiektów na 256×256 z `42,95 ms` → **`6,78 ms` (147 FPS)** oraz 100 widocznych animowanych obiektów do **`11,69 ms` (85 FPS)**.
+  2. **Częściowa aktualizacja chunków in-place (`Layer._dirty_cells`):** Edycja ≤ 24 kafelków aktualizuje wyłącznie zmienione kratki bezpośrednio na istniejącym `QPixmap` (bez przebudowy 256 kafelków) — skrócenie czasu edycji 1 kafelka z `16,44–19,06 ms` → **`3,06–4,98 ms` (>200 FPS podczas malowania)**.
+  3. **Szybka ścieżka budowania statycznych chunków (`_draw_static_item_fast`):** Lokalny cache `QPixmap` tilesetu + całkowitoliczbowe `drawPixmap` — skrócenie cold renderingu o **~2,5×** (`406 ms → 173,1 ms` dla 128×128 5L; `874 ms → 344,4 ms` dla 256×256 10L).
+  4. **Zwarty `TileFillCommand` + `Layer.fill_uniform_coords()`:** Eliminacja pośrednich słowników 16 384 wpisów i podwójnego klonowania — skrócenie `map_flood_fill_128x128_e2e` z `245,3 ms` (`14,5 MB`) → **`113,6 ms` (`9,38 MB`, 9,8× szybciej i -81% sterty Pythona względem `v8.0.2`)**.
+
+### Pamięć w izolowanych podprocesach (brak kumulacji między scenariuszami)
+| Scenariusz | Otwarty RSS / PSS | Po zamknięciu RSS / PSS | Uwagi |
+|---|---:|---:|---|
+| Start bez projektu (PyQt6 + RenderEngine + Rust Core) | **55,0 / 25,7 MB** | — | Czysta baza |
+| `128×128` (5L) Otwórz → Zamknij × 3 cykle | **139,9 → 140,1 / 108,9 MB** | **65,4 → 70,0 / 38,8 MB** | Zero wycieków pamięci |
+| `512×512` (2L gęste = 524 288 kafelków) | **389,3 / 357,8 MB** | **76,1 / 44,6 MB** | Zwalnia ~313 MB po zamknięciu |
+
+*(Wcześniejsze 785,5 MB RSS w v2 wynikało z sekwencyjnego wykonywania wszystkich testów w jednym procesie i zatrzymywania aren pymalloc, a nie z realnego kosztu pojedynczego projektu.)*
+
+### Końcowe benchmarki v3 (`CHUNK_SIZE=16`, identyczne dane, Rust vs Python)
+| Benchmark (`v9.5.0`) | Rust mediana (`ms`) | Rust p95 (`ms`) | Python fallback (`ms`) | Przyspieszenie Rust | Główne źródło przyspieszenia |
+|---|---:|---:|---:|---:|---|
+| `render_cold_128x128_5L` | **173,07** | 179,94 | 173,35 | 1,0× | Szybki painter statyczny (Python+Qt) |
+| `render_warm_128x128_5L` | **2,85** | 3,54 | 2,81 | 1,0× | ChunkCache 16×16 QPixmap (Qt C++) |
+| `render_dirty_1tile_128x128_5L` | **3,06** | 4,15 | 2,94 | 1,0× | Częściowy patch in-place (Qt C++) |
+| `render_cold_256x256_10L` | **344,41** | 361,71 | 356,22 | 1,0× | Szybki painter statyczny (Python+Qt) |
+| `render_warm_256x256_10L` | **4,17** | 5,85 | 5,21 | 1,3× | ChunkCache 16×16 QPixmap (Qt C++) |
+| `render_dirty_1tile_256x256_10L` | **4,98** | 5,71 | 5,74 | 1,2× | Częściowy patch in-place (Qt C++) |
+| `render_256x256_50_animated` | **6,78** | 7,22 | 7,69 | 1,1× | Rozdzielenie static/dynamic w ChunkCache |
+| `render_256x256_100_animated` | **11,69** | 12,31 | 10,83 | 0,9× | Rozdzielenie static/dynamic w ChunkCache |
+| `render_256x256_250_animated` | **23,82** | 24,82 | 26,17 | 1,1× | Rozdzielenie static/dynamic w ChunkCache |
+| `render_256x256_500_animated` | **46,56** | 49,07 | 49,38 | 1,1× | Rozdzielenie static/dynamic w ChunkCache |
+| `render_256x256_1000_animated` | **100,77** | 116,08 | 84,70 | 0,8× | Liniowo (~0,095 ms/widoczny obiekt) |
+| `map_flood_fill_128x128_e2e` | **113,60** | 114,98 | 237,20 | **2,1×** | Rust scanline + `TileFillCommand` |
+| `map_flood_fill_128x128_undo_redo` | **92,18** | 100,85 | 92,64 | 1,0× | Zero-clone `restore_coords_snapshot` |
+| `wand_select_256x256` | **98,39** | 105,53 | 388,64 | **3,9×** | Rust `grid_flood_fill_i32` |
+| `pixel_flood_fill_256x256` | **0,68** | 0,83 | 1988,07 | **2 915×** | Rust scanline RGBA flood fill |
+| `pixel_diff_256x256` | **3,01** | 3,28 | 774,68 | **257×** | Rust RGBA buffer diff |
+| `paths_analyze_48_tiles` | **16,46** | 17,10 | 967,12 | **58,8×** | Rust + Rayon (16 wątków) |
+| `export_single_image_4x3_5L` | **0,78** | 1,08 | 0,79 | 1,0× | Przycinany Qt + Pillow |
+
+## 8. Ocena architektoniczna — osiągnięty punkt malejącej opłacalności
+- **Renderowanie GPU (`QOpenGLWidget`):** Celowo niewłączane — `ChunkCache 16×16` z częściowym patchem in-place i podziałem static/dynamic osiąga **2,9–4,2 ms** (warm), **3,1–5,0 ms** (aktywne malowanie) oraz **6,8–11,7 ms** przy 50–100 widocznych animowanych obiektach bez ryzyka regresji Wayland / KDE KWin / AMD / NVIDIA / Intel / mieszanego DPI.
+- **Dalsza migracja do Rust:** **Osiągnięto punkt malejącej opłacalności.** Wszystkie czyste wąskie gardła CPU działają już w Rust (`2,1× – 2 915×`), a renderowanie i eksport PNG opierają się na natywnym C/C++ (Qt i Pillow). Dalsze zejście poniżej ~110 ms w `map_flood_fill_128x128` wymagałoby zastąpienia obiektów Pythona `MapItem` gęstymi tablicami w Rust w całej aplikacji (ewentualny projekt `v10+`).
+- **Weryfikacja Windows EXE:** Kompilacja Rust Core + PyInstaller + GitHub Actions (`build-windows`) są gotowe; kompilacja `.pyd` i smoke-test `.exe` działają na `windows-latest` w CI.

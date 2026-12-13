@@ -4,6 +4,20 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.5.0] - 2026-12-14
+
+### Performance Optimizations — Static/Dynamic Chunk Split, In-Place Dirty Patching & Fast Cold Build
+- **Static/Dynamic Split in `ChunkCache`:**
+  - Separated static tiles from animated/overflowing items per 16×16 chunk so animated objects never force static tiles to be redrawn — cutting 50 visible animated objects on 256×256 from `42.95 ms` to **`6.78 ms` (147 FPS)** and 100 animated objects to **`11.69 ms` (85 FPS)**.
+- **In-Place Partial Dirty-Cell Patching (`Layer._dirty_cells`):**
+  - Small edits (≤ 24 cells per chunk) now patch only the modified tile rects directly on the cached chunk `QPixmap` — cutting dirty 1-tile edit+render latency from `16.44–19.06 ms` down to **`3.06–4.98 ms` (>200 FPS while painting)**.
+- **Zero-Allocation Fast Static Chunk Painter (`_draw_static_item_fast`):**
+  - Added per-chunk local asset pixmap caching and integer `drawPixmap` fast path — cutting cold rendering by **~2.5×** (`406 ms → 173.1 ms` on 128×128 5L; `874 ms → 344.4 ms` on 256×256 10L).
+- **Compact `TileFillCommand` & `Layer.fill_uniform_coords()`:**
+  - Eliminated intermediate 16,384-entry dicts and double cloning on uniform bucket fills — cutting `map_flood_fill_128x128_e2e` to **`113.6 ms`** and **`9.38 MB`** Python heap (**9.8× faster & -81% Python heap vs `v8.0.2`**).
+- **Isolated-Process Memory & v3 Benchmark Suite (`benchmarks/run_benchmarks_v3.py`):**
+  - Verified zero memory leaks across 3× project open/close cycles (`140.1 MB → 70.0 MB` RSS), true `512×512` (2L) footprint (`389.3 MB` open → `76.1 MB` after close), and 50–1,000 animated object scaling.
+
 ## [9.4.0] - 2026-12-14
 
 ### Performance Optimizations & Rigorous Benchmark Suite v2

@@ -81,6 +81,44 @@ class TileBatchCommand(Command):
         self.project.is_modified = True
 
 
+class TileFillCommand(Command):
+    """Compact, memory-efficient Undo/Redo command for uniform bucket fills.
+
+    Stores only the filled coordinate list, non-empty overwritten tiles, and a
+    single `after_template`, avoiding 2x MapItem duplication on large fills.
+    """
+
+    def __init__(
+        self,
+        project: Project,
+        layer_id: str,
+        coords: List[Tuple[int, int]],
+        before_non_empty: Dict[Tuple[int, int], MapItem],
+        after_template: MapItem,
+        description: str = "Wypełnienie wiadrem",
+    ):
+        super().__init__(description)
+        self.project = project
+        self.layer_id = layer_id
+        self.coords = coords
+        self.before_non_empty = before_non_empty
+        self.after_template = after_template
+
+    def execute(self) -> None:
+        layer = self.project.get_layer(self.layer_id)
+        if not layer:
+            return
+        layer.fill_uniform_coords(self.coords, self.after_template)
+        self.project.is_modified = True
+
+    def undo(self) -> None:
+        layer = self.project.get_layer(self.layer_id)
+        if not layer:
+            return
+        layer.restore_coords_snapshot(self.coords, self.before_non_empty)
+        self.project.is_modified = True
+
+
 class ObjectAddCommand(Command):
     """Command to add a freeform object/prop to a layer."""
 

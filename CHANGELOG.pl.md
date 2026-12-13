@@ -4,6 +4,20 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.5.0] - 2026-12-14
+
+### Optymalizacje wydajności — Podział static/dynamic w ChunkCache, częściowy patch in-place i szybki cold build
+- **Rozdzielenie kafelków statycznych i animowanych w `ChunkCache`:**
+  - Kafelki statyczne w chunku 16×16 pozostają w cache `QPixmap` nawet obok animowanych obiektów — skrócono renderowanie 50 widocznych animowanych obiektów na 256×256 z `42,95 ms` do **`6,78 ms` (147 FPS)** oraz 100 animowanych obiektów do **`11,69 ms` (85 FPS)**.
+- **Częściowa aktualizacja brudnych kafelków in-place (`Layer._dirty_cells`):**
+  - Edycje ≤ 24 kafelków w chunku aktualizują wyłącznie zmienione kratki bezpośrednio na istniejącym `QPixmap` — skrócono czas aktualizacji 1 kafelka z `16,44–19,06 ms` do **`3,06–4,98 ms` (>200 FPS podczas malowania)**.
+- **Szybka ścieżka budowania statycznych chunków (`_draw_static_item_fast`):**
+  - Dodano lokalny cache `QPixmap` i całkowitoliczbowe `drawPixmap` — przyspieszono cold rendering **~2,5×** (`406 ms → 173,1 ms` dla 128×128 5L; `874 ms → 344,4 ms` dla 256×256 10L).
+- **Zwarty `TileFillCommand` i `Layer.fill_uniform_coords()`:**
+  - Wyeliminowano pośrednie słowniki 16 384 wpisów przy wypełnianiu wiadrem — `map_flood_fill_128x128_e2e` spadło do **`113,6 ms`** i **`9,38 MB`** sterty Pythona (**9,8× szybciej i -81% sterty Pythona vs `v8.0.2`**).
+- **Izolowane testy pamięci i benchmarki v3 (`benchmarks/run_benchmarks_v3.py`):**
+  - Potwierdzono brak wycieków pamięci w 3 cyklach otwierania/zamykania projektu (`140,1 MB → 70,0 MB` RSS), realny koszt `512×512` (2L: `389,3 MB` → `76,1 MB` po zamknięciu) oraz skalowanie 50–1000 animowanych obiektów.
+
 ## [9.4.0] - 2026-12-14
 
 ### Optymalizacje wydajności i rygorystyczny zestaw benchmarków v2

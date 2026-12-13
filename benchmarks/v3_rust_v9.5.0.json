@@ -1,0 +1,181 @@
+{
+  "app_version": "9.4.0",
+  "python_version": "3.14.10",
+  "os": "Linux-7.3.8-1-cachyos-x86_64-with-glibc2.44",
+  "cpu_count": 16,
+  "chunk_size_tiles": 16,
+  "native_status": {
+    "active": true,
+    "engine": "rust",
+    "version": "9.0.0",
+    "rayon_threads": 16,
+    "loaded_from": "/home/atom/Dokumenty/Git/TileSetMapMaker/tileset_map_maker/tmm_native.so",
+    "error": null,
+    "forced_disabled": false
+  },
+  "benchmarks": {
+    "render_cold_128x128_5L": {
+      "median_ms": 173.073,
+      "p95_ms": 179.942,
+      "py_peak_mb": 0.014,
+      "rss_mb": 140.54,
+      "pss_mb": 110.52
+    },
+    "render_warm_128x128_5L": {
+      "median_ms": 2.853,
+      "p95_ms": 3.538,
+      "py_peak_mb": 0.003,
+      "rss_mb": 140.54,
+      "pss_mb": 110.52
+    },
+    "render_dirty_1tile_128x128_5L": {
+      "median_ms": 3.055,
+      "p95_ms": 4.152,
+      "py_peak_mb": 0.015,
+      "rss_mb": 140.61,
+      "pss_mb": 110.53
+    },
+    "render_cold_256x256_10L": {
+      "median_ms": 344.413,
+      "p95_ms": 361.707,
+      "py_peak_mb": 0.034,
+      "rss_mb": 554.53,
+      "pss_mb": 524.45
+    },
+    "render_warm_256x256_10L": {
+      "median_ms": 4.168,
+      "p95_ms": 5.847,
+      "py_peak_mb": 0.011,
+      "rss_mb": 554.53,
+      "pss_mb": 524.45
+    },
+    "render_dirty_1tile_256x256_10L": {
+      "median_ms": 4.977,
+      "p95_ms": 5.714,
+      "py_peak_mb": 0.007,
+      "rss_mb": 512.2,
+      "pss_mb": 482.12
+    },
+    "render_256x256_50_animated": {
+      "median_ms": 6.782,
+      "p95_ms": 7.219,
+      "py_peak_mb": 0.005,
+      "rss_mb": 535.68,
+      "pss_mb": 505.6
+    },
+    "render_256x256_100_animated": {
+      "median_ms": 11.688,
+      "p95_ms": 12.311,
+      "py_peak_mb": 0.005,
+      "rss_mb": 538.93,
+      "pss_mb": 508.86
+    },
+    "render_256x256_250_animated": {
+      "median_ms": 23.815,
+      "p95_ms": 24.816,
+      "py_peak_mb": 0.013,
+      "rss_mb": 540.95,
+      "pss_mb": 510.87
+    },
+    "render_256x256_500_animated": {
+      "median_ms": 46.558,
+      "p95_ms": 49.066,
+      "py_peak_mb": 0.005,
+      "rss_mb": 539.01,
+      "pss_mb": 508.93
+    },
+    "render_256x256_1000_animated": {
+      "median_ms": 100.772,
+      "p95_ms": 116.085,
+      "py_peak_mb": 0.013,
+      "rss_mb": 539.67,
+      "pss_mb": 509.59
+    },
+    "map_flood_fill_128x128_e2e": {
+      "median_ms": 113.602,
+      "p95_ms": 114.976,
+      "py_peak_mb": 9.377,
+      "rss_mb": 518.14,
+      "pss_mb": 488.0
+    },
+    "map_flood_fill_128x128_undo_redo": {
+      "median_ms": 92.177,
+      "p95_ms": 100.846,
+      "py_peak_mb": 8.111,
+      "rss_mb": 518.14,
+      "pss_mb": 488.0
+    },
+    "wand_select_256x256": {
+      "median_ms": 98.393,
+      "p95_ms": 105.529,
+      "py_peak_mb": 15.498,
+      "rss_mb": 527.73,
+      "pss_mb": 497.59
+    },
+    "pixel_flood_fill_256x256": {
+      "median_ms": 0.682,
+      "p95_ms": 0.834,
+      "py_peak_mb": 0.503,
+      "rss_mb": 527.73,
+      "pss_mb": 497.59
+    },
+    "pixel_diff_256x256": {
+      "median_ms": 3.012,
+      "p95_ms": 3.283,
+      "py_peak_mb": 1.07,
+      "rss_mb": 527.77,
+      "pss_mb": 497.62
+    },
+    "paths_analyze_48_tiles": {
+      "median_ms": 16.461,
+      "p95_ms": 17.101,
+      "py_peak_mb": 0.858,
+      "rss_mb": 527.91,
+      "pss_mb": 497.77
+    },
+    "export_single_image_4x3_5L": {
+      "median_ms": 0.775,
+      "p95_ms": 1.078,
+      "py_peak_mb": 0.131,
+      "rss_mb": 527.92,
+      "pss_mb": 497.77
+    }
+  },
+  "isolated_memory": {
+    "idle_startup": {
+      "rss_mb": 55.0,
+      "pss_mb": 25.68
+    },
+    "project_lifecycle_3x": {
+      "cycles": [
+        {
+          "cycle": 1,
+          "open_rss_mb": 139.89,
+          "open_pss_mb": 108.61,
+          "closed_rss_mb": 65.41,
+          "closed_pss_mb": 34.13
+        },
+        {
+          "cycle": 2,
+          "open_rss_mb": 140.12,
+          "open_pss_mb": 108.85,
+          "closed_rss_mb": 68.06,
+          "closed_pss_mb": 36.78
+        },
+        {
+          "cycle": 3,
+          "open_rss_mb": 140.12,
+          "open_pss_mb": 108.85,
+          "closed_rss_mb": 70.03,
+          "closed_pss_mb": 38.75
+        }
+      ]
+    },
+    "large_512x512_2L": {
+      "open_rss_mb": 389.27,
+      "open_pss_mb": 357.78,
+      "after_close_rss_mb": 76.05,
+      "after_close_pss_mb": 44.57
+    }
+  }
+}

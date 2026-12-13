@@ -103,7 +103,46 @@
 
 *\*Python fallback column for render tests was measured prior to the `CHUNK_SIZE=16` tuning (with `CHUNK_SIZE=32`).*
 
-## 7. Architectural Verdict — Diminishing Returns Point Reached
-- **GPU Rendering (`QOpenGLWidget`):** Intentionally not enabled; 16×16 `QPixmap` `ChunkCache` already delivers **2.7–4.2 ms** warm frames (~240–370 FPS) and **16.4 ms** active painting (60+ FPS) with exact nearest-neighbor pixel art and zero Wayland / KDE KWin / multi-monitor / mixed-DPI OpenGL context regressions.
-- **Further Rust Migration Assessment:** **The point of diminishing returns has been reached for the current Python-object data model.** All pure CPU hotspots (pixel flood fill, RGBA diffing, alpha scanning, Paths Rayon feature & edge compatibility, grid flood fill for FillTool & WandTool) are now in Rust. Remaining latency in `map_flood_fill_128x128` (~245 ms; Rust itself takes <2 ms) and cold chunk builds is dominated by Python `MapItem` object allocation and Qt C++ `QPainter.drawPixmap` calls. Moving those to Rust would require replacing `Layer.tiles: Dict[(col, row), MapItem]` with a dense Rust Struct-of-Arrays tile store across every tool, Undo command, serializer, and dialog — a separate future v10+ data-model rewrite rather than incremental migration.
+## 7. Final Post-Migration Optimization (`v9.5.0`) & Rigorous v3 Benchmarks
+- **Artifacts:** `benchmarks/v3_rust_v9.5.0.json` vs `benchmarks/v3_python_v9.5.0.json` (identical `CHUNK_SIZE=16` configuration, no mismatches, isolated subprocess memory profiling).
+- **Optimizations Delivered in `v9.5.0`:**
+  1. **Static/Dynamic Split in `ChunkCache`:** Static tiles in a chunk stay baked in the cached `QPixmap` even when the chunk also contains animated objects — cutting 50 animated objects on 256×256 from `42.95 ms` → **`6.78 ms` (147 FPS)** and 100 visible animated objects to **`11.69 ms` (85 FPS)**.
+  2. **In-Place Partial Dirty-Cell Patching (`Layer._dirty_cells`):** Painting ≤ 24 tiles patches ONLY the modified cell rects directly on the cached chunk `QPixmap` (no 256-tile rebuild) — cutting dirty 1-tile latency from `16.44–19.06 ms` → **`3.06–4.98 ms` (>200 FPS while painting)**.
+  3. **Zero-Allocation Fast Static Chunk Painter (`_draw_static_item_fast`):** Local per-chunk asset pixmap cache + integer `drawPixmap` fast path — cutting cold rendering by **~2.5×** (`406 ms → 173.1 ms` on 128×128 5L; `874 ms → 344.4 ms` on 256×256 10L).
+  4. **Compact `TileFillCommand` + `Layer.fill_uniform_coords()`:** Eliminates intermediate 16,384-entry dicts and double `MapItem` cloning — cutting `map_flood_fill_128x128_e2e` from `245.3 ms` (`14.5 MB`) → **`113.6 ms` (`9.38 MB`, 9.8× faster & -81% Python heap vs `v8.0.2`)**.
+
+### Isolated-Subprocess Memory Profile (Zero Cross-Scenario Accumulation)
+| Scenario | Open RSS / PSS | After Close RSS / PSS | Notes |
+|---|---:|---:|---|
+| Idle startup (PyQt6 + RenderEngine + Rust Core) | **55.0 / 25.7 MB** | — | Clean baseline |
+| `128×128` (5L) Open → Close × 3 cycles | **139.9 → 140.1 / 108.9 MB** | **65.4 → 70.0 / 38.8 MB** | Zero memory leak |
+| `512×512` (2L dense = 524,288 tiles) | **389.3 / 357.8 MB** | **76.1 / 44.6 MB** | Releases ~313 MB on close |
+
+*(Note: Earlier v2 RSS of 785.5 MB was confirmed to be sequential cross-scenario pymalloc arena retention inside one benchmark process, not actual single-project footprint.)*
+
+### Final v3 Benchmarks (`CHUNK_SIZE=16`, Identical Inputs, Rust vs Python)
+| Benchmark (`v9.5.0`) | Rust Median (`ms`) | Rust p95 (`ms`) | Python Fallback (`ms`) | Rust Speedup | Primary Optimization Driver |
+|---|---:|---:|---:|---:|---|
+| `render_cold_128x128_5L` | **173.07** | 179.94 | 173.35 | 1.0× | Fast static Qt painter (Python+Qt) |
+| `render_warm_128x128_5L` | **2.85** | 3.54 | 2.81 | 1.0× | 16×16 QPixmap ChunkCache (Qt C++) |
+| `render_dirty_1tile_128x128_5L` | **3.06** | 4.15 | 2.94 | 1.0× | In-place partial dirty patch (Qt C++) |
+| `render_cold_256x256_10L` | **344.41** | 361.71 | 356.22 | 1.0× | Fast static Qt painter (Python+Qt) |
+| `render_warm_256x256_10L` | **4.17** | 5.85 | 5.21 | 1.3× | 16×16 QPixmap ChunkCache (Qt C++) |
+| `render_dirty_1tile_256x256_10L` | **4.98** | 5.71 | 5.74 | 1.2× | In-place partial dirty patch (Qt C++) |
+| `render_256x256_50_animated` | **6.78** | 7.22 | 7.69 | 1.1× | Static/Dynamic ChunkCache split |
+| `render_256x256_100_animated` | **11.69** | 12.31 | 10.83 | 0.9× | Static/Dynamic ChunkCache split |
+| `render_256x256_250_animated` | **23.82** | 24.82 | 26.17 | 1.1× | Static/Dynamic ChunkCache split |
+| `render_256x256_500_animated` | **46.56** | 49.07 | 49.38 | 1.1× | Static/Dynamic ChunkCache split |
+| `render_256x256_1000_animated` | **100.77** | 116.08 | 84.70 | 0.8× | Linear (~0.095 ms/visible anim) |
+| `map_flood_fill_128x128_e2e` | **113.60** | 114.98 | 237.20 | **2.1×** | Rust scanline + `TileFillCommand` |
+| `map_flood_fill_128x128_undo_redo` | **92.18** | 100.85 | 92.64 | 1.0× | Zero-clone `restore_coords_snapshot` |
+| `wand_select_256x256` | **98.39** | 105.53 | 388.64 | **3.9×** | Rust `grid_flood_fill_i32` |
+| `pixel_flood_fill_256x256` | **0.68** | 0.83 | 1988.07 | **2,915×** | Rust scanline RGBA flood fill |
+| `pixel_diff_256x256` | **3.01** | 3.28 | 774.68 | **257×** | Rust RGBA buffer diff |
+| `paths_analyze_48_tiles` | **16.46** | 17.10 | 967.12 | **58.8×** | Rust + Rayon (16 threads) |
+| `export_single_image_4x3_5L` | **0.78** | 1.08 | 0.79 | 1.0× | Region-clipped Qt + Pillow |
+
+## 8. Architectural Verdict — Diminishing Returns Point Reached
+- **GPU Rendering (`QOpenGLWidget`):** Intentionally not enabled; 16×16 `QPixmap` `ChunkCache` with in-place partial dirty patching and static/dynamic split delivers **2.9–4.2 ms** warm frames, **3.1–5.0 ms** active painting, and **6.8–11.7 ms** with 50–100 visible animated objects — with exact pixel-art fidelity and zero Wayland / KDE KWin / AMD / NVIDIA / Intel / mixed-DPI OpenGL context regressions.
+- **Further Rust Migration Assessment:** **The point of diminishing returns is conclusively reached.** All pure CPU compute hotspots (`pixel_flood_fill`, `pixel_diff`, alpha scan, `paths_analyze`, `grid_flood_fill` for Fill & Wand) run in Rust (`2.1× – 2,915×` faster), while rendering and PNG export are already C/C++ bound via Qt & Pillow. Further gains in `map_flood_fill_128x128` below ~110 ms would require replacing Python `MapItem` objects with a dense Rust Struct-of-Arrays store across the entire codebase (a future `v10+` rewrite).
 - **Windows EXE Verification:** Rust Core + PyInstaller + GitHub Actions CI (`build-windows`) are configured and ready; native `.pyd` compilation and `.exe` smoke tests run on `windows-latest` in GitHub Actions.

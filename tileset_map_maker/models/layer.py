@@ -222,6 +222,48 @@ class MapItem:
             return self.free_x, self.free_y
         return float(self.col * tile_size + self.offset_x), float(self.row * tile_size + self.offset_y)
 
+    def fast_clone_at(self, col: int, row: int) -> "MapItem":
+        """Ultra-fast tile clone for bulk uniform fills (100% equivalent to clone() + col/row)."""
+        c = MapItem.__new__(MapItem)
+        c.id = f"m_{_ITEM_ID_PREFIX}_{next(_ITEM_ID_SEQ)}"
+        c.asset_id = self.asset_id
+        c.col = col
+        c.row = row
+        c.item_type = ItemType.TILE
+        c.offset_x = self.offset_x
+        c.offset_y = self.offset_y
+        c.source_x = self.source_x
+        c.source_y = self.source_y
+        c.source_w = self.source_w
+        c.source_h = self.source_h
+        c.dest_w = self.dest_w
+        c.dest_h = self.dest_h
+        c.flip_x = self.flip_x
+        c.flip_y = self.flip_y
+        c.rotation = self.rotation
+        c.scale_x = self.scale_x
+        c.scale_y = self.scale_y
+        c.anchor_x = self.anchor_x
+        c.anchor_y = self.anchor_y
+        c.free_x = self.free_x
+        c.free_y = self.free_y
+        c.z_index = self.z_index
+        c.group_id = self.group_id
+        c.terrain_type = self.terrain_type
+        c.is_auto_tiled = self.is_auto_tiled
+        c.object_type = self.object_type
+        c.properties = copy.deepcopy(self.properties) if self.properties else {}
+        c.property_types = dict(self.property_types) if self.property_types else {}
+        c.interaction_label = self.interaction_label
+        c.interaction_radius = self.interaction_radius
+        c.animation = (
+            copy.deepcopy(self.animation)
+            if isinstance(self.animation, (dict, list))
+            else self.animation
+        )
+        c.pixel_edits = copy.deepcopy(self.pixel_edits) if self.pixel_edits else None
+        return c
+
     def clone(self, preserve_id: bool = False) -> "MapItem":
         cloned = MapItem.__new__(MapItem)
         cloned.id = self.id if preserve_id else _next_item_id()
@@ -385,20 +427,32 @@ class Layer:
         # Freeform objects / props
         self.objects: List[MapItem] = []
         self.collisions: List[CollisionObject] = []
-        # Lightweight dirty-tracking revisions for chunk-cached rendering
+        # Lightweight dirty-tracking revisions & cell sets for partial chunk patching
         self._revision: int = 0
         self._clear_revision: int = 0
         self._chunk_revisions: Dict[Tuple[int, int], int] = {}
+        self._dirty_cells: Dict[Tuple[int, int], set[Tuple[int, int]]] = {}
 
     def bump_revision(self, col: Optional[int] = None, row: Optional[int] = None) -> None:
-        """Marks either a specific chunk (col, row) or the entire layer dirty."""
+        """Marks either a specific chunk cell (col, row) or the entire layer dirty."""
         self._revision += 1
         if col is not None and row is not None:
             cs = self.CHUNK_SIZE
-            self._chunk_revisions[(col // cs, row // cs)] = self._revision
+            ck = (col // cs, row // cs)
+            self._chunk_revisions[ck] = self._revision
+            dset = self._dirty_cells.get(ck)
+            if dset is None:
+                self._dirty_cells[ck] = {(col, row)}
+            elif len(dset) <= 32:
+                dset.add((col, row))
         else:
             self._clear_revision = self._revision
             self._chunk_revisions.clear()
+            self._dirty_cells.clear()
+
+    def pop_dirty_cells(self, cx: int, cy: int) -> Optional[set[Tuple[int, int]]]:
+        """Pops pending dirty cells for chunk (cx, cy) if small enough for in-place patching."""
+        return self._dirty_cells.pop((cx, cy), None)
 
     def get_chunk_revision(self, cx: int, cy: int) -> Tuple[int, int]:
         """Returns a monotonic revision token for chunk (cx, cy)."""
@@ -435,8 +489,67 @@ class Layer:
         self._revision += 1
         rev = self._revision
         chunk_revs = self._chunk_revisions
+        dirty_cells = self._dirty_cells
         for ck in dirty_chunks:
             chunk_revs[ck] = rev
+            dirty_cells.pop(ck, None)
+
+    def fill_uniform_coords(
+        self,
+        coords: List[Tuple[int, int]],
+        template: MapItem,
+    ) -> Dict[Tuple[int, int], MapItem]:
+        """Writes `template` clones directly into `self.tiles` for all `coords` with zero
+        intermediate dicts, marking touched chunks dirty once. Returns only non-empty prior tiles."""
+        if not coords:
+            return {}
+        tiles = self.tiles
+        cs = self.CHUNK_SIZE
+        before_non_empty: Dict[Tuple[int, int], MapItem] = {}
+        dirty_chunks: set[Tuple[int, int]] = set()
+        fast_clone = template.fast_clone_at
+        for coord in coords:
+            prev = tiles.get(coord)
+            if prev is not None:
+                before_non_empty[coord] = prev
+            col, row = coord
+            tiles[coord] = fast_clone(col, row)
+            dirty_chunks.add((col // cs, row // cs))
+        self._revision += 1
+        rev = self._revision
+        chunk_revs = self._chunk_revisions
+        dirty_cells = self._dirty_cells
+        for ck in dirty_chunks:
+            chunk_revs[ck] = rev
+            dirty_cells.pop(ck, None)
+        return before_non_empty
+
+    def restore_coords_snapshot(
+        self,
+        coords: List[Tuple[int, int]],
+        before_non_empty: Dict[Tuple[int, int], MapItem],
+    ) -> None:
+        """Restores `before_non_empty` (removing empty cells) in one pass for O(N) zero-clone Undo."""
+        if not coords:
+            return
+        tiles = self.tiles
+        cs = self.CHUNK_SIZE
+        dirty_chunks: set[Tuple[int, int]] = set()
+        before_get = before_non_empty.get
+        for coord in coords:
+            prev = before_get(coord)
+            if prev is None:
+                tiles.pop(coord, None)
+            else:
+                tiles[coord] = prev
+            dirty_chunks.add((coord[0] // cs, coord[1] // cs))
+        self._revision += 1
+        rev = self._revision
+        chunk_revs = self._chunk_revisions
+        dirty_cells = self._dirty_cells
+        for ck in dirty_chunks:
+            chunk_revs[ck] = rev
+            dirty_cells.pop(ck, None)
 
     def get_tile(self, col: int, row: int) -> Optional[MapItem]:
         return self.tiles.get((col, row))
