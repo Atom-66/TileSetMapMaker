@@ -7,6 +7,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QImage
 from PyQt6.QtWidgets import QApplication
 
@@ -101,6 +102,43 @@ class TestResponsivePresetButtons(unittest.TestCase):
                     self.assertEqual((dlg.spin_w.value(), dlg.spin_h.value()), (48, 48))
                     pg.buttons[3].click()
                     self.assertEqual((dlg.spin_w.value(), dlg.spin_h.value()), (32, 48))
+                finally:
+                    dlg.close()
+
+            loc.set_language("en")
+
+            # Verify File & Grid Info word-wrapping, vertical scroll, and pinned footer on short window
+            rem_img_path = os.path.join(tmp, "remainder_sheet.png")
+            rem_img = QImage(140, 140, QImage.Format.Format_RGBA8888)
+            rem_img.fill(0xFF44AA88)
+            self.assertTrue(rem_img.save(rem_img_path))
+            rem_asset = am.import_single_file(rem_img_path)[0]
+            self.assertIsNotNone(rem_asset)
+
+            for lang in ("en", "pl"):
+                loc.set_language(lang)
+                dlg = TilesetSlicerDialog(rem_asset, am)
+                try:
+                    dlg.resize(900, 440)
+                    dlg.show()
+                    QApplication.processEvents()
+                    self.assertTrue(dlg.lbl_info.wordWrap())
+                    self.assertEqual(
+                        dlg.ctrl_scroll.horizontalScrollBarPolicy(),
+                        Qt.ScrollBarPolicy.ScrollBarAlwaysOff,
+                    )
+                    # Warning text fits inside info label width without clipping
+                    info_w = max(1, dlg.lbl_info.width())
+                    self.assertGreaterEqual(dlg.lbl_info.height(), dlg.lbl_info.heightForWidth(info_w))
+                    # Cancel & Apply buttons stay pinned and visible inside dialog bounds
+                    self.assertTrue(dlg.btn_cancel.isVisibleTo(dlg))
+                    self.assertTrue(dlg.btn_ok.isVisibleTo(dlg))
+                    self.assertLessEqual(
+                        dlg.btn_ok.mapTo(dlg, dlg.btn_ok.rect().bottomRight()).y(),
+                        dlg.height(),
+                    )
+                    # Preview keeps majority of dialog width
+                    self.assertGreater(dlg.canvas.width(), dlg.ctrl_scroll.width())
                 finally:
                     dlg.close()
 

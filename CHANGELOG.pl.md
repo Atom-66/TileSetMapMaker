@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.10.3] - 2026-12-14
+
+### Naprawiono — Zawijanie tekstu i przewijana kolumna w oknie Tileset Settings
+- **Brak ucinania tekstu w `TilesetSlicerDialog` (`tileset_slicer_dialog.py`):**
+  - Włączono automatyczne zawijanie tekstu i dynamiczne dopasowywanie wysokości (`setWordWrap(True)`, `QSizePolicy.Policy.Ignored` w poziomie) w sekcji **Informacje o pliku i siatce**, dzięki czemu pełne komunikaty ostrzegawcze są zawsze w pełni czytelne w EN i PL.
+  - Umieszczono sekcje ustawień w lewej kolumnie w przewijanym pionowo `QScrollArea`, pozostawiając przyciski **Anuluj** oraz **Zastosuj i wybierz** przypięte na dole kolumny, z zachowaniem maksymalnej przestrzeni dla podglądu tilesetu oraz pełnej czytelności pól numerycznych przy mniejszej wysokości okna i większym DPI/czcionce.
+
 ## [9.10.2] - 2026-12-14
 
 ### Naprawiono — Responsywne zawijanie przycisków presetów rozmiaru siatki

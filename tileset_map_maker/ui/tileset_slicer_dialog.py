@@ -12,6 +12,8 @@ from PyQt6.QtWidgets import (
     QWidget,
     QGroupBox,
     QFormLayout,
+    QScrollArea,
+    QSizePolicy,
 )
 from PyQt6.QtGui import (
     QPainter,
@@ -28,7 +30,6 @@ from ..core.asset_manager import AssetManager
 from ..core.localization import get_localization, tr
 from .widgets.switch_toggle import SwitchToggle
 from .icons import IconFactory
-from ..core.localization import tr
 
 
 class SlicerPreviewCanvas(QWidget):
@@ -283,10 +284,23 @@ class TilesetSlicerDialog(QDialog):
     def _init_ui(self) -> None:
         main_layout = QHBoxLayout(self)
 
-        # Left panel: Settings controls
+        # Left panel: Scrollable settings controls + pinned bottom action buttons
         ctrl_panel = QWidget()
-        ctrl_panel.setFixedWidth(320)
-        ctrl_layout = QVBoxLayout(ctrl_panel)
+        ctrl_panel.setFixedWidth(332)
+        ctrl_outer = QVBoxLayout(ctrl_panel)
+        ctrl_outer.setContentsMargins(0, 0, 0, 0)
+        ctrl_outer.setSpacing(8)
+
+        self.ctrl_scroll = QScrollArea(ctrl_panel)
+        self.ctrl_scroll.setWidgetResizable(True)
+        self.ctrl_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.ctrl_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.ctrl_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+        ctrl_content = QWidget()
+        ctrl_layout = QVBoxLayout(ctrl_content)
+        ctrl_layout.setContentsMargins(0, 0, 6, 0)
+        ctrl_layout.setSpacing(8)
 
         # 1. Quick presets (responsive wrapping flow layout — never clips on narrow panels/high DPI)
         from .widgets.responsive_flow_layout import ResponsivePresetButtonGroup
@@ -306,9 +320,11 @@ class TilesetSlicerDialog(QDialog):
         # 2. Cell Dimensions
         dim_group = QGroupBox(tr("dialog.slicer.cell_size"))
         dim_form = QFormLayout(dim_group)
+        dim_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
 
         self.spin_w = QSpinBox()
         self.spin_w.setRange(4, 512)
+        self.spin_w.setMinimumWidth(84)
         self.spin_w.setSuffix(" px")
         self.spin_w.setValue(self.cfg.tile_width)
         self.spin_w.valueChanged.connect(self._on_param_changed)
@@ -316,6 +332,7 @@ class TilesetSlicerDialog(QDialog):
 
         self.spin_h = QSpinBox()
         self.spin_h.setRange(4, 512)
+        self.spin_h.setMinimumWidth(84)
         self.spin_h.setSuffix(" px")
         self.spin_h.setValue(self.cfg.tile_height)
         self.spin_h.valueChanged.connect(self._on_param_changed)
@@ -326,6 +343,7 @@ class TilesetSlicerDialog(QDialog):
         # 3. Margins & Spacings
         extra_group = QGroupBox(tr("dialog.slicer.grid_params"))
         extra_form = QFormLayout(extra_group)
+        extra_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
 
         self.spin_margin_x = QSpinBox()
         self.spin_margin_x.setRange(0, 256)
@@ -365,10 +383,15 @@ class TilesetSlicerDialog(QDialog):
 
         ctrl_layout.addWidget(extra_group)
 
-        # 4. Info box
+        # 4. Info box (word-wrapped & dynamically sized so warnings are never clipped)
         info_group = QGroupBox(tr("dialog.slicer.file_info"))
         info_layout = QVBoxLayout(info_group)
+        info_layout.setContentsMargins(10, 10, 10, 10)
         self.lbl_info = QLabel()
+        self.lbl_info.setWordWrap(True)
+        self.lbl_info.setTextFormat(Qt.TextFormat.RichText)
+        self.lbl_info.setMinimumWidth(0)
+        self.lbl_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         self.lbl_info.setStyleSheet("color: #d4d4d8; font-size: 12px; line-height: 1.4;")
         info_layout.addWidget(self.lbl_info)
         ctrl_layout.addWidget(info_group)
@@ -380,21 +403,27 @@ class TilesetSlicerDialog(QDialog):
         ctrl_layout.addWidget(btn_reset)
 
         ctrl_layout.addStretch()
+        self.ctrl_scroll.setWidget(ctrl_content)
+        ctrl_outer.addWidget(self.ctrl_scroll, 1)
 
-        # Action Buttons
+        # Pinned Action Buttons (always visible at bottom of left column)
         btn_layout = QHBoxLayout()
-        btn_cancel = QPushButton(f" {tr('dialog.slicer.cancel')}")
-        btn_cancel.setIcon(IconFactory.get_icon("close", 14))
-        btn_cancel.clicked.connect(self.reject)
+        btn_layout.setContentsMargins(0, 4, 0, 0)
+        btn_layout.setSpacing(8)
+        self.btn_cancel = QPushButton(f" {tr('dialog.slicer.cancel')}")
+        self.btn_cancel.setIcon(IconFactory.get_icon("close", 14))
+        self.btn_cancel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.btn_cancel.clicked.connect(self.reject)
 
-        btn_ok = QPushButton(f" {tr('dialog.slicer.apply')}")
-        btn_ok.setIcon(IconFactory.get_icon("check", 16))
-        btn_ok.setProperty("class", "primary")
-        btn_ok.clicked.connect(self._on_apply)
+        self.btn_ok = QPushButton(f" {tr('dialog.slicer.apply')}")
+        self.btn_ok.setIcon(IconFactory.get_icon("check", 16))
+        self.btn_ok.setProperty("class", "primary")
+        self.btn_ok.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_ok.clicked.connect(self._on_apply)
 
-        btn_layout.addWidget(btn_cancel)
-        btn_layout.addWidget(btn_ok)
-        ctrl_layout.addLayout(btn_layout)
+        btn_layout.addWidget(self.btn_cancel)
+        btn_layout.addWidget(self.btn_ok)
+        ctrl_outer.addLayout(btn_layout)
 
         main_layout.addWidget(ctrl_panel)
 

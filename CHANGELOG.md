@@ -4,6 +4,13 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.10.3] - 2026-12-14
+
+### Fixed — Tileset Settings Text Wrapping & Scrollable Left Panel
+- **No Text Clipping in `TilesetSlicerDialog` (`tileset_slicer_dialog.py`):**
+  - Enabled rich-text word-wrapping and dynamic vertical sizing (`setWordWrap(True)`, `QSizePolicy.Policy.Ignored` horizontally) on the **File and Grid Information** label so long remainder warnings are always readable in full across EN and PL.
+  - Wrapped the left settings sections in a vertical-only `QScrollArea` while keeping **Cancel** and **Apply and Select** pinned at the bottom of the column, preserving maximum width for the tileset preview canvas and preventing spinbox or button clipping at smaller window heights or higher DPI/font scales.
+
 ## [9.10.2] - 2026-12-14
 
 ### Fixed — Responsive Wrapping for Grid Size Preset Buttons
