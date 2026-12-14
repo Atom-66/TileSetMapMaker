@@ -75,6 +75,122 @@ def get_updates_dir() -> str:
     return path
 
 
+def get_update_log_path(updates_dir: Optional[str] = None) -> str:
+    """Return the persistent update diagnostic log path (survives app exit and reboot)."""
+    return os.path.join(updates_dir or get_updates_dir(), "update.log")
+
+
+def get_helper_ready_flag_path(updates_dir: Optional[str] = None) -> str:
+    """Return the handshake file created by the detached Windows updater helper once ready."""
+    return os.path.join(updates_dir or get_updates_dir(), "helper_ready.flag")
+
+
+def append_update_log(
+    stage: str,
+    message: str,
+    updates_dir: Optional[str] = None,
+) -> str:
+    """Append a timestamped diagnostic entry to the persistent update.log file."""
+    log_path = get_update_log_path(updates_dir)
+    try:
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        # Rotate when log exceeds 512 KiB so it never grows unbounded
+        if os.path.isfile(log_path) and os.path.getsize(log_path) > 512 * 1024:
+            prev_log = log_path + ".prev"
+            try:
+                os.replace(log_path, prev_log)
+            except OSError:
+                pass
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+        line = f"[{ts}] [{stage}] {message}\n"
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(line)
+    except OSError:
+        pass
+    return log_path
+
+
+def read_update_log(updates_dir: Optional[str] = None, max_bytes: int = 65536) -> str:
+    """Read the tail of the persistent update.log (and legacy helper log if present)."""
+    log_path = get_update_log_path(updates_dir)
+    if not os.path.isfile(log_path):
+        legacy = os.path.join(updates_dir or get_updates_dir(), "last_update_helper.log")
+        if os.path.isfile(legacy):
+            log_path = legacy
+        else:
+            return ""
+    try:
+        size = os.path.getsize(log_path)
+        with open(log_path, "rb") as f:
+            if size > max_bytes:
+                f.seek(size - max_bytes)
+            raw = f.read()
+        return raw.decode("utf-8-sig", errors="replace")
+    except OSError:
+        return ""
+
+
+_PYINSTALLER_ENV_EXACT = frozenset(
+    {
+        "_MEIPASS2",
+        "_PYI_APPLICATION_HOME_DIR",
+        "_PYI_ARCHIVE_FILE",
+        "_PYI_PARENT_PROCESS_LEVEL",
+        "_PYI_SPLASH_IPC",
+        "PYINSTALLER_RESET_ENVIRONMENT",
+        "QT_PLUGIN_PATH",
+        "QML2_IMPORT_PATH",
+        "TCL_LIBRARY",
+        "TK_LIBRARY",
+    }
+)
+
+
+def build_clean_subprocess_env(
+    base_env: Optional[Dict[str, str]] = None,
+    *,
+    meipass: Optional[str] = None,
+) -> Dict[str, str]:
+    """Return a copy of the environment stripped of PyInstaller --onefile variables and _MEI PATH.
+
+    Prevents detached updater helpers and relaunched TileSetMapMaker.exe instances from inheriting
+    the exiting process's ephemeral _MEIxxxxx directory (which PyInstaller deletes on exit).
+    """
+    src = dict(os.environ if base_env is None else base_env)
+    mei = meipass if meipass is not None else str(getattr(sys, "_MEIPASS", "") or "")
+    mei_norm = os.path.normcase(os.path.normpath(mei)) if mei else ""
+
+    cleaned: Dict[str, str] = {}
+    for k, v in src.items():
+        ku = k.upper()
+        if ku in _PYINSTALLER_ENV_EXACT or ku.startswith("_PYI_"):
+            continue
+        if ku == "PATH" and mei_norm:
+            parts = [
+                p for p in v.split(os.pathsep)
+                if p and os.path.normcase(os.path.normpath(p)) != mei_norm
+            ]
+            cleaned[k] = os.pathsep.join(parts)
+        else:
+            cleaned[k] = v
+    return cleaned
+
+
+def resolve_windows_powershell() -> str:
+    """Resolve the full path to Windows PowerShell (falling back to PATH / pwsh)."""
+    sys_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    builtin_ps = os.path.join(
+        sys_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
+    )
+    if os.path.isfile(builtin_ps):
+        return builtin_ps
+    for candidate in ("powershell.exe", "pwsh.exe"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return "powershell.exe"
+
+
 def detect_distribution(
     *,
     env: Optional[Dict[str, str]] = None,
@@ -613,23 +729,28 @@ def create_windows_portable_update_script(
     target_version: str = "",
     result_path: Optional[str] = None,
     log_path: Optional[str] = None,
+    ready_flag_path: Optional[str] = None,
 ) -> str:
     """Create a UTF-8-BOM PowerShell helper for Windows Portable updates.
 
+    - Signals readiness via helper_ready.flag before the parent app exits.
+    - Strips inherited PyInstaller _MEI* environment variables before relaunching.
     - Safe for spaces and Unicode characters (Polish diacritics, etc.).
-    - Waits for exact PID exit, PyInstaller parent bootloader exit, and EXE file-lock release.
+    - Waits for exact PID exit, PyInstaller parent bootloader exit, any process using the same
+      target EXE, and EXE file-lock release.
     - Copies staged EXE to a temporary file with Defender-resilient retries and atomically moves
-      it into place at the official versioned filename.
+      it into place at the official versioned filename, verifying ProductVersion.
     - Preserves the previous portable EXE intact until confirm_healthy_startup() verifies the new
       version launched cleanly; rolls back automatically on failure.
-    - Writes structured diagnostics to update_result.json and last_update_helper.log.
+    - Writes persistent diagnostics to update.log and update_result.json.
     """
     out_dir = script_dir or get_updates_dir()
     os.makedirs(out_dir, exist_ok=True)
     script_path = os.path.join(out_dir, "apply_portable_update.ps1")
     dest_exe = new_target_exe or target_exe
     res_file = result_path or get_update_result_path(out_dir)
-    log_file = log_path or os.path.join(out_dir, "last_update_helper.log")
+    log_file = log_path or get_update_log_path(out_dir)
+    ready_file = ready_flag_path or get_helper_ready_flag_path(out_dir)
 
     content = f"""$ErrorActionPreference = 'Stop'
 $AppPid = {int(pid)}
@@ -639,6 +760,7 @@ $StagedExe = {_ps_quote(staged_exe)}
 $TargetVersion = {_ps_quote(target_version)}
 $ResultPath = {_ps_quote(res_file)}
 $LogPath = {_ps_quote(log_file)}
+$ReadyFlagPath = {_ps_quote(ready_file)}
 $Relaunch = {'$true' if relaunch else '$false'}
 $IsVersionedRename = ($DestExe.ToLowerInvariant() -ne $TargetExe.ToLowerInvariant())
 $BackupExe = if ($IsVersionedRename) {{ $TargetExe }} else {{ "$TargetExe.bak" }}
@@ -647,11 +769,19 @@ $TmpExe = "$DestExe.new.tmp"
 function Write-HelperLog([string]$Message) {{
     try {{
         $ts = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
-        Add-Content -LiteralPath $LogPath -Value "[$ts] [portable] $Message" -Encoding UTF8
+        Add-Content -LiteralPath $LogPath -Value "[$ts] [portable-helper] $Message" -Encoding UTF8
     }} catch {{}}
 }}
 
-function Write-UpdateResult([string]$Status, [int]$ExitCode, [string]$Detail) {{
+function Clear-PyInstallerEnv {{
+    foreach ($name in @('_MEIPASS2', '_PYI_APPLICATION_HOME_DIR', '_PYI_ARCHIVE_FILE', '_PYI_PARENT_PROCESS_LEVEL', '_PYI_SPLASH_IPC', 'PYINSTALLER_RESET_ENVIRONMENT', 'QT_PLUGIN_PATH', 'QML2_IMPORT_PATH', 'TCL_LIBRARY', 'TK_LIBRARY')) {{
+        if (Test-Path "Env:$name") {{
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+        }}
+    }}
+}}
+
+function Write-UpdateResult([string]$Status, [int]$ExitCode, [string]$Detail, [string]$InstalledVer = '') {{
     try {{
         $payload = @{{
             variant = 'windows_portable'
@@ -659,6 +789,7 @@ function Write-UpdateResult([string]$Status, [int]$ExitCode, [string]$Detail) {{
             exit_code = $ExitCode
             error_detail = $Detail
             target_version = $TargetVersion
+            installed_version = $InstalledVer
             target_path = $DestExe
             previous_path = $TargetExe
             timestamp = (Get-Date).ToUniversalTime().ToString('o')
@@ -692,7 +823,12 @@ function Wait-FileUnlocked([string]$Path, [int]$MaxAttempts, [int]$DelayMs) {{
     return $false
 }}
 
-Write-HelperLog "Starting portable update helper (PID=$AppPid, target=$TargetExe, dest=$DestExe)"
+# Signal readiness immediately so parent app knows helper is running independently
+try {{
+    Set-Content -LiteralPath $ReadyFlagPath -Value "$PID" -Encoding UTF8
+}} catch {{}}
+Clear-PyInstallerEnv
+Write-HelperLog "Helper ready (helperPID=$PID, appPID=$AppPid, target=$TargetExe, dest=$DestExe, targetVersion=$TargetVersion)"
 
 # Detect optional PyInstaller --onefile parent bootloader sharing the same executable path
 $ParentPid = 0
@@ -711,10 +847,22 @@ if ($ParentPid -gt 0 -and $ParentPid -ne $AppPid) {{
     Wait-PidExit $ParentPid 20
 }}
 
+# Also wait for any remaining process executing the exact target binary
+try {{
+    $sameExeProcs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {{
+        $_.ExecutablePath -and ($_.ExecutablePath.ToLowerInvariant() -eq $TargetExe.ToLowerInvariant()) -and ($_.ProcessId -ne $PID)
+    }}
+    foreach ($sp in $sameExeProcs) {{
+        Wait-PidExit ([int]$sp.ProcessId) 15
+    }}
+}} catch {{}}
+
 if (-not $IsVersionedRename) {{
-    [void](Wait-FileUnlocked $TargetExe 50 300)
+    $unlocked = Wait-FileUnlocked $TargetExe 50 300
+    Write-HelperLog "Target file unlock status: $unlocked"
 }} elseif (Test-Path -LiteralPath $DestExe) {{
-    [void](Wait-FileUnlocked $DestExe 50 300)
+    $unlocked = Wait-FileUnlocked $DestExe 50 300
+    Write-HelperLog "Destination file unlock status: $unlocked"
 }}
 
 if (-not (Test-Path -LiteralPath $StagedExe)) {{
@@ -756,10 +904,20 @@ try {{
         throw "Failed to install portable update after retries: $lastErr"
     }}
 
-    Write-HelperLog "Installed portable binary to $DestExe"
+    $installedVer = ''
+    try {{
+        $vi = (Get-Item -LiteralPath $DestExe).VersionInfo
+        $installedVer = if ($vi.ProductVersion) {{ $vi.ProductVersion.Trim() }} else {{ '' }}
+    }} catch {{}}
+    Write-HelperLog "Installed portable binary to $DestExe (ProductVersion='$installedVer')"
+
+    if ($TargetVersion -and $installedVer -and (-not $installedVer.StartsWith($TargetVersion))) {{
+        throw "Installed portable binary version mismatch: expected '$TargetVersion', found '$installedVer'"
+    }}
 
     if ($Relaunch) {{
         try {{
+            Clear-PyInstallerEnv
             $workDir = Split-Path -Parent $DestExe
             $launched = Start-Process -FilePath $DestExe -WorkingDirectory $workDir -PassThru
             Write-HelperLog "Relaunched $DestExe (PID=$($launched.Id))"
@@ -773,12 +931,12 @@ try {{
             }} elseif (Test-Path -LiteralPath $BackupExe) {{
                 Copy-Item -LiteralPath $BackupExe -Destination $TargetExe -Force -ErrorAction SilentlyContinue
             }}
-            Write-UpdateResult 'failed' 3 "Relaunch failed: $launchErr"
+            Write-UpdateResult 'failed' 3 "Relaunch failed: $launchErr" $installedVer
             exit 3
         }}
     }}
 
-    Write-UpdateResult 'succeeded' 0 ''
+    Write-UpdateResult 'succeeded' 0 '' $installedVer
     exit 0
 }} catch {{
     $errMsg = $_.Exception.Message
@@ -809,10 +967,15 @@ def build_windows_installer_command(
 ) -> List[str]:
     """Build safe Inno Setup upgrade arguments preserving install directory, scope, and user data.
 
+    Always passes /NORESTARTAPPLICATIONS so the Windows Restart Manager never launches a duplicate
+    or elevated instance; the detached helper script explicitly relaunches TileSetMapMaker.exe
+    after verifying both ExitCode == 0 and the installed binary version.
+
     Never bypasses UAC: per-user installations pass /CURRENTUSER and upgrade silently without
     elevation, while system-wide installations pass /ALLUSERS and trigger standard Windows UAC
     elevation if required.
     """
+    _ = relaunch  # Handled explicitly by the detached helper after version verification
     is_all_users = (
         bool(all_users)
         if all_users is not None
@@ -825,7 +988,7 @@ def build_windows_installer_command(
         "/NORESTART",
         "/SP-",
         "/CLOSEAPPLICATIONS",
-        "/RESTARTAPPLICATIONS" if relaunch else "/NORESTARTAPPLICATIONS",
+        "/NORESTARTAPPLICATIONS",
         "/ALLUSERS" if is_all_users else "/CURRENTUSER",
     ]
     if install_dir:
@@ -849,23 +1012,27 @@ def create_windows_installer_helper_script(
     result_path: Optional[str] = None,
     log_path: Optional[str] = None,
     inno_log_path: Optional[str] = None,
+    ready_flag_path: Optional[str] = None,
 ) -> str:
     """Create a UTF-8-BOM PowerShell helper for Windows Setup (Inno Setup) upgrades.
 
+    - Signals readiness via helper_ready.flag before the parent app exits.
+    - Strips inherited PyInstaller _MEI* environment variables before running Setup or relaunching.
     - Safe for spaces and Unicode characters (Polish diacritics, etc.).
-    - Waits for exact PID exit, PyInstaller parent bootloader exit, and EXE file-lock release.
-    - Invokes the verified Inno Setup installer with matching /CURRENTUSER or /ALLUSERS scope
-      and /DIR=<install_dir>, preserving shortcuts, Add/Remove Programs metadata, and user config.
-    - Never bypasses UAC; records real exit codes (including UAC cancellation 1223) in
-      update_result.json and last_update_helper.log.
-    - Relaunches the updated TileSetMapMaker.exe only when ExitCode == 0.
+    - Waits for exact PID exit, PyInstaller parent bootloader exit, any process running the same
+      TileSetMapMaker.exe, and EXE file-lock release.
+    - Invokes the verified Inno Setup installer with matching /CURRENTUSER or /ALLUSERS scope,
+      /NORESTARTAPPLICATIONS, /DIR=<install_dir>, and /LOG=<inno_log>.
+    - Verifies BOTH ExitCode == 0 AND the actual installed EXE ProductVersion before relaunching.
+    - Handles reboot-required (3010), user cancellation (2), and UAC cancellation (1223) cleanly.
     """
     out_dir = script_dir or get_updates_dir()
     os.makedirs(out_dir, exist_ok=True)
     script_path = os.path.join(out_dir, "run_installer_update.ps1")
     res_file = result_path or get_update_result_path(out_dir)
-    log_file = log_path or os.path.join(out_dir, "last_update_helper.log")
+    log_file = log_path or get_update_log_path(out_dir)
     inno_log = inno_log_path or os.path.join(out_dir, "inno_setup_update.log")
+    ready_file = ready_flag_path or get_helper_ready_flag_path(out_dir)
 
     cmd_parts = build_windows_installer_command(
         installer_exe,
@@ -890,17 +1057,26 @@ $TargetVersion = {_ps_quote(target_version)}
 $ResultPath = {_ps_quote(res_file)}
 $LogPath = {_ps_quote(log_file)}
 $InnoLogPath = {_ps_quote(inno_log)}
+$ReadyFlagPath = {_ps_quote(ready_file)}
 $Relaunch = {'$true' if relaunch else '$false'}
 $InnoArgs = @({ps_args_array})
 
 function Write-HelperLog([string]$Message) {{
     try {{
         $ts = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
-        Add-Content -LiteralPath $LogPath -Value "[$ts] [setup] $Message" -Encoding UTF8
+        Add-Content -LiteralPath $LogPath -Value "[$ts] [setup-helper] $Message" -Encoding UTF8
     }} catch {{}}
 }}
 
-function Write-UpdateResult([string]$Status, [int]$ExitCode, [string]$Detail) {{
+function Clear-PyInstallerEnv {{
+    foreach ($name in @('_MEIPASS2', '_PYI_APPLICATION_HOME_DIR', '_PYI_ARCHIVE_FILE', '_PYI_PARENT_PROCESS_LEVEL', '_PYI_SPLASH_IPC', 'PYINSTALLER_RESET_ENVIRONMENT', 'QT_PLUGIN_PATH', 'QML2_IMPORT_PATH', 'TCL_LIBRARY', 'TK_LIBRARY')) {{
+        if (Test-Path "Env:$name") {{
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+        }}
+    }}
+}}
+
+function Write-UpdateResult([string]$Status, [int]$ExitCode, [string]$Detail, [string]$InstalledVer = '') {{
     try {{
         $payload = @{{
             variant = 'windows_installed'
@@ -908,6 +1084,7 @@ function Write-UpdateResult([string]$Status, [int]$ExitCode, [string]$Detail) {{
             exit_code = $ExitCode
             error_detail = $Detail
             target_version = $TargetVersion
+            installed_version = $InstalledVer
             target_path = $TargetExe
             install_dir = $InstallDir
             inno_log = $InnoLogPath
@@ -942,7 +1119,12 @@ function Wait-FileUnlocked([string]$Path, [int]$MaxAttempts, [int]$DelayMs) {{
     return $false
 }}
 
-Write-HelperLog "Starting Windows Setup update helper (PID=$AppPid, installer=$InstallerExe, dir=$InstallDir)"
+# Signal readiness immediately so parent app knows helper is running independently
+try {{
+    Set-Content -LiteralPath $ReadyFlagPath -Value "$PID" -Encoding UTF8
+}} catch {{}}
+Clear-PyInstallerEnv
+Write-HelperLog "Helper ready (helperPID=$PID, appPID=$AppPid, installer=$InstallerExe, dir=$InstallDir, targetVersion=$TargetVersion)"
 
 $ParentPid = 0
 try {{
@@ -961,7 +1143,16 @@ if ($ParentPid -gt 0 -and $ParentPid -ne $AppPid) {{
 }}
 
 if ($TargetExe) {{
-    [void](Wait-FileUnlocked $TargetExe 50 300)
+    try {{
+        $sameExeProcs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {{
+            $_.ExecutablePath -and ($_.ExecutablePath.ToLowerInvariant() -eq $TargetExe.ToLowerInvariant()) -and ($_.ProcessId -ne $PID)
+        }}
+        foreach ($sp in $sameExeProcs) {{
+            Wait-PidExit ([int]$sp.ProcessId) 15
+        }}
+    }} catch {{}}
+    $unlocked = Wait-FileUnlocked $TargetExe 50 300
+    Write-HelperLog "Target executable unlock status: $unlocked"
 }}
 
 if (-not (Test-Path -LiteralPath $InstallerExe)) {{
@@ -978,18 +1169,48 @@ try {{
     Write-HelperLog "Inno Setup exited with code $exitCode"
 
     if ($exitCode -eq 0) {{
-        Write-UpdateResult 'succeeded' 0 ''
+        $installedVer = ''
+        if ($TargetExe -and (Test-Path -LiteralPath $TargetExe)) {{
+            try {{
+                $vi = (Get-Item -LiteralPath $TargetExe).VersionInfo
+                $installedVer = if ($vi.ProductVersion) {{ $vi.ProductVersion.Trim() }} else {{ '' }}
+            }} catch {{}}
+            Write-HelperLog "Verified installed executable at $TargetExe (ProductVersion='$installedVer')"
+        }} else {{
+            $msg = "Installer returned 0 but target executable is missing: $TargetExe"
+            Write-HelperLog $msg
+            Write-UpdateResult 'failed' 4 $msg
+            exit 4
+        }}
+
+        if ($TargetVersion -and $installedVer -and (-not $installedVer.StartsWith($TargetVersion))) {{
+            $msg = "Installed executable version mismatch: expected '$TargetVersion', found '$installedVer'. See $InnoLogPath"
+            Write-HelperLog $msg
+            Write-UpdateResult 'failed' 5 $msg $installedVer
+            exit 5
+        }}
+
+        Write-UpdateResult 'succeeded' 0 '' $installedVer
         if ($Relaunch -and $TargetExe -and (Test-Path -LiteralPath $TargetExe)) {{
+            Clear-PyInstallerEnv
             $workDir = Split-Path -Parent $TargetExe
             $launched = Start-Process -FilePath $TargetExe -WorkingDirectory $workDir -PassThru
             Write-HelperLog "Relaunched $TargetExe (PID=$($launched.Id))"
         }}
         exit 0
+    }} elseif ($exitCode -eq 3010) {{
+        $msg = "Installer completed but Windows requires a system restart to replace locked files. See $InnoLogPath"
+        Write-HelperLog $msg
+        Write-UpdateResult 'reboot_required' 3010 $msg
+        exit 3010
     }} elseif ($exitCode -eq 2) {{
+        Write-HelperLog "Installer was cancelled by the user (exit code 2)."
         Write-UpdateResult 'cancelled' $exitCode 'Installer was cancelled by the user.'
         exit $exitCode
     }} else {{
-        Write-UpdateResult 'failed' $exitCode "Inno Setup exited with code $exitCode. See $InnoLogPath"
+        $msg = "Inno Setup exited with code $exitCode. See $InnoLogPath"
+        Write-HelperLog $msg
+        Write-UpdateResult 'failed' $exitCode $msg
         exit $exitCode
     }}
 }} catch [System.ComponentModel.Win32Exception] {{
@@ -1014,14 +1235,32 @@ try {{
     return script_path
 
 
-def launch_windows_update_helper(script_path: str) -> Tuple[bool, str]:
-    """Launch a Windows update helper (.ps1 or .cmd) as a detached hidden process."""
+def launch_windows_update_helper(
+    script_path: str,
+    *,
+    ready_flag_path: Optional[str] = None,
+    ready_timeout_s: float = 5.0,
+    updates_dir: Optional[str] = None,
+) -> Tuple[bool, str]:
+    """Launch a Windows update helper (.ps1 or .cmd) as an independent detached process.
+
+    - Uses a clean environment stripped of PyInstaller _MEI* variables so the helper and
+      the relaunched application never inherit the exiting process's ephemeral _MEIPASS.
+    - Uses cwd=script_dir (never the install directory or _MEIPASS) so no directory handle
+      blocks Inno Setup or portable EXE replacement.
+    - Uses non-conflicting Win32 flags (CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW |
+      CREATE_BREAKAWAY_FROM_JOB, falling back without breakaway if disallowed by Job Object).
+    - Optionally waits for helper_ready.flag handshake before allowing the main app to close.
+    """
     if not script_path or not os.path.isfile(script_path):
         return False, f"Update helper script not found: {script_path}"
+
+    script_dir = os.path.dirname(os.path.abspath(script_path))
     ext = os.path.splitext(script_path)[1].lower()
     if ext == ".ps1":
+        ps_exe = resolve_windows_powershell()
         cmd = [
-            "powershell.exe",
+            ps_exe,
             "-NoProfile",
             "-NonInteractive",
             "-ExecutionPolicy",
@@ -1034,17 +1273,87 @@ def launch_windows_update_helper(script_path: str) -> Tuple[bool, str]:
     else:
         cmd = ["cmd.exe", "/c", script_path]
 
-    try:
-        creationflags = (
-            getattr(subprocess, "DETACHED_PROCESS", 0)
-            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        )
-        subprocess.Popen(cmd, creationflags=creationflags, close_fds=True)
-        return True, ""
-    except Exception as exc:
-        logger.error("Failed to launch Windows update helper %s: %s", script_path, exc)
-        return False, str(exc)
+    if ready_flag_path and os.path.exists(ready_flag_path):
+        try:
+            os.remove(ready_flag_path)
+        except OSError:
+            pass
+
+    clean_env = build_clean_subprocess_env()
+    base_flags = (
+        getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    )
+    breakaway_flag = 0x01000000  # Win32 CREATE_BREAKAWAY_FROM_JOB
+
+    proc = None
+    last_exc: Optional[Exception] = None
+    flag_candidates = (
+        (base_flags | breakaway_flag, base_flags)
+        if sys.platform.startswith("win")
+        else (base_flags,)
+    )
+    for flags in flag_candidates:
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=script_dir,
+                env=clean_env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+                close_fds=True,
+            )
+            last_exc = None
+            break
+        except Exception as exc:
+            last_exc = exc
+            continue
+
+    if proc is None:
+        err = str(last_exc or "Failed to spawn update helper process.")
+        logger.error("Failed to launch Windows update helper %s: %s", script_path, err)
+        append_update_log("launch", f"Failed to launch helper {script_path}: {err}", updates_dir)
+        return False, err
+
+    append_update_log(
+        "launch",
+        f"Spawned detached helper PID={proc.pid} script={script_path}",
+        updates_dir,
+    )
+
+    if ready_flag_path and ready_timeout_s > 0:
+        deadline = time.monotonic() + ready_timeout_s
+        while time.monotonic() < deadline:
+            if os.path.isfile(ready_flag_path):
+                append_update_log(
+                    "launch",
+                    f"Helper readiness handshake confirmed ({ready_flag_path})",
+                    updates_dir,
+                )
+                return True, ""
+            rc = proc.poll()
+            if rc is not None:
+                msg = f"Update helper exited prematurely with code {rc}."
+                logger.error("%s (%s)", msg, script_path)
+                append_update_log("launch", msg, updates_dir)
+                return False, msg
+            time.sleep(0.05)
+
+        if proc.poll() is None:
+            # Process is still alive (e.g. slow AV scan on PowerShell startup); allow handoff
+            append_update_log(
+                "launch",
+                f"Helper PID={proc.pid} still running after {ready_timeout_s:.1f}s readiness wait; proceeding.",
+                updates_dir,
+            )
+            return True, ""
+        msg = f"Update helper exited with code {proc.returncode} before signalling readiness."
+        append_update_log("launch", msg, updates_dir)
+        return False, msg
+
+    return True, ""
 
 
 def launch_detached_executable(exe_path: str, extra_args: Optional[list[str]] = None) -> bool:
@@ -1089,6 +1398,17 @@ def confirm_healthy_startup(current_version: str, updates_dir: Optional[str] = N
                     pass
         clear_pending_update(updates_dir)
         clear_update_result(updates_dir)
+        ready_flag = get_helper_ready_flag_path(updates_dir)
+        if os.path.isfile(ready_flag):
+            try:
+                os.remove(ready_flag)
+            except OSError:
+                pass
+        append_update_log(
+            "startup",
+            f"Confirmed healthy startup on version {current_version}; pruned temporary update files.",
+            updates_dir,
+        )
         return current_version
     return None
 
@@ -1099,8 +1419,8 @@ def consume_last_update_result(
 ) -> Optional[Dict[str, Any]]:
     """Inspect update_result.json on startup when the app is still running the previous version.
 
-    Returns the failure/cancellation result dict (and clears stale installing state so the user
-    can retry), or None if no failed update result is pending.
+    Returns the failure/cancellation/reboot_required result dict (and resets stale installing
+    state so the user can retry manually without infinite loops), or None if no error is pending.
     """
     result = load_update_result(updates_dir)
     if not result:
@@ -1112,24 +1432,23 @@ def consume_last_update_result(
         clear_update_result(updates_dir)
         return None
 
-    if status in ("failed", "cancelled", "uac_cancelled"):
-        logger.warning(
-            "Previous update attempt did not complete (variant=%s, target=%s, current=%s, "
-            "status=%s, exit_code=%s, detail=%s)",
-            result.get("variant"),
-            target_version,
-            current_version,
-            status,
-            result.get("exit_code"),
-            result.get("error_detail"),
+    if status in ("failed", "cancelled", "uac_cancelled", "reboot_required"):
+        detail_msg = (
+            f"Previous update did not complete (variant={result.get('variant')}, "
+            f"target={target_version}, current={current_version}, status={status}, "
+            f"exit_code={result.get('exit_code')}, detail={result.get('error_detail')})"
         )
+        logger.warning(detail_msg)
+        append_update_log("startup", detail_msg, updates_dir)
         clear_update_result(updates_dir)
         pending = load_pending_update(updates_dir)
         if pending and pending.get("status") == "installing":
-            # Keep staged_file if still present so the user can retry without re-downloading
+            # Keep staged_file if still present so the user can retry manually,
+            # but clear install_on_next_launch to prevent infinite auto-update loops.
             staged = str(pending.get("staged_file") or "")
             if staged and os.path.isfile(staged):
                 pending["status"] = "staged"
+                pending["install_on_next_launch"] = False
                 save_pending_update(pending, updates_dir)
             else:
                 clear_pending_update(updates_dir)

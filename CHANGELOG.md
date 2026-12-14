@@ -4,6 +4,22 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.11.6] - 2026-12-14
+
+### Fixed — Definitively Resolve Windows Update Installation & Application Restart Failures
+- **PyInstaller `--onefile` Environment Isolation & Detached Job-Safe Handoff (`installer.py`, `manager.py`, `main_window.py`):**
+  - Added `build_clean_subprocess_env()` and `Clear-PyInstallerEnv` in both PowerShell helpers so detached updater processes and relaunched `TileSetMapMaker.exe` instances never inherit the exiting process's ephemeral `_MEIPASS2` / `_PYI_*` / `QT_PLUGIN_PATH` / `_MEI*` PATH entries (which PyInstaller deletes on exit).
+  - Replaced the conflicting `DETACHED_PROCESS | CREATE_NO_WINDOW` flags in `launch_windows_update_helper()` with `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB` (with graceful fallback), explicit `stdin/stdout/stderr=DEVNULL`, `cwd=updates_dir` (never locking the install folder or `_MEIPASS`), full `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` resolution, and a `helper_ready.flag` readiness handshake before closing the main application.
+  - Prevented `MainWindow.closeEvent()` from closing the application (`event.ignore()`) if launching the independent update helper fails.
+- **Inno Setup & Portable Binary Version Verification (`installer.py`, `main.py`):**
+  - Switched Inno Setup upgrade flags to `/NORESTARTAPPLICATIONS` so Windows Restart Manager never spawns duplicate or elevated instances, letting the un-elevated helper verify both `ExitCode == 0` and the actual `ProductVersion` of the installed `TileSetMapMaker.exe` before relaunching cleanly.
+  - Added handling for Inno Setup exit code `3010` (`reboot_required`) with a clear localized notice instead of rebooting automatically, and cleared `install_on_next_launch` on failure to prevent infinite update loops.
+  - Added `--version` CLI flag in `main.py` for fast, reliable version verification of packaged binaries.
+- **Persistent Update Diagnostic Log & Settings Viewer (`installer.py`, `preferences_dialog.py`, `localization.py`):**
+  - Unified Python updater and detached PowerShell helper logging into a persistent `update.log` file in the user updates directory, accessible directly via **Settings → Updates → View Update Log...** with one-click copy.
+- **Windows CI Detached Helper E2E Verification (`.github/workflows/build.yml`):**
+  - Upgraded the `windows-latest` CI workflow to launch `run_installer_update.ps1` and `apply_portable_update.ps1` through the real `launch_windows_update_helper()` with handshake and simulated stale `_MEIPASS2`, verifying `update.log`, `update_result.json`, `ProductVersion`, and `--version` on both Windows Setup and Windows Portable binaries.
+
 ## [9.11.5] - 2026-12-14
 
 ### Fixed — Preserve Custom Accent Colors During Toolbar Customization & Dynamic Widget Creation

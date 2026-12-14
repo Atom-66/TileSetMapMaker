@@ -4,6 +4,22 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.11.6] - 2026-12-14
+
+### Naprawiono — Definitywna naprawa instalacji aktualizacji i ponownego uruchamiania na Windows
+- **Izolacja środowiska PyInstaller `--onefile` i niezależny proces aktualizacyjny (`installer.py`, `manager.py`, `main_window.py`):**
+  - Dodano `build_clean_subprocess_env()` oraz `Clear-PyInstallerEnv` w obu skryptach PowerShell, dzięki czemu niezależny proces aktualizacyjny ani ponownie uruchamiany `TileSetMapMaker.exe` nigdy nie dziedziczą zmiennych tymczasowych `_MEIPASS2` / `_PYI_*` / `QT_PLUGIN_PATH` ani katalogu `_MEI*` w `PATH` (usuwanego przez PyInstaller przy zamykaniu starej wersji).
+  - Zastąpiono konfliktujące flagi `DETACHED_PROCESS | CREATE_NO_WINDOW` w `launch_windows_update_helper()` poprawnym zestawem `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB` (z bezpiecznym fallbackiem), przekierowaniem `stdin/stdout/stderr=DEVNULL`, katalogiem roboczym `cwd=updates_dir` (bez blokowania folderu instalacji ani `_MEIPASS`), pełną ścieżką do `powershell.exe` oraz potwierdzeniem gotowości `helper_ready.flag` przed zamknięciem aplikacji.
+  - Zabezpieczono `MainWindow.closeEvent()` wywołaniem `event.ignore()`, aby aplikacja nie zamykała się w razie niepowodzenia uruchomienia pomocnika aktualizacji.
+- **Weryfikacja rzeczywistej wersji pliku EXE dla Windows Setup i Portable (`installer.py`, `main.py`):**
+  - Przełączono argument Inno Setup na `/NORESTARTAPPLICATIONS`, eliminując podwójny lub podniesiony restart przez Windows Restart Manager; niepodniesiony pomocnik weryfikuje teraz zarówno `ExitCode == 0`, jak i rzeczywistą wersję `ProductVersion` zainstalowanego pliku `TileSetMapMaker.exe` przed jego ponownym uruchomieniem.
+  - Dodano obsługę kodu `3010` (`reboot_required`) z czytelnym komunikatem dla użytkownika zamiast wymuszonego restartu systemu oraz ochronę przed pętlą nieudanych aktualizacji.
+  - Dodano flagę CLI `--version` w `main.py` do szybkiej weryfikacji rzeczywistej wersji spakowanych plików wykonywalnych.
+- **Trwały log diagnostyczny aktualizacji w Ustawieniach (`installer.py`, `preferences_dialog.py`, `localization.py`):**
+  - Zunifikowano trwałe logowanie aplikacji i niezależnych skryptów PowerShell w pliku `update.log` z możliwością podglądu i kopiowania w **Ustawienia → Aktualizacje → Pokaż log aktualizacji...**.
+- **Testy E2E niezależnego pomocnika na Windows CI (`.github/workflows/build.yml`):**
+  - Rozszerzono testy na `windows-latest` o uruchamianie `run_installer_update.ps1` i `apply_portable_update.ps1` przez rzeczywiste `launch_windows_update_helper()` z handshake i symulacją starego `_MEIPASS2` oraz weryfikacją `update.log`, `update_result.json`, `ProductVersion` i `--version`.
+
 ## [9.11.5] - 2026-12-14
 
 ### Naprawiono — Zachowywanie własnego koloru akcentu podczas personalizacji toolbaru i dynamicznego tworzenia kontrolek

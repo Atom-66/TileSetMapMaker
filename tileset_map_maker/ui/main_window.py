@@ -3713,6 +3713,9 @@ class MainWindow(QMainWindow):
                         tr("updater.dialog_title"),
                         err or tr("updater.err_install_failed", detail="Unknown error"),
                     )
+                    # Do NOT close the application if the independent update helper failed to start!
+                    event.ignore()
+                    return
             else:
                 self.update_manager.apply_staged_on_exit_if_scheduled()
             self.update_manager.shutdown()

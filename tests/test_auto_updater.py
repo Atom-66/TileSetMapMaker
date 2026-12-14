@@ -383,9 +383,42 @@ class TestAutoUpdaterCore(unittest.TestCase):
             self.assertIn("Łukasz Ąę", setup_text)
             self.assertIn("Wait-Process", setup_text)
             self.assertIn("Wait-FileUnlocked", setup_text)
+            self.assertIn("Clear-PyInstallerEnv", setup_text)
+            self.assertIn("ReadyFlagPath", setup_text)
+            self.assertIn("ProductVersion", setup_text)
+            self.assertIn("reboot_required", setup_text)
+            self.assertIn("3010", setup_text)
             self.assertIn("uac_cancelled", setup_text)
             self.assertIn("1223", setup_text)
+            self.assertIn("/NORESTARTAPPLICATIONS", setup_text)
             self.assertNotIn("tasklist", setup_text)
+
+            # 3b. Clean subprocess env strips PyInstaller _MEI* and _PYI_* vars
+            from tileset_map_maker.core.updater.installer import (
+                append_update_log,
+                build_clean_subprocess_env,
+                read_update_log,
+            )
+            dirty_env = {
+                "PATH": os.pathsep.join(["/tmp/_MEI12345", "/usr/bin"]),
+                "_MEIPASS2": "/tmp/_MEI12345",
+                "_PYI_APPLICATION_HOME_DIR": "/tmp/_MEI12345",
+                "_PYI_ARCHIVE_FILE": "/opt/app.exe",
+                "QT_PLUGIN_PATH": "/tmp/_MEI12345/PyQt6/Qt6/plugins",
+                "HOME": "/home/user",
+            }
+            clean_env = build_clean_subprocess_env(dirty_env, meipass="/tmp/_MEI12345")
+            self.assertNotIn("_MEIPASS2", clean_env)
+            self.assertNotIn("_PYI_APPLICATION_HOME_DIR", clean_env)
+            self.assertNotIn("_PYI_ARCHIVE_FILE", clean_env)
+            self.assertNotIn("QT_PLUGIN_PATH", clean_env)
+            self.assertNotIn("_MEI12345", clean_env["PATH"])
+            self.assertEqual(clean_env["HOME"], "/home/user")
+
+            # 3c. Persistent update.log append & read
+            append_update_log("test", "Windows Setup handoff verified", upd_dir)
+            log_text = read_update_log(upd_dir)
+            self.assertIn("Windows Setup handoff verified", log_text)
 
             port_ps1 = create_windows_portable_update_script(
                 r"C:\Users\Łukasz Ąę\updates\TileSetMapMaker-9.11.4-Windows-x86_64-Portable.exe",
@@ -1412,7 +1445,7 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
         self.assertIn("/SUPPRESSMSGBOXES", cmd)
         self.assertIn("/NORESTART", cmd)
         self.assertIn("/CLOSEAPPLICATIONS", cmd)
-        self.assertIn("/RESTARTAPPLICATIONS", cmd)
+        self.assertIn("/NORESTARTAPPLICATIONS", cmd)
         self.assertIn(r"/DIR=C:\Users\Test\AppData\Local\Programs\TileSet Map Maker", cmd)
 
         helper_cmd = create_windows_installer_helper_script(

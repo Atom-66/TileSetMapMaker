@@ -12,10 +12,15 @@ from .ui.theme_manager import get_theme_manager
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = list(argv if argv is not None else sys.argv[1:])
+    if "--version" in args:
+        from .version import APP_VERSION
+        print(APP_VERSION, flush=True)
+        return 0
+
     # Enable High DPI scaling
     os.environ["QT_AUTO_SCREEN_SCALE_FACTOR"] = "1"
 
-    args = list(argv if argv is not None else sys.argv[1:])
     smoke_test = "--smoke-test" in args
     diag_backend = "--diag-backend" in args
     dock_debug = ("--dock-debug" in args) or (os.environ.get("TMM_DOCK_DEBUG", "") == "1")

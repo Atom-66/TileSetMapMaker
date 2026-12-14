@@ -24,6 +24,7 @@ from tileset_map_maker.version import APP_NAME, APP_VERSION
 from .installer import (
     DistributionInfo,
     UpdateLock,
+    append_update_log,
     apply_appimage_update,
     check_disk_space,
     clear_pending_update,
@@ -32,11 +33,14 @@ from .installer import (
     create_windows_installer_helper_script,
     create_windows_portable_update_script,
     detect_distribution,
+    get_helper_ready_flag_path,
+    get_update_log_path,
     get_updates_dir,
     is_windows_system_wide_install,
     launch_detached_executable,
     launch_windows_update_helper,
     load_pending_update,
+    read_update_log,
     resolve_update_target_path,
     rollback_update,
     save_pending_update,
@@ -413,20 +417,30 @@ class UpdateManager(QObject):
             self.current_version, self.updates_dir
         )
         self.last_update_result: Optional[Dict[str, Any]] = None
+        self._failed_target_version: str = ""
         if not self.confirmed_updated_version:
             self.last_update_result = consume_last_update_result(
                 self.current_version, self.updates_dir
             )
             if self.last_update_result:
                 res_status = str(self.last_update_result.get("status") or "")
+                self._failed_target_version = str(self.last_update_result.get("target_version") or "")
                 if res_status == "uac_cancelled":
                     self.last_error = tr("updater.err_uac_cancelled")
+                elif res_status == "reboot_required":
+                    self.last_error = tr("updater.err_reboot_required")
                 else:
                     detail = str(
                         self.last_update_result.get("error_detail")
                         or f"exit code {self.last_update_result.get('exit_code', '')}"
                     )
                     self.last_error = tr("updater.err_install_failed", detail=detail)
+
+    def get_update_log_path(self) -> str:
+        return get_update_log_path(self.updates_dir)
+
+    def get_update_log_text(self) -> str:
+        return read_update_log(self.updates_dir)
 
     # --- Preferences ---
     def get_update_mode(self) -> str:
@@ -738,16 +752,17 @@ class UpdateManager(QObject):
             ok_space, _ = check_disk_space(self.updates_dir, os.path.getsize(staged))
             if not ok_space:
                 self._set_state("error")
+                append_update_log("install", "Insufficient disk space for Windows Setup update.", self.updates_dir)
                 return False, tr("updater.err_disk_space")
 
-            logger.info(
-                "Preparing Windows Setup update: current=%s target=%s install_dir=%s all_users=%s staged=%s",
-                self.current_version,
-                target_version,
-                install_dir,
-                all_users,
-                staged,
+            append_update_log(
+                "install",
+                f"Preparing Windows Setup update: current={self.current_version} target={target_version} "
+                f"pid={os.getpid()} exe={dist.executable_path} install_dir={install_dir} "
+                f"all_users={all_users} staged={staged}",
+                self.updates_dir,
             )
+            ready_flag = get_helper_ready_flag_path(self.updates_dir)
             script = create_windows_installer_helper_script(
                 staged,
                 os.getpid(),
@@ -758,6 +773,7 @@ class UpdateManager(QObject):
                 all_users=all_users,
                 target_exe=dist.executable_path,
                 target_version=target_version,
+                ready_flag_path=ready_flag,
             )
             save_pending_update(
                 {
@@ -773,7 +789,11 @@ class UpdateManager(QObject):
                 },
                 self.updates_dir,
             )
-            ok_launch, launch_err = launch_windows_update_helper(script)
+            ok_launch, launch_err = launch_windows_update_helper(
+                script,
+                ready_flag_path=ready_flag,
+                updates_dir=self.updates_dir,
+            )
             if not ok_launch:
                 save_pending_update(
                     {
@@ -798,16 +818,16 @@ class UpdateManager(QObject):
             ok_space, _ = check_disk_space(target_dir, os.path.getsize(staged))
             if not ok_space:
                 self._set_state("error")
+                append_update_log("install", "Insufficient disk space for Windows Portable update.", self.updates_dir)
                 return False, tr("updater.err_disk_space")
 
-            logger.info(
-                "Preparing Windows Portable update: current=%s target=%s from=%s to=%s staged=%s",
-                self.current_version,
-                target_version,
-                dist.executable_path,
-                new_target,
-                staged,
+            append_update_log(
+                "install",
+                f"Preparing Windows Portable update: current={self.current_version} target={target_version} "
+                f"pid={os.getpid()} from={dist.executable_path} to={new_target} staged={staged}",
+                self.updates_dir,
             )
+            ready_flag = get_helper_ready_flag_path(self.updates_dir)
             script = create_windows_portable_update_script(
                 staged,
                 dist.executable_path,
@@ -816,6 +836,7 @@ class UpdateManager(QObject):
                 script_dir=self.updates_dir,
                 new_target_exe=new_target,
                 target_version=target_version,
+                ready_flag_path=ready_flag,
             )
             save_pending_update(
                 {
@@ -831,7 +852,11 @@ class UpdateManager(QObject):
                 },
                 self.updates_dir,
             )
-            ok_launch, launch_err = launch_windows_update_helper(script)
+            ok_launch, launch_err = launch_windows_update_helper(
+                script,
+                ready_flag_path=ready_flag,
+                updates_dir=self.updates_dir,
+            )
             if not ok_launch:
                 save_pending_update(
                     {

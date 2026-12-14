@@ -1917,6 +1917,10 @@ class PreferencesDialog(QDialog):
         self.btn_upd_open_dialog.clicked.connect(self._on_updates_open_dialog)
         act_row.addWidget(self.btn_upd_open_dialog)
 
+        self.btn_upd_view_log = QPushButton(tr("updater.settings.view_log"))
+        self.btn_upd_view_log.clicked.connect(self._on_updates_view_log)
+        act_row.addWidget(self.btn_upd_view_log)
+
         self.btn_upd_cancel_dl = QPushButton(tr("updater.btn_cancel_download"))
         self.btn_upd_cancel_dl.setVisible(False)
         self.btn_upd_cancel_dl.clicked.connect(self._on_updates_cancel_download)
@@ -1954,8 +1958,52 @@ class PreferencesDialog(QDialog):
         self.lbl_upd_last_check_hdr.setText(tr("updater.settings.last_checked"))
         self.btn_upd_check_now.setText(tr("updater.btn_check_now"))
         self.btn_upd_open_dialog.setText(tr("updater.settings.open_details"))
+        self.btn_upd_view_log.setText(tr("updater.settings.view_log"))
         self.btn_upd_cancel_dl.setText(tr("updater.btn_cancel_download"))
         self._refresh_updates_tab_status()
+
+    def _on_updates_view_log(self) -> None:
+        from PyQt6.QtWidgets import QPlainTextEdit
+        from tileset_map_maker.core.updater.installer import get_update_log_path, read_update_log
+
+        if self.update_manager is not None and hasattr(self.update_manager, "get_update_log_text"):
+            log_path = self.update_manager.get_update_log_path()
+            log_text = self.update_manager.get_update_log_text()
+        else:
+            log_path = get_update_log_path()
+            log_text = read_update_log()
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(tr("updater.log.dialog_title"))
+        dlg.resize(680, 420)
+        lay = QVBoxLayout(dlg)
+        lbl_path = QLabel(log_path, dlg)
+        lbl_path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lbl_path.setWordWrap(True)
+        lay.addWidget(lbl_path)
+
+        txt = QPlainTextEdit(dlg)
+        txt.setReadOnly(True)
+        txt.setPlainText(log_text or tr("updater.log.empty"))
+        lay.addWidget(txt, 1)
+
+        btn_row = QHBoxLayout()
+        btn_copy = QPushButton(tr("updater.log.btn_copy"), dlg)
+
+        def _copy_log() -> None:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(txt.toPlainText())
+            btn_copy.setText(tr("updater.log.copied"))
+
+        btn_copy.clicked.connect(_copy_log)
+        btn_row.addWidget(btn_copy)
+        btn_row.addStretch(1)
+        btn_close = QPushButton(tr("updater.log.btn_close"), dlg)
+        btn_close.clicked.connect(dlg.accept)
+        btn_row.addWidget(btn_close)
+        lay.addLayout(btn_row)
+        dlg.exec()
 
     def _get_distribution_label(self) -> str:
         if self.update_manager is not None and hasattr(self.update_manager, "distribution"):
