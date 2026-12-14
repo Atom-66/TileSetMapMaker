@@ -359,3 +359,48 @@ class TestMinimapCache(unittest.TestCase):
         self.assertTrue(self.widget._painting_suspended)
         QTest.mouseRelease(self.canvas, Qt.MouseButton.RightButton, pos=QPoint(64, 64))
         self.assertFalse(self.widget._painting_suspended)
+
+    def test_2048x2048_single_tile_and_distant_edits_incremental_parity(self):
+        """Placing/erasing single tiles on a 2048x2048 map must NEVER trigger a full
+        minimap rebuild, must NOT merge distant dirty regions, and must match a full
+        reference rebuild pixel-for-pixel."""
+        proj = Project(map_width=2048, map_height=2048, tile_size=32)
+        bottom = proj.layers[0]
+        top = proj.add_layer("Top")
+        # Seed a few distant tiles so initial layout is established
+        bottom.set_tile(10, 10, MapItem("blue", 10, 10))
+        bottom.set_tile(2000, 2000, MapItem("blue", 2000, 2000))
+        self.widget.set_project(proj)
+        self.refresh()
+        rebuilds_after_init = self.widget.full_rebuilds
+        self.assertGreaterEqual(rebuilds_after_init, 1)
+
+        # 1. Single-tile edit on 2048x2048: 0 full rebuilds, <= 2 tiny blocks updated!
+        top.set_tile(10, 10, MapItem("red", 10, 10))
+        self.widget.request_incremental_refresh()
+        self.assertEqual(self.widget.full_rebuilds, rebuilds_after_init)
+        self.assertGreaterEqual(self.widget.partial_updates, 1)
+        self.assertLessEqual(self.widget.last_updated_blocks, 2)
+
+        # 2. Two distant edits (top-left + bottom-right): must NOT merge into full map!
+        top.set_tile(20, 20, MapItem("red", 20, 20))
+        top.set_tile(2000, 2000, MapItem("red", 2000, 2000))
+        self.widget.request_incremental_refresh()
+        while self.widget._pending:
+            self.widget._refresh()
+        self.assertEqual(self.widget.full_rebuilds, rebuilds_after_init)
+        self.assertLessEqual(self.widget.last_updated_blocks, 4)
+
+        # 3. Erase top tile -> lower blue layer must be revealed incrementally
+        top.remove_tile(2000, 2000)
+        self.widget.request_incremental_refresh()
+        while self.widget._pending:
+            self.widget._refresh()
+        self.assertEqual(self.widget.full_rebuilds, rebuilds_after_init)
+
+        # 4. Compare incremental QImage pixel-for-pixel against a fresh full rebuild
+        inc_img = self.widget._image.copy()
+        self.widget.invalidate()
+        self.refresh()
+        self.assertEqual(self.widget.full_rebuilds, rebuilds_after_init + 1)
+        self.assertEqual(inc_img, self.widget._image)

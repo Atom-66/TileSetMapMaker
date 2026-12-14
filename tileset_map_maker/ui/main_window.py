@@ -1764,8 +1764,11 @@ class MainWindow(QMainWindow):
         self.act_redo.setToolTip(
             tr("tooltip.redo_action", desc=redo_desc) if redo_desc else tr("tooltip.redo")
         )
-        if hasattr(self, "minimap_widget") and not self.history_manager.last_change_was_tile_edit:
-            self.minimap_widget.invalidate()
+        if hasattr(self, "minimap_widget") and self.minimap_widget:
+            if not self.history_manager.last_change_was_tile_edit:
+                self.minimap_widget.invalidate()
+            else:
+                self.minimap_widget.request_incremental_refresh()
         self._update_title()
         self.canvas.update()
 
@@ -2495,7 +2498,7 @@ class MainWindow(QMainWindow):
                 self.tileset_palette.refresh_tilesets()
             self.canvas.update()
             if hasattr(self, "minimap_widget") and self.minimap_widget:
-                self.minimap_widget.invalidate()
+                self.minimap_widget.request_incremental_refresh()
             if hasattr(self, "history_panel") and self.history_panel:
                 self.history_panel.refresh()
 
@@ -2517,7 +2520,7 @@ class MainWindow(QMainWindow):
                 self.tileset_palette.canvas.update()
             self.canvas.update()
             if hasattr(self, "minimap_widget") and self.minimap_widget:
-                self.minimap_widget.invalidate()
+                self.minimap_widget.request_incremental_refresh()
 
     def open_export_selected_tiles_dialog(self) -> None:
         """Opens Export Selected Tiles dialog for the active map selection."""

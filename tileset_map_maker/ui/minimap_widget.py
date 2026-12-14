@@ -140,6 +140,9 @@ class MinimapWidget(QWidget):
         self.setMouseTracking(True)
         self._is_dragging = False
         self._painting_suspended = False
+        self.full_rebuilds: int = 0
+        self.partial_updates: int = 0
+        self.last_updated_blocks: int = 0
 
         self.canvas.viewport_changed.connect(self.update)
         if hasattr(self.canvas, "edit_stroke_started"):
@@ -158,10 +161,15 @@ class MinimapWidget(QWidget):
         if not self._painting_suspended:
             return
         self._painting_suspended = False
-        if self.isVisible():
-            self._refresh()
-            if not self._timer.isActive():
-                self._timer.start(12 if self._pending else 75)
+        self.request_incremental_refresh()
+
+    def request_incremental_refresh(self) -> None:
+        """Triggers an immediate incremental dirty-region refresh without full cache invalidation."""
+        if self._painting_suspended or not self.isVisible():
+            return
+        self._refresh()
+        if not self._timer.isActive():
+            self._timer.start(12 if self._pending else 75)
 
     def set_project(self, project: Project) -> None:
         self._painting_suspended = False
@@ -222,8 +230,10 @@ class MinimapWidget(QWidget):
                          project.get_effective_opacity(layer), layer.group_id,
                          layer.offset_x, layer.offset_y, layer.blend_mode, len(layer.objects),
                          len(layer.collisions), layer.clear_revision) for layer in project.layers))
-        if layout != self._layout:
+        is_full_rebuild = layout != self._layout
+        if is_full_rebuild:
             self._layout = layout
+            self.full_rebuilds += 1
             self.render_engine.reset_bounds()
             self._image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
             self._image.fill(Qt.GlobalColor.transparent if project.is_bg_transparent
@@ -241,6 +251,7 @@ class MinimapWidget(QWidget):
         self._queue_damage(sx, sy, block_w, block_h)
         if not self._pending:
             return
+        blocks_rendered = 0
         deadline = perf_counter() + 0.0015
         painter = QPainter(self._image)
         try:
@@ -257,11 +268,15 @@ class MinimapWidget(QWidget):
                 clip = QRectF(rect.x() / sx, rect.y() / sy, rect.width() / sx, rect.height() / sy)
                 self.render_engine.render(painter, project, self._options, clip)
                 painter.restore()
+                blocks_rendered += 1
                 self._queue_damage(sx, sy, block_w, block_h)
                 if perf_counter() >= deadline:
                     break
         finally:
             painter.end()
+        self.last_updated_blocks = blocks_rendered
+        if not is_full_rebuild and blocks_rendered > 0:
+            self.partial_updates += 1
         self.update()
         self._timer.setInterval(12 if self._pending else 75)
 

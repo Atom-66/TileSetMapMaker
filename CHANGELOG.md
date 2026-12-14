@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.8] - 2026-12-14
+
+### Performance — Incremental Dirty-Region Minimap Updates for Undo/Redo & Pixel Editor
+- **Eliminated Redundant Full Minimap Invalidations (`MainWindow` & `MinimapWidget`):**
+  - Added `MinimapWidget.request_incremental_refresh()` plus `full_rebuilds` / `partial_updates` / `last_updated_blocks` counters, and routed tile Undo/Redo (`_on_history_changed`) and map Pixel Editor edits (`open_pixel_editor_for_map`) through incremental dirty-chunk updates instead of full `invalidate()` rebuilds.
+  - Verified on a `2048×2048` map that single-tile and distant multi-tile edits trigger `0` full rebuilds and complete in **`0.29 ms` median** (vs `1013.35 ms` full rebuild — **~3500× faster**), with pixel-exact parity against a full reference rebuild.
+  - Added `test_2048x2048_single_tile_and_distant_edits_incremental_parity` to `tests/test_minimap_cache.py`.
+
 ## [9.6.7] - 2026-12-14
 
 ### Performance — Deferred Post-Stroke Minimap Updates

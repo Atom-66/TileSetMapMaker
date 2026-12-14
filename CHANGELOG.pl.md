@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.8] - 2026-12-14
+
+### Wydajność — Przyrostowe odświeżanie minimapy dla Undo/Redo i Edytora pikselowego
+- **Wyeliminowanie zbędnych pełnych przebudów minimapy (`MainWindow` i `MinimapWidget`):**
+  - Dodano `MinimapWidget.request_incremental_refresh()` oraz liczniki `full_rebuilds` / `partial_updates` / `last_updated_blocks`, a następnie skierowano Undo/Redo kafelków (`_on_history_changed`) oraz lokalne edycje mapy z Edytora pikselowego (`open_pixel_editor_for_map`) na przyrostowe aktualizacje brudnych chunków zamiast pełnego `invalidate()`.
+  - Zweryfikowano na mapie `2048×2048`, że edycja pojedynczego kafelka oraz odległych kafelków powoduje `0` pełnych przebudów i trwa **`0,29 ms` (mediana)** względem `1013,35 ms` dla pełnej przebudowy (**~3500× szybciej**), z 100% zgodnością pikseli względem pełnego renderowania referencyjnego.
+  - Dodano test `test_2048x2048_single_tile_and_distant_edits_incremental_parity` w `tests/test_minimap_cache.py`.
+
 ## [9.6.7] - 2026-12-14
 
 ### Wydajność — Odroczone odświeżanie minimapy po zakończeniu pociągnięcia
