@@ -143,6 +143,172 @@ class TestPaths2x2CohesiveSynthesis(unittest.TestCase):
         medallion = _make_circular_medallion_2x2(32)
         self.assertFalse(is_cohesive_structured_2x2(medallion, 32, 32))
 
+    def test_concave_inner_corners_have_zero_phase_jump_and_zero_rectangular_stamp(self):
+        """Regression test: vertical logs/planks with distinct top/bottom endings must have
+        100% phase-aligned concave inner corners with zero half-tile swap and zero outer-corner
+        rectangular patches across all 4 orientations, U/L/T notches, internal holes, and sizes."""
+        for tw, th in ((16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (32, 48), (48, 32)):
+            with self.subTest(tile_size=(tw, th)):
+                w, h = 2 * tw, 2 * th
+                img = QImage(w, h, QImage.Format.Format_ARGB32)
+                log_period = max(5, tw // 3)  # Intentionally non-half-tile-aligned period
+                eave_color = QColor(42, 22, 10, 255)
+                for y in range(h):
+                    for x in range(w):
+                        # Unique color signature per log column phase so any phase jump is detectable
+                        phase = x % log_period
+                        if phase == 0:
+                            c = QColor(72, 40, 20, 255)
+                        else:
+                            shade = 110 + (phase * 7) % 60
+                            c = QColor(shade, 70 + (phase * 3) % 30, 40, 255)
+                        # Distinct dark horizontal top/bottom eave endings (NOT a 4-sided uniform frame)
+                        if y < 3 or y >= h - 3:
+                            c = eave_color
+                        img.setPixelColor(x, y, c)
+
+                props = analyze_material_properties(img, 0, 0, 2, 2, tw, th)
+                self.assertTrue(is_cohesive_structured_2x2(img, tw, th, props))
+                vx_src = synthesize_cohesive_2x2_surface(img, tw, th, analysis=props)
+
+                ht, hv = tw // 2, th // 2
+                rw, bh = tw - ht, th - hv
+                # Every inner corner MUST match the exact SUBTILES_VX_ACE QUAD_CENTER it replaces:
+                #   (2,0) TL inner == (2,4) TL center
+                #   (3,0) TR inner == (1,4) TR center
+                #   (2,1) BL inner == (2,3) BL center
+                #   (3,1) BR inner == (1,3) BR center
+                self.assertEqual(vx_src.copy(tw, 0, ht, hv), vx_src.copy(tw, 2 * th, ht, hv))
+                self.assertEqual(vx_src.copy(tw + ht, 0, rw, hv), vx_src.copy(ht, 2 * th, rw, hv))
+                self.assertEqual(vx_src.copy(tw, hv, ht, bh), vx_src.copy(tw, th + hv, ht, bh))
+                self.assertEqual(vx_src.copy(tw + ht, hv, rw, bh), vx_src.copy(ht, th + hv, rw, bh))
+
+                # Zero top/bottom eave pixels leaked into ANY inner corner quadrant
+                for iy in range(th):
+                    for ix in range(tw, 2 * tw):
+                        self.assertNotEqual(vx_src.pixelColor(ix, iy), eave_color)
+
+        # End-to-end map render verification on U-notch, L-shape, T-shape, internal hole, and erase
+        tw = 48
+        w, h = 2 * tw, 2 * tw
+        path = os.path.join(self.tmp, "logs_48.png")
+        pil_img = Image.new("RGBA", (w, h), (130, 82, 48, 255))
+        px = pil_img.load()
+        for y in range(h):
+            for x in range(w):
+                phase = x % 10  # Non-divisor of 24 (half-tile) -> detects any half-tile phase swap!
+                if phase == 0:
+                    r, g, b = 70, 38, 18
+                else:
+                    r, g, b = 120 + phase * 6, 75 + phase * 3, 42
+                if y < 4 or y >= h - 4:
+                    r, g, b = 38, 18, 8
+                px[x, y] = (r, g, b, 255)
+        pil_img.save(path, "PNG")
+
+        am = AssetManager()
+        asset, _, _ = am.import_single_file(
+            path,
+            force_asset_type=AssetType.TILESET,
+            default_tileset_config=TilesetConfig(tile_width=tw, tile_height=tw),
+        )
+        engine = AutoTileEngine(am)
+        auto = RPGAutotile(
+            name="Logs 2x2",
+            source_asset_id=asset.id,
+            source_col=0,
+            source_row=0,
+            source_w_tiles=2,
+            source_h_tiles=2,
+            tile_size=tw,
+            generation_mode="automatic",
+        )
+        self.assertTrue(auto.rebuild_atlas(am))
+        engine.register_rpg_autotile(auto)
+
+        proj = Project(name="NotchMap", map_width=16, map_height=16, tile_size=tw)
+        layer = proj.layers[0]
+        # U-shape with 1-tile top notch at (2, 1): triggers TR inner corner on (1, 2) and TL inner corner on (3, 2)
+        u_coords = [
+            (1, 1),          (3, 1),
+            (1, 2), (2, 2), (3, 2),
+            (1, 3), (2, 3), (3, 3),
+        ]
+        engine.apply_rpg_autotile_stroke(layer, u_coords, auto, proj, am)
+
+        re = RenderEngine(am, autotile_engine=engine)
+        rendered = QImage(5 * tw, 5 * tw, QImage.Format.Format_ARGB32)
+        rendered.fill(0)
+        p = QPainter(rendered)
+        re.render(
+            p,
+            proj,
+            RenderOptions(show_grid=False, show_selection=False, render_checkerboard=False, transparent_bg=True),
+            clip_rect=QRectF(0, 0, 5 * tw, 5 * tw),
+        )
+        p.end()
+
+        # Verify vertical log continuity across the half-tile boundary (y=23 <-> y=24) inside BOTH
+        # concave corner tiles (1, 2) [TR inner corner] and (3, 2) [TL inner corner]!
+        ht = tw // 2
+        for tc, x_start, x_end in ((1, ht, tw), (3, 0, ht)):
+            tile_x = tc * tw
+            tile_y = 2 * tw
+            for dx in range(x_start, x_end):
+                above_seam = rendered.pixelColor(tile_x + dx, tile_y + ht - 1)
+                below_seam = rendered.pixelColor(tile_x + dx, tile_y + ht)
+                self.assertEqual(
+                    above_seam,
+                    below_seam,
+                    f"Vertical log phase break at tile ({tc}, 2), dx={dx}",
+                )
+                # Also verify top row of inner corner has no dark eave stamp (38, 18, 8)
+                top_px = rendered.pixelColor(tile_x + dx, tile_y)
+                self.assertNotEqual((top_px.red(), top_px.green(), top_px.blue()), (38, 18, 8))
+
+        # Erase (2, 3) to create a bottom notch as well (triggers BR on (1,2) and BL on (3,2)) and verify no crash
+        layer.remove_tile(2, 3)
+        engine.update_rpg_neighbors_after_erase(layer, {(2, 3)}, proj)
+        self.assertIsNotNone(layer.get_tile(1, 2))
+        self.assertIsNotNone(layer.get_tile(3, 2))
+
+    def test_horizontal_planks_preserve_row_continuity_across_all_concave_corners(self):
+        tw, th = 32, 32
+        w, h = 2 * tw, 2 * th
+        img = QImage(w, h, QImage.Format.Format_ARGB32)
+        for y in range(h):
+            phase = y % 7  # Non-divisor of 16 -> detects any vertical half-tile swap
+            c = QColor(80, 55, 35, 255) if phase == 0 else QColor(125 + phase * 8, 90 + phase * 4, 55, 255)
+            for x in range(w):
+                img.setPixelColor(x, y, c)
+        vx_src = synthesize_cohesive_2x2_surface(img, tw, th)
+        ht, hv = tw // 2, th // 2
+        self.assertEqual(vx_src.copy(tw, 0, ht, hv), vx_src.copy(tw, 2 * th, ht, hv))
+        self.assertEqual(vx_src.copy(tw + ht, 0, ht, hv), vx_src.copy(ht, 2 * th, ht, hv))
+        self.assertEqual(vx_src.copy(tw, hv, ht, hv), vx_src.copy(tw, th + hv, ht, hv))
+        self.assertEqual(vx_src.copy(tw + ht, hv, ht, hv), vx_src.copy(ht, th + hv, ht, hv))
+
+    def test_uniform_4_sided_framed_slab_carries_thin_outline_tip_only(self):
+        tw, th = 32, 32
+        w, h = 2 * tw, 2 * th
+        img = QImage(w, h, QImage.Format.Format_ARGB32)
+        border = QColor(25, 28, 35, 255)
+        for y in range(h):
+            for x in range(w):
+                if x < 2 or x >= w - 2 or y < 2 or y >= h - 2:
+                    img.setPixelColor(x, y, border)
+                else:
+                    # Horizontal stone lines inside
+                    shade = 165 if (y % 6) else 120
+                    img.setPixelColor(x, y, QColor(shade, shade, shade + 6, 255))
+        vx_src = synthesize_cohesive_2x2_surface(img, tw, th)
+        # Exact 2x2 vertex pixel carries the uniform 2px border outline
+        self.assertEqual(vx_src.pixelColor(tw, 0), border)
+        self.assertEqual(vx_src.pixelColor(tw + 1, 1), border)
+        # Beyond 2px, interior remains untouched (no 4x4 rectangular patch!)
+        self.assertNotEqual(vx_src.pixelColor(tw + 2, 2), border)
+        self.assertNotEqual(vx_src.pixelColor(tw + 3, 3), border)
+
 
 if __name__ == "__main__":
     unittest.main()

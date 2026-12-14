@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Atom-66
 
 APP_NAME = "TileSet Map Maker"
-APP_VERSION = "9.6.10"
+APP_VERSION = "9.6.11"
 PROJECT_SCHEMA_VERSION = "1.0"
 APP_AUTHOR = "Atom-66"
 APP_COPYRIGHT = "Copyright (C) 2026 Atom-66"

@@ -297,6 +297,60 @@ def is_cohesive_structured_2x2(
     return False
 
 
+def _measure_uniform_perimeter_outline(
+    patch_2x2: QImage, tw: int, th: int
+) -> Tuple[int, int]:
+    """
+    Detect whether a 2x2 surface has a genuine uniform 1..2 px solid perimeter outline
+    on ALL four outer edges (e.g. a framed tile/slab) as opposed to a directional or
+    periodic texture whose edges vary naturally (e.g. wooden logs, planks, shingles).
+
+    Returns (outline_x, outline_y) in pixels — (0, 0) when no uniform 4-sided outline exists.
+    """
+    w = 2 * tw
+    h = 2 * th
+    ht = max(1, tw // 2)
+    hv = max(1, th // 2)
+    if w < 8 or h < 8:
+        return 0, 0
+
+    # Sample the outermost 1px ring along all 4 edges
+    top_px = [patch_2x2.pixel(x, 0) for x in range(1, w - 1, max(1, w // 16))]
+    bot_px = [patch_2x2.pixel(x, h - 1) for x in range(1, w - 1, max(1, w // 16))]
+    left_px = [patch_2x2.pixel(0, y) for y in range(1, h - 1, max(1, h // 16))]
+    right_px = [patch_2x2.pixel(w - 1, y) for y in range(1, h - 1, max(1, h // 16))]
+    all_border = top_px + bot_px + left_px + right_px
+    if not all_border:
+        return 0, 0
+
+    # All 4 outer edges must be opaque and mutually uniform (low variance around border)
+    if any(((px >> 24) & 0xFF) <= 25 for px in all_border):
+        return 0, 0
+    ref = all_border[0]
+    if any(_rgb_sad(ref, px) > 0.10 for px in all_border):
+        return 0, 0
+
+    # And the border must clearly contrast with the interior core
+    interior_samples = [
+        patch_2x2.pixel(ht, hv),
+        patch_2x2.pixel(2 * ht, hv),
+        patch_2x2.pixel(ht, 2 * hv),
+        patch_2x2.pixel(2 * ht, 2 * hv),
+    ]
+    mean_diff = sum(_rgb_sad(ref, px) for px in interior_samples) / len(interior_samples)
+    if mean_diff < 0.18:
+        return 0, 0
+
+    # Measure outline thickness up to 2px along X and Y
+    ox = 1
+    if w >= 12 and all(_rgb_sad(ref, patch_2x2.pixel(1, y)) <= 0.10 for y in range(2, h - 2, max(1, h // 12))):
+        ox = 2
+    oy = 1
+    if h >= 12 and all(_rgb_sad(ref, patch_2x2.pixel(x, 1)) <= 0.10 for x in range(2, w - 2, max(1, w // 12))):
+        oy = 2
+    return ox, oy
+
+
 def synthesize_cohesive_2x2_surface(
     patch_2x2: QImage,
     tw: int,
@@ -311,8 +365,14 @@ def synthesize_cohesive_2x2_surface(
     - Maps q00..q33 directly onto the 4x4 VX Ace body (rows 2..5) with zero blurring,
       zero tri-wave mirroring, zero half-tile phase corruption, and zero rotation/flipping.
     - Preserves exact element width, texture direction, and perimeter endings.
-    - Synthesizes clean inner corners (cols 2..3, rows 0..1) from the exact interior
-      quadrants (q11..q22) with only the measured outer-corner accent at the inner vertex.
+    - Maps each VX Ace inner corner (cols 2..3, rows 0..1) from the EXACT same native-phase
+      interior quadrant as the QUAD_CENTER it replaces in SUBTILES_VX_ACE:
+        * Inner TL (2, 0) <- TL_CENTER (2, 4) = q22 (2*ht, 2*hv)
+        * Inner TR (3, 0) <- TR_CENTER (1, 4) = q12 (1*ht, 2*hv)
+        * Inner BL (2, 1) <- BL_CENTER (2, 3) = q21 (2*ht, 1*hv)
+        * Inner BR (3, 1) <- BR_CENTER (1, 3) = q11 (1*ht, 1*hv)
+      This keeps texture lines 100% phase-aligned across all concave L/U/T/hole junctions
+      with zero rectangular half-tile jumps or stamped outer-corner patches.
     - Works for any square or rectangular tile size (tw x th).
     """
     if patch_2x2.format() != QImage.Format.Format_ARGB32:
@@ -325,6 +385,7 @@ def synthesize_cohesive_2x2_surface(
     p = QPainter(out)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
 
     # 1. Rows 2..5 (full 2*tw x 2*th VX Ace body): direct 1:1 cohesive copy of patch_2x2!
     #    - 2x2 painted rectangle reproduces the original 2x2 graphic pixel-for-pixel.
@@ -334,42 +395,35 @@ def synthesize_cohesive_2x2_surface(
 
     # 2. Standalone / preview icon (cols 0..1, rows 0..1): 4 outer corners (q00, q30, q03, q33)
     p.drawImage(0, 0, patch_2x2, 0, 0, ht, hv)                         # TL
-    p.drawImage(ht, 0, patch_2x2, 2 * tw - ht, 0, ht, hv)              # TR
-    p.drawImage(0, hv, patch_2x2, 0, 2 * th - hv, ht, hv)              # BL
-    p.drawImage(ht, hv, patch_2x2, 2 * tw - ht, 2 * th - hv, ht, hv)   # BR
+    p.drawImage(ht, 0, patch_2x2, 2 * tw - (tw - ht), 0, tw - ht, hv)  # TR
+    p.drawImage(0, hv, patch_2x2, 0, 2 * th - (th - hv), ht, th - hv)  # BL
+    p.drawImage(ht, hv, patch_2x2, 2 * tw - (tw - ht), 2 * th - (th - hv), tw - ht, th - hv)  # BR
 
-    # 3. Inner corners (cols 2..3, rows 0..1): start from exact native-phase interior quadrants
-    #    so texture lines stay 100% aligned across concave L/T/crossroad junctions!
-    #    VX Ace inner-corner slots:
-    #      (2*ht, 0)  = inner TL (concave notch at top-left of quadrant) -> interior q11
-    #      (3*ht, 0)  = inner TR (concave notch at top-right of quadrant) -> interior q21
-    #      (2*ht, hv) = inner BL (concave notch at bottom-left of quadrant) -> interior q12
-    #      (3*ht, hv) = inner BR (concave notch at bottom-right of quadrant) -> interior q22
-    p.drawImage(2 * ht, 0, patch_2x2, ht, hv, ht, hv)
-    p.drawImage(3 * ht, 0, patch_2x2, 2 * ht, hv, ht, hv)
-    p.drawImage(2 * ht, hv, patch_2x2, ht, 2 * hv, ht, hv)
-    p.drawImage(3 * ht, hv, patch_2x2, 2 * ht, 2 * hv, ht, hv)
+    # 3. Inner corners (cols 2..3, rows 0..1): copy from the EXACT native-phase QUAD_CENTER
+    #    quadrants they replace in SUBTILES_VX_ACE so vertical/horizontal texture continuity
+    #    is never broken at concave notches, L/U/T junctions, or internal holes!
+    #      TL inner (2, 0) replaces TL_CENTER (2, 4) -> patch_2x2(2*ht, 2*hv)
+    #      TR inner (3, 0) replaces TR_CENTER (1, 4) -> patch_2x2(1*ht, 2*hv)
+    #      BL inner (2, 1) replaces BL_CENTER (2, 3) -> patch_2x2(2*ht, 1*hv)
+    #      BR inner (3, 1) replaces BR_CENTER (1, 3) -> patch_2x2(1*ht, 1*hv)
+    rw = tw - ht
+    bh = th - hv
+    p.drawImage(tw, 0, patch_2x2, tw, th, ht, hv)          # (2, 0) Inner TL <- q22
+    p.drawImage(tw + ht, 0, patch_2x2, ht, th, rw, hv)     # (3, 0) Inner TR <- q12
+    p.drawImage(tw, hv, patch_2x2, tw, hv, ht, bh)         # (2, 1) Inner BL <- q21
+    p.drawImage(tw + ht, hv, patch_2x2, ht, hv, rw, bh)    # (3, 1) Inner BR <- q11
     p.end()
 
-    # Measure border rim thickness (in pixels) along outer edges vs interior so inner corners
-    # get only a crisp, proportional corner accent (never duplicating full endings into interior).
-    rim_x = max(1, min(ht // 3, 4))
-    rim_y = max(1, min(hv // 3, 4))
-    # Only apply subtle corner accent if the outer border actually differs from interior
-    edge_diff = (
-        _rgb_sad(patch_2x2.pixel(0, 0), patch_2x2.pixel(ht, hv))
-        + _rgb_sad(patch_2x2.pixel(2 * tw - 1, 0), patch_2x2.pixel(2 * ht, hv))
-    ) * 0.5
-    if edge_diff > 0.12:
-        for dy in range(rim_y):
-            for dx in range(rim_x):
-                # Inner TL notch (top-left corner of (2*ht, 0)) from outer BR corner trim
-                out.setPixel(2 * ht + dx, dy, patch_2x2.pixel(dx, dy))
-                # Inner TR notch (top-right corner of (3*ht, 0))
+    # 4. Only if all 4 outer edges share a genuine uniform 1..2 px perimeter outline
+    #    (e.g. a framed stone slab), carry that exact thin outline pixel into the concave tip.
+    #    Directional/periodic textures without a uniform 4-sided outline stay 100% untouched.
+    ox, oy = _measure_uniform_perimeter_outline(patch_2x2, tw, th)
+    if ox > 0 and oy > 0:
+        for dy in range(oy):
+            for dx in range(ox):
+                out.setPixel(tw + dx, dy, patch_2x2.pixel(dx, dy))
                 out.setPixel(2 * tw - 1 - dx, dy, patch_2x2.pixel(2 * tw - 1 - dx, dy))
-                # Inner BL notch (bottom-left corner of (2*ht, hv))
-                out.setPixel(2 * ht + dx, th - 1 - dy, patch_2x2.pixel(dx, 2 * th - 1 - dy))
-                # Inner BR notch (bottom-right corner of (3*ht, hv))
+                out.setPixel(tw + dx, th - 1 - dy, patch_2x2.pixel(dx, 2 * th - 1 - dy))
                 out.setPixel(2 * tw - 1 - dx, th - 1 - dy, patch_2x2.pixel(2 * tw - 1 - dx, 2 * th - 1 - dy))
 
     return out

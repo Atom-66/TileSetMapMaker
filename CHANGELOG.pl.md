@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.11] - 2026-12-14
+
+### Naprawiono — Wewnętrzne narożniki i prostokątne artefakty w generatorze Paths 2×2
+- **Wyrównanie fazy narożników wewnętrznych VX Ace (`material_classifier.py`):**
+  - Naprawiono diagonalną zamianę ćwiartek o pół kafelka w `synthesize_cohesive_2x2_surface()`, przez którą narożniki wewnętrzne `(2,0)`, `(3,0)`, `(2,1)`, `(3,1)` pobierały fragmenty `q11/q21/q12/q22` zamiast odpowiadających im fazą ćwiartek `QUAD_CENTER` z `SUBTILES_VX_ACE` (`q22/q12/q21/q11`), co powodowało widoczne prostokątne przesunięte wstawki po obu stronach wcięć.
+  - Zastąpiono bezwarunkowe stemplowanie prostokąta `4×4` z zewnętrznych narożników funkcją `_measure_uniform_perimeter_outline()`, dzięki czemu tekstury kierunkowe i okresowe bez jednolitego czterostronnego obramowania (np. drewniane bale, dachy, deski, dachówki) zachowują w 100% ciągły, niezmodyfikowany wzór na wszystkich 4 orientacjach narożników wewnętrznych, wcięciach U/L/T i otworach, a kafelki z jednolitą ramką zachowują dokładny cienki narożnik `1–2 px`.
+  - Rozszerzono pikselowe testy graficzne w `tests/test_paths_2x2_cohesive_synthesis.py` dla 7 rozmiarów kafelków (`16×16`–`64×64`, `32×48`, `48×32`), okresów niepodzielnych przez rozmiar kafelka, wcięć U oraz usuwania kafelków.
+
 ## [9.6.10] - 2026-12-14
 
 ### Naprawiono — Interfejs generatora Paths, synchronizacja zaznaczenia i strzałki kontrolek numerycznych

@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.11] - 2026-12-14
+
+### Fixed — Concave Inner-Corner Alignment & Rectangular Artifacts in 2×2 Paths
+- **Phase-Aligned VX Ace Inner Corners (`material_classifier.py`):**
+  - Fixed a diagonal half-tile quadrant swap in `synthesize_cohesive_2x2_surface()` where VX Ace inner corners `(2,0)`, `(3,0)`, `(2,1)`, `(3,1)` were populated from `q11/q21/q12/q22` instead of the exact native-phase `QUAD_CENTER` quadrants they replace in `SUBTILES_VX_ACE` (`q22/q12/q21/q11`), which had caused visible rectangular shifted blocks on both sides of concave notches.
+  - Replaced the unconditional `4×4` outer-corner stamp on inner corners with `_measure_uniform_perimeter_outline()`, so directional/periodic textures without a uniform 4-sided solid frame (such as wooden logs, roofs, planks, and shingles) keep 100% continuous, unmodified interior texture across all 4 concave corner orientations, U/L/T notches, and internal holes, while framed 4-sided slabs still carry their exact thin `1–2 px` outline tip.
+  - Expanded pixel-level graphical verification in `tests/test_paths_2x2_cohesive_synthesis.py` across 7 square/rectangular tile sizes (`16×16` through `64×64`, `32×48`, `48×32`), non-divisor texture periods, U-notches, and erase updates.
+
 ## [9.6.10] - 2026-12-14
 
 ### Fixed — Paths Generator UI, Selection Sync & Global Numeric Spinbox Arrows
