@@ -3,16 +3,6 @@
 """Automatic update engine for TileSet Map Maker."""
 
 from .ed25519 import generate_keypair, public_key_from_seed, sign_ed25519, verify_ed25519
-from .installer import (
-    DistributionInfo,
-    UpdateLock,
-    apply_appimage_update,
-    check_disk_space,
-    confirm_healthy_startup,
-    create_windows_update_script,
-    detect_distribution,
-    rollback_update,
-)
 from .manifest import (
     GITHUB_API_RELEASES_URL,
     TRUSTED_REPO,
@@ -30,15 +20,36 @@ from .manifest import (
     verify_file_sha256,
     verify_signed_manifest,
 )
-from .manager import (
-    MODE_AUTO_DOWNLOAD_ASK,
-    MODE_AUTO_NEXT_LAUNCH,
-    MODE_MANUAL,
-    MODE_NOTIFY_ONLY,
-    VALID_UPDATE_MODES,
-    UpdateManager,
-)
 from .semver import SemVer, is_newer_version
+
+_LAZY_INSTALLER_EXPORTS = {
+    "DistributionInfo",
+    "UpdateLock",
+    "apply_appimage_update",
+    "check_disk_space",
+    "confirm_healthy_startup",
+    "create_windows_update_script",
+    "detect_distribution",
+    "rollback_update",
+}
+_LAZY_MANAGER_EXPORTS = {
+    "MODE_AUTO_DOWNLOAD_ASK",
+    "MODE_AUTO_NEXT_LAUNCH",
+    "MODE_MANUAL",
+    "MODE_NOTIFY_ONLY",
+    "VALID_UPDATE_MODES",
+    "UpdateManager",
+}
+
+
+def __getattr__(name: str):
+    if name in _LAZY_INSTALLER_EXPORTS:
+        from . import installer
+        return getattr(installer, name)
+    if name in _LAZY_MANAGER_EXPORTS:
+        from . import manager
+        return getattr(manager, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "DistributionInfo",

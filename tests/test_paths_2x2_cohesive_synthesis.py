@@ -384,6 +384,108 @@ class TestPaths2x2CohesiveSynthesis(unittest.TestCase):
             for ix in range(tw, 2 * tw):
                 self.assertNotEqual(vx_logs.pixelColor(ix, iy), end_cap_color)
 
+    def test_opposing_wide_borders_in_narrow_tiles_do_not_collide_2x2_2x3_3x3(self):
+        """Regression test reproducing the exact screenshot notch case (4x2 horizontal-log wall
+        with 1-tile top notch -> right-of-notch tile has MASK_S with opposing left+right borders),
+        plus 1-tile vertical strips, caps, isolated tiles, vertical opposing borders, 2x3, and 3x3."""
+        from tileset_map_maker.core.rpg_autotile import AutotileFormat
+        from tileset_map_maker.models.autotile import MASK_E, MASK_N, MASK_S, MASK_W
+
+        tw = 48
+        w = h = 2 * tw
+        # Build 2x2 horizontal-log wall with wide 20px left & right log-end columns (like Fantasy_Outside_A3)
+        wall_logs = QImage(w, h, QImage.Format.Format_ARGB32)
+        end_cap_fill = QColor(178, 146, 108)
+        end_cap_rim = QColor(58, 38, 24)
+        for y in range(h):
+            ly = y % 16
+            for x in range(w):
+                if x < 20 or x >= w - 20:
+                    dx = x if x < 20 else (w - 1 - x)
+                    if dx < 2 or dx >= 18 or ly in (0, 15):
+                        c = end_cap_rim
+                    else:
+                        c = end_cap_fill
+                else:
+                    shade = 108 - abs(ly - 8) * 4
+                    c = QColor(shade, int(shade * 0.72), int(shade * 0.50))
+                wall_logs.setPixelColor(x, y, c)
+
+        vx_logs, fmt, _ = synthesize_from_tileset_context(
+            wall_logs, 0, 0, tile_size=tw, tile_height=tw, mode="automatic", w_tiles=2, h_tiles=2
+        )
+        auto = RPGAutotile(name="LogWall", autotile_format=fmt, tile_size=tw, generation_mode="automatic")
+        auto.set_source_qimage(vx_logs)
+        atlas = auto._atlas_image
+        self.assertIsNotNone(atlas)
+
+        # Check all horizontal-opposing masks: MASK_S (right of notch), MASK_N|MASK_S (pillar), MASK_N, 0 (isolated)
+        for mask in (MASK_S, MASK_N | MASK_S, MASK_N, 0):
+            tile = atlas.copy(*auto.get_tile_slice_for_mask(mask))
+            # Both outer boundaries must still be present (neither edge blindly deleted)
+            self.assertEqual(tile.pixelColor(0, 24), end_cap_rim, f"Left boundary missing on mask {mask}")
+            self.assertEqual(tile.pixelColor(tw - 1, 24), end_cap_rim, f"Right boundary missing on mask {mask}")
+            # Center 20px band (x=14..33) must be 1:1 unscaled horizontal wood interior, NOT colliding log-ends!
+            interior_cols = 0
+            for x in range(14, 34):
+                c = tile.pixelColor(x, 24)
+                if c != end_cap_fill and c != end_cap_rim:
+                    interior_cols += 1
+            self.assertGreaterEqual(
+                interior_cols,
+                18,
+                f"Opposing borders collided on mask {mask}: only {interior_cols}/20 interior cols",
+            )
+
+        # Vertical opposing borders (thick 20px top & bottom caps on a 48x48 2x3 VX Ace sheet)
+        tb_patch = QImage(w, h, QImage.Format.Format_ARGB32)
+        cap_fill = QColor(180, 145, 95)
+        cap_rim = QColor(50, 35, 22)
+        for y in range(h):
+            for x in range(w):
+                lx = x % 16
+                if y < 20 or y >= h - 20:
+                    dy = y if y < 20 else (h - 1 - y)
+                    c = cap_rim if (dy < 2 or dy >= 18 or lx in (0, 15)) else cap_fill
+                else:
+                    shade = 104 - abs(lx - 8) * 4
+                    c = QColor(shade, int(shade * 0.74), int(shade * 0.52))
+                tb_patch.setPixelColor(x, y, c)
+        vx_tb = synthesize_cohesive_2x2_surface(tb_patch, tw, tw)
+        auto_tb = RPGAutotile(name="ThickTB", autotile_format=AutotileFormat.VX_ACE_2X3, tile_size=tw, generation_mode="block_2x3_vx")
+        auto_tb.set_source_qimage(vx_tb)
+        atlas_tb = auto_tb._atlas_image
+        for mask in (MASK_W | MASK_E, MASK_E, MASK_W, 0):
+            tile = atlas_tb.copy(*auto_tb.get_tile_slice_for_mask(mask))
+            self.assertEqual(tile.pixelColor(24, 0), cap_rim, f"Top boundary missing on mask {mask}")
+            self.assertEqual(tile.pixelColor(24, tw - 1), cap_rim, f"Bottom boundary missing on mask {mask}")
+            interior_rows = sum(
+                1 for y in range(14, 34)
+                if tile.pixelColor(24, y) not in (cap_fill, cap_rim)
+            )
+            self.assertGreaterEqual(
+                interior_rows,
+                18,
+                f"Vertical opposing borders collided on mask {mask}: only {interior_rows}/20 interior rows",
+            )
+
+        # 3x3 thin-border terrain must NOT falsely trigger opposing-border trimming
+        t3 = 32
+        patch_3x3 = QImage(3 * t3, 3 * t3, QImage.Format.Format_ARGB32)
+        for y in range(3 * t3):
+            for x in range(3 * t3):
+                if x < 5 or x >= 3 * t3 - 5 or y < 5 or y >= 3 * t3 - 5:
+                    patch_3x3.setPixelColor(x, y, QColor(195, 175, 130))
+                else:
+                    patch_3x3.setPixelColor(x, y, QColor(55, 135, 65))
+        vx_3x3, fmt3, _ = synthesize_from_tileset_context(
+            patch_3x3, 0, 0, tile_size=t3, tile_height=t3, mode="automatic", w_tiles=3, h_tiles=3
+        )
+        auto_3x3 = RPGAutotile(name="Grass3x3", autotile_format=fmt3, tile_size=t3, generation_mode="automatic")
+        auto_3x3.set_source_qimage(vx_3x3)
+        iso_3x3 = auto_3x3._atlas_image.copy(*auto_3x3.get_tile_slice_for_mask(0))
+        self.assertEqual(iso_3x3.pixelColor(t3 // 2, t3 // 2), QColor(55, 135, 65))
+
 
 if __name__ == "__main__":
     unittest.main()

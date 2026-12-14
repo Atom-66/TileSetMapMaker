@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.7.1] - 2026-12-14
+
+### Naprawiono — Kolizja przeciwległych krawędzi w wąskich kafelkach Paths
+- **Geometryczna kompozycja przeciwległych krawędzi (`rpg_autotile.py`):**
+  - Naprawiono kolizję szerokich przeciwległych krawędzi (np. dwóch pełnych równoległych kolumn zakończeń bali umieszczonych bezpośrednio obok siebie na jedno-kafelkowym słupku po prawej stronie wcięcia w ścianie), gdy pojedynczy kafelek odsłania obie przeciwległe strony (`not W i not E`, `not N i not S`, zakończenia z 3 odsłoniętymi stronami oraz izolowane kafelki z 4 stronami).
+  - Dodano uniwersalną analizę rzeczywistej szerokości i podobieństwa krawędzi (`_analyze_opposing_borders()`) oraz bezskalową kompozycję 1:1 wąskich wariantów (`_compose_opposing_borders_tile()`) w `RPGAutotile.rebuild_atlas()`, która w pierwszej kolejności wykorzystuje kompatybilny wariant wąskiego kafelka (jeśli istnieje), zachowuje oba zewnętrzne kontury i wewnętrzne krawędzie przejścia bez rozciągania/rozmywania oraz utrzymuje czysty pas tekstury wewnętrznej, nie ingerując w materiały z cienkimi brzegami ani 4-stronne tereny z otoczeniem (`rim_balance`).
+  - Dodano test regresji `test_opposing_wide_borders_in_narrow_tiles_do_not_collide_2x2_2x3_3x3` w `tests/test_paths_2x2_cohesive_synthesis.py` obejmujący źródła 2×2, 2×3 i 3×3 dla pasów poziomych/pionowych, zakończeń, wcięć i izolowanych kafelków.
+- **Generator manifestu wydań w CI (`tileset_map_maker/core/updater/__init__.py`):**
+  - Przełączono eksporty `installer` i `manager` w `tileset_map_maker/core/updater/__init__.py` na leniwe ładowanie (PEP 562 `__getattr__`), dzięki czemu `scripts/generate_update_manifest.py` działa w czystym środowisku Python 3.12 w GitHub Actions bez zainstalowanego `PyQt6`.
+
 ## [9.7.0] - 2026-12-14
 
 ### Dodano — Automatyczne aktualizacje przez GitHub Releases

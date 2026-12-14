@@ -3019,6 +3019,453 @@ MASK_TO_CANONICAL_INDEX: Dict[int, int] = {
 # ==============================================================================
 # RPG AUTOTILE CLASS (STANDALONE ONE-CLICK TERRAIN/PATH)
 # ==============================================================================
+def _quad_src_rect(
+    sub_map: Dict[int, Dict[int, Tuple[int, int]]],
+    q_idx: int,
+    state: int,
+    ts: int,
+    th: int,
+    precise_half: bool,
+) -> QRect:
+    ht = ts // 2
+    hh = th // 2
+    hx, hy = sub_map[q_idx].get(state, (0, 0))
+    if precise_half:
+        qw = ts - ht if q_idx % 2 else ht
+        qh = th - hh if q_idx >= 2 else hh
+        return QRect(hx * ts // 2, hy * th // 2, qw, qh)
+    return QRect(hx * ht, hy * hh, ht, hh)
+
+
+def _compose_quad_tile(
+    src: QImage,
+    sub_map: Dict[int, Dict[int, Tuple[int, int]]],
+    states: Tuple[int, int, int, int],
+    ts: int,
+    th: int,
+    precise_half: bool,
+) -> QImage:
+    ht = ts // 2
+    hh = th // 2
+    out = QImage(ts, th, QImage.Format.Format_ARGB32)
+    out.fill(0)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+    offsets = ((0, 0), (ht, 0), (0, hh), (ht, hh))
+    for q_idx in range(4):
+        rect = _quad_src_rect(sub_map, q_idx, states[q_idx], ts, th, precise_half)
+        p.drawImage(offsets[q_idx][0], offsets[q_idx][1], src, rect.x(), rect.y(), rect.width(), rect.height())
+    p.end()
+    return out
+
+
+def _measure_border_span_1d(diffs: List[float], threshold: float, max_gap: int = 2) -> int:
+    """Measure contiguous border depth from index 0 inward, allowing a small internal dip."""
+    n = len(diffs)
+    if n == 0 or diffs[0] <= threshold:
+        return 0
+    end = 0
+    gap = 0
+    for i, d in enumerate(diffs):
+        if d > threshold:
+            end = i + 1
+            gap = 0
+        else:
+            gap += 1
+            if gap > max_gap:
+                break
+    return end
+
+
+def _mean_rgba(pixels: List[Tuple[int, int, int, int]]) -> Tuple[float, float, float, float]:
+    n = float(max(1, len(pixels)))
+    return (
+        sum(p[0] for p in pixels) / n,
+        sum(p[1] for p in pixels) / n,
+        sum(p[2] for p in pixels) / n,
+        sum(p[3] for p in pixels) / n,
+    )
+
+
+def _rgb_dist(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> float:
+    return (abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2])) / 3.0
+
+
+def _is_uniform_terrain_surround(
+    src: QImage,
+    sub_map: Dict[int, Dict[int, Tuple[int, int]]],
+    lr_tile: QImage,
+    tb_tile: QImage,
+    ts: int,
+    th: int,
+    precise_half: bool,
+) -> bool:
+    """Return True when all 4 outer edges and outer corners share a continuous background
+    surround (e.g. grass-on-sand or rock-ring-on-grass terrain paths whose margin is governed
+    by rim_balance) rather than opaque colliding structural borders."""
+    def _rgba(img: QImage, x: int, y: int) -> Tuple[int, int, int, int]:
+        px = img.pixel(x, y)
+        return ((px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF, (px >> 24) & 0xFF)
+
+    l0 = _mean_rgba([_rgba(lr_tile, 0, y) for y in range(th)])
+    r0 = _mean_rgba([_rgba(lr_tile, ts - 1, y) for y in range(th)])
+    t0 = _mean_rgba([_rgba(tb_tile, x, 0) for x in range(ts)])
+    b0 = _mean_rgba([_rgba(tb_tile, x, th - 1) for x in range(ts)])
+    edges = (l0[:3], r0[:3], t0[:3], b0[:3])
+    max_pair = max(_rgb_dist(edges[i], edges[j]) for i in range(4) for j in range(i + 1, 4))
+
+    # Check whether the 4 outer corners are continuous background surround (diagonal pixels
+    # inside the corner stay close to the outer corner color, unlike a crisp framed border).
+    iso = _compose_quad_tile(
+        src,
+        sub_map,
+        (QUAD_OUTER_CORNER, QUAD_OUTER_CORNER, QUAD_OUTER_CORNER, QUAD_OUTER_CORNER),
+        ts,
+        th,
+        precise_half,
+    )
+    d = max(2, min(4, ts // 8, th // 8))
+    corner_pairs = (
+        (_rgba(iso, 0, 0)[:3], _rgba(iso, d, d)[:3]),
+        (_rgba(iso, ts - 1, 0)[:3], _rgba(iso, ts - 1 - d, d)[:3]),
+        (_rgba(iso, 0, th - 1)[:3], _rgba(iso, d, th - 1 - d)[:3]),
+        (_rgba(iso, ts - 1, th - 1)[:3], _rgba(iso, ts - 1 - d, th - 1 - d)[:3]),
+    )
+    jumps = [_rgb_dist(a, b) for a, b in corner_pairs]
+    avg_corner_jump = sum(jumps) / 4.0
+    flat_corners = sum(1 for j in jumps if j < 12.0)
+    if max_pair < 38.0 and avg_corner_jump < 32.0:
+        return True
+    return flat_corners >= 2 and avg_corner_jump < 32.0
+
+
+def _analyze_opposing_borders(
+    src: QImage,
+    sub_map: Dict[int, Dict[int, Tuple[int, int]]],
+    ts: int,
+    th: int,
+    precise_half: bool,
+) -> Dict[str, Any]:
+    """
+    Analyze actual border depths and opposing-edge similarity from the autotile source
+    so narrow 1-tile variants (2, 3, or 4 exposed sides) never jam two full wide
+    opposing borders directly against each other with little or no interior.
+    """
+    ht = ts // 2
+    rw = ts - ht
+    hh = th // 2
+    bh = th - hh
+    result: Dict[str, Any] = {
+        "collide_h": False,
+        "collide_v": False,
+        "w_left": 0,
+        "w_right": 0,
+        "b_left": 0,
+        "b_right": 0,
+        "h_top": 0,
+        "h_bottom": 0,
+        "b_top": 0,
+        "b_bottom": 0,
+    }
+    if ts < 12 or th < 12:
+        return result
+
+    interior = _compose_quad_tile(
+        src, sub_map, (QUAD_CENTER, QUAD_CENTER, QUAD_CENTER, QUAD_CENTER), ts, th, precise_half
+    )
+    lr_tile = _compose_quad_tile(
+        src, sub_map, (QUAD_EDGE_V, QUAD_EDGE_V, QUAD_EDGE_V, QUAD_EDGE_V), ts, th, precise_half
+    )
+    tb_tile = _compose_quad_tile(
+        src, sub_map, (QUAD_EDGE_H, QUAD_EDGE_H, QUAD_EDGE_H, QUAD_EDGE_H), ts, th, precise_half
+    )
+
+    if _is_uniform_terrain_surround(src, sub_map, lr_tile, tb_tile, ts, th, precise_half):
+        return result
+
+    def _rgba(img: QImage, x: int, y: int) -> Tuple[int, int, int, int]:
+        px = img.pixel(x, y)
+        return ((px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF, (px >> 24) & 0xFF)
+
+    # --- Horizontal axis (Left vs Right borders) ---
+    left_outer = [_rgba(lr_tile, 0, y) for y in range(th)]
+    right_outer = [_rgba(lr_tile, ts - 1, y) for y in range(th)]
+    if _mean_rgba(left_outer)[3] >= 180.0 and _mean_rgba(right_outer)[3] >= 180.0:
+        row_means: List[Tuple[float, float, float]] = []
+        h_var_sum = 0.0
+        for y in range(th):
+            r_s = g_s = b_s = 0.0
+            row_px = [_rgba(interior, x, y) for x in range(ts)]
+            for r, g, b, _ in row_px:
+                r_s += r
+                g_s += g
+                b_s += b
+            mr, mg, mb = r_s / ts, g_s / ts, b_s / ts
+            row_means.append((mr, mg, mb))
+            h_var_sum += sum(abs(r - mr) + abs(g - mg) + abs(b - mb) for r, g, b, _ in row_px) / (3.0 * ts)
+        interior_h_var = h_var_sum / float(th)
+        thresh_h = max(16.0, 1.45 * interior_h_var)
+
+        diffs_l: List[float] = []
+        for x in range(ht):
+            d = 0.0
+            for y in range(th):
+                r, g, b, _ = _rgba(lr_tile, x, y)
+                mr, mg, mb = row_means[y]
+                d += (abs(r - mr) + abs(g - mg) + abs(b - mb)) / 3.0
+            diffs_l.append(d / float(th))
+
+        diffs_r: List[float] = []
+        for dx in range(rw):
+            x = ts - 1 - dx
+            d = 0.0
+            for y in range(th):
+                r, g, b, _ = _rgba(lr_tile, x, y)
+                mr, mg, mb = row_means[y]
+                d += (abs(r - mr) + abs(g - mg) + abs(b - mb)) / 3.0
+            diffs_r.append(d / float(th))
+
+        w_left = _measure_border_span_1d(diffs_l, thresh_h)
+        w_right = _measure_border_span_1d(diffs_r, thresh_h)
+        result["w_left"] = w_left
+        result["w_right"] = w_right
+
+        min_edge_h = max(4, ts // 6)
+        if w_left >= min_edge_h and w_right >= min_edge_h:
+            cmp_w = min(w_left, w_right)
+            diff_mirror = 0.0
+            diff_direct = 0.0
+            for dx in range(cmp_w):
+                for y in range(th):
+                    rl, gl, bl, _ = _rgba(lr_tile, dx, y)
+                    rm, gm, bm, _ = _rgba(lr_tile, ts - 1 - dx, y)
+                    rd, gd, bd, _ = _rgba(lr_tile, ts - cmp_w + dx, y)
+                    diff_mirror += (abs(rl - rm) + abs(gl - gm) + abs(bl - bm)) / 3.0
+                    diff_direct += (abs(rl - rd) + abs(gl - gd) + abs(bl - bd)) / 3.0
+            denom = float(max(1, cmp_w * th))
+            similar_lr = min(diff_mirror / denom, diff_direct / denom) < 38.0
+            total_w = w_left + w_right
+            if total_w >= int(ts * 0.62) or (similar_lr and total_w >= int(ts * 0.58)):
+                min_interior = max(ts // 3, int(round(ts * 0.50)))
+                budget = max(4, ts - min_interior)
+                b_left = max(2, min(w_left, int(round(budget * w_left / float(total_w)))))
+                b_right = max(2, min(w_right, budget - b_left))
+                if b_left < w_left or b_right < w_right:
+                    result["collide_h"] = True
+                    result["b_left"] = b_left
+                    result["b_right"] = b_right
+
+    # --- Vertical axis (Top vs Bottom borders) ---
+    top_outer = [_rgba(tb_tile, x, 0) for x in range(ts)]
+    bot_outer = [_rgba(tb_tile, x, th - 1) for x in range(ts)]
+    if _mean_rgba(top_outer)[3] >= 180.0 and _mean_rgba(bot_outer)[3] >= 180.0:
+        col_means: List[Tuple[float, float, float]] = []
+        v_var_sum = 0.0
+        for x in range(ts):
+            r_s = g_s = b_s = 0.0
+            col_px = [_rgba(interior, x, y) for y in range(th)]
+            for r, g, b, _ in col_px:
+                r_s += r
+                g_s += g
+                b_s += b
+            mr, mg, mb = r_s / th, g_s / th, b_s / th
+            col_means.append((mr, mg, mb))
+            v_var_sum += sum(abs(r - mr) + abs(g - mg) + abs(b - mb) for r, g, b, _ in col_px) / (3.0 * th)
+        interior_v_var = v_var_sum / float(ts)
+        thresh_v = max(16.0, 1.45 * interior_v_var)
+
+        diffs_t: List[float] = []
+        for y in range(hh):
+            d = 0.0
+            for x in range(ts):
+                r, g, b, _ = _rgba(tb_tile, x, y)
+                mr, mg, mb = col_means[x]
+                d += (abs(r - mr) + abs(g - mg) + abs(b - mb)) / 3.0
+            diffs_t.append(d / float(ts))
+
+        diffs_b: List[float] = []
+        for dy in range(bh):
+            y = th - 1 - dy
+            d = 0.0
+            for x in range(ts):
+                r, g, b, _ = _rgba(tb_tile, x, y)
+                mr, mg, mb = col_means[x]
+                d += (abs(r - mr) + abs(g - mg) + abs(b - mb)) / 3.0
+            diffs_b.append(d / float(ts))
+
+        h_top = _measure_border_span_1d(diffs_t, thresh_v)
+        h_bottom = _measure_border_span_1d(diffs_b, thresh_v)
+        result["h_top"] = h_top
+        result["h_bottom"] = h_bottom
+
+        min_edge_v = max(4, th // 6)
+        if h_top >= min_edge_v and h_bottom >= min_edge_v:
+            cmp_h = min(h_top, h_bottom)
+            diff_mirror = 0.0
+            diff_direct = 0.0
+            for dy in range(cmp_h):
+                for x in range(ts):
+                    rt, gt, bt, _ = _rgba(tb_tile, x, dy)
+                    rm, gm, bm, _ = _rgba(tb_tile, x, th - 1 - dy)
+                    rd, gd, bd, _ = _rgba(tb_tile, x, th - cmp_h + dy)
+                    diff_mirror += (abs(rt - rm) + abs(gt - gm) + abs(bt - bm)) / 3.0
+                    diff_direct += (abs(rt - rd) + abs(gt - gd) + abs(bt - bd)) / 3.0
+            denom = float(max(1, cmp_h * ts))
+            similar_tb = min(diff_mirror / denom, diff_direct / denom) < 38.0
+            total_h = h_top + h_bottom
+            if total_h >= int(th * 0.62) or (similar_tb and total_h >= int(th * 0.58)):
+                min_interior_v = max(th // 3, int(round(th * 0.50)))
+                budget_v = max(4, th - min_interior_v)
+                b_top = max(2, min(h_top, int(round(budget_v * h_top / float(total_h)))))
+                b_bottom = max(2, min(h_bottom, budget_v - b_top))
+                if b_top < h_top or b_bottom < h_bottom:
+                    result["collide_v"] = True
+                    result["b_top"] = b_top
+                    result["b_bottom"] = b_bottom
+
+    return result
+
+
+def _apply_h_narrow_composition(
+    base_tile: QImage,
+    h_open_tile: QImage,
+    w_left: int,
+    w_right: int,
+    b_left: int,
+    b_right: int,
+) -> QImage:
+    """Compose left & right trimmed borders around a 1:1 unscaled horizontal-open core."""
+    ts = base_tile.width()
+    th = base_tile.height()
+    out = QImage(ts, th, QImage.Format.Format_ARGB32)
+    out.fill(0)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+
+    # 1. Middle 1:1 unscaled interior / horizontal-edge core
+    mid_w = max(0, ts - b_left - b_right)
+    if mid_w > 0:
+        p.drawImage(b_left, 0, h_open_tile, b_left, 0, mid_w, th)
+
+    # 2. Left border: preserve outer silhouette + inner transition rim without scaling
+    inner_l = min(2, b_left // 3) if b_left < w_left else 0
+    outer_l = b_left - inner_l
+    if outer_l > 0:
+        p.drawImage(0, 0, base_tile, 0, 0, outer_l, th)
+    if inner_l > 0:
+        src_x = max(outer_l, w_left - inner_l)
+        p.drawImage(outer_l, 0, base_tile, src_x, 0, inner_l, th)
+
+    # 3. Right border: preserve inner transition rim + outer silhouette without scaling
+    inner_r = min(2, b_right // 3) if b_right < w_right else 0
+    outer_r = b_right - inner_r
+    if inner_r > 0:
+        src_x = min(ts - outer_r - inner_r, ts - w_right)
+        p.drawImage(ts - b_right, 0, base_tile, max(0, src_x), 0, inner_r, th)
+    if outer_r > 0:
+        p.drawImage(ts - outer_r, 0, base_tile, ts - outer_r, 0, outer_r, th)
+
+    p.end()
+    return out
+
+
+def _apply_v_narrow_composition(
+    base_tile: QImage,
+    v_open_tile: QImage,
+    h_top: int,
+    h_bottom: int,
+    b_top: int,
+    b_bottom: int,
+) -> QImage:
+    """Compose top & bottom trimmed borders around a 1:1 unscaled vertical-open core."""
+    ts = base_tile.width()
+    th = base_tile.height()
+    out = QImage(ts, th, QImage.Format.Format_ARGB32)
+    out.fill(0)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+
+    # 1. Middle 1:1 unscaled interior / vertical-edge core
+    mid_h = max(0, th - b_top - b_bottom)
+    if mid_h > 0:
+        p.drawImage(0, b_top, v_open_tile, 0, b_top, ts, mid_h)
+
+    # 2. Top border: preserve outer silhouette + inner transition rim without scaling
+    inner_t = min(2, b_top // 3) if b_top < h_top else 0
+    outer_t = b_top - inner_t
+    if outer_t > 0:
+        p.drawImage(0, 0, base_tile, 0, 0, ts, outer_t)
+    if inner_t > 0:
+        src_y = max(outer_t, h_top - inner_t)
+        p.drawImage(0, outer_t, base_tile, 0, src_y, ts, inner_t)
+
+    # 3. Bottom border: preserve inner transition rim + outer silhouette without scaling
+    inner_b = min(2, b_bottom // 3) if b_bottom < h_bottom else 0
+    outer_b = b_bottom - inner_b
+    if inner_b > 0:
+        src_y = min(th - outer_b - inner_b, th - h_bottom)
+        p.drawImage(0, th - b_bottom, base_tile, 0, max(0, src_y), ts, inner_b)
+    if outer_b > 0:
+        p.drawImage(0, th - outer_b, base_tile, 0, th - outer_b, ts, outer_b)
+
+    p.end()
+    return out
+
+
+def _compose_opposing_borders_tile(
+    base_tile: QImage,
+    src: QImage,
+    sub_map: Dict[int, Dict[int, Tuple[int, int]]],
+    mask: int,
+    ts: int,
+    th: int,
+    info: Dict[str, Any],
+    precise_half: bool,
+) -> QImage:
+    """Resolve colliding opposing borders on a narrow tile (2, 3, or 4 exposed sides)."""
+    need_h = bool(info.get("collide_h")) and not (mask & MASK_W) and not (mask & MASK_E)
+    need_v = bool(info.get("collide_v")) and not (mask & MASK_N) and not (mask & MASK_S)
+    if not need_h and not need_v:
+        return base_tile
+
+    top_state = QUAD_EDGE_H if not (mask & MASK_N) else QUAD_CENTER
+    bot_state = QUAD_EDGE_H if not (mask & MASK_S) else QUAD_CENTER
+    left_state = QUAD_EDGE_V if not (mask & MASK_W) else QUAD_CENTER
+    right_state = QUAD_EDGE_V if not (mask & MASK_E) else QUAD_CENTER
+
+    cur = base_tile
+    if need_h:
+        h_open = _compose_quad_tile(
+            src, sub_map, (top_state, top_state, bot_state, bot_state), ts, th, precise_half
+        )
+        cur = _apply_h_narrow_composition(
+            cur, h_open, info["w_left"], info["w_right"], info["b_left"], info["b_right"]
+        )
+
+    if need_v:
+        v_open = _compose_quad_tile(
+            src, sub_map, (left_state, right_state, left_state, right_state), ts, th, precise_half
+        )
+        if need_h:
+            center_tile = _compose_quad_tile(
+                src, sub_map, (QUAD_CENTER, QUAD_CENTER, QUAD_CENTER, QUAD_CENTER), ts, th, precise_half
+            )
+            v_open = _apply_h_narrow_composition(
+                v_open, center_tile, info["w_left"], info["w_right"], info["b_left"], info["b_right"]
+            )
+        cur = _apply_v_narrow_composition(
+            cur, v_open, info["h_top"], info["h_bottom"], info["b_top"], info["b_bottom"]
+        )
+
+    return cur
+
+
 class RPGAutotile:
     """
     Complete RPG Maker-style Autotile.
@@ -3261,6 +3708,12 @@ class RPGAutotile:
         fit_pit_edges = bool(overhangs) and src.pixel(ts, 2 * ts) >> 24 == 0
         if fit_pit_edges:
             src = _clean_vx_pit_inner_corners(src, ts)
+        precise_half = self.generation_mode in ("automatic", "texture_synthesis", "block_2x3_vx", "block_3x4_xp")
+        opposing_info = (
+            None
+            if (self.originals_only or fit_pit_edges)
+            else _analyze_opposing_borders(src, sub_map, ts, th, precise_half)
+        )
         # Generate each of the 47 canonical tiles
         for idx, mask in enumerate(CANONICAL_47_MASKS):
             tx = (idx % cols) * ts
@@ -3273,6 +3726,21 @@ class RPGAutotile:
                     if src.rect().contains(rect) and (w, h) == (ts, th):
                         painter.drawImage(tx, ty, src, rect.x(), rect.y(), w, h)
                 continue
+            has_opposing_h = not (mask & MASK_W) and not (mask & MASK_E)
+            has_opposing_v = not (mask & MASK_N) and not (mask & MASK_S)
+            if (has_opposing_h or has_opposing_v) and self.custom_variants:
+                narrow_variant = self.get_matching_custom_variant(mask)
+                if (
+                    narrow_variant
+                    and narrow_variant.source_asset_id == self.source_asset_id
+                    and narrow_variant.source_rect
+                    and self.source_rect
+                ):
+                    vx, vy, vw, vh = narrow_variant.source_rect
+                    vrect = QRect(vx - self.source_rect[0], vy - self.source_rect[1], vw, vh)
+                    if src.rect().contains(vrect) and (vw, vh) == (ts, th):
+                        painter.drawImage(tx, ty, src, vrect.x(), vrect.y(), vw, vh)
+                        continue
             states = mask_to_quadrant_states(mask)
 
             # Preserve the native edge profile where its wall is exposed.
@@ -3303,19 +3771,46 @@ class RPGAutotile:
                 (ht, hh),     # BR
             ]
 
-            for q_idx in range(4):
-                state = states[q_idx]
-                hx, hy = sub_map[q_idx].get(state, (0, 0))
-                if self.generation_mode in ("automatic", "texture_synthesis", "block_2x3_vx", "block_3x4_xp"):
-                    qw = ts - ht if q_idx % 2 else ht
-                    qh = th - hh if q_idx >= 2 else hh
-                    src_rect = QRect(hx * ts // 2, hy * th // 2, qw, qh)
-                else:
-                    src_rect = QRect(hx * ht, hy * hh, ht, hh)
-                dest_x = tx + quad_offsets[q_idx][0]
-                dest_y = ty + quad_offsets[q_idx][1]
-                quarter_source = center_sources.get(key, tile_source) if state == QUAD_CENTER else tile_source
-                painter.drawImage(dest_x, dest_y, quarter_source, src_rect.x(), src_rect.y(), src_rect.width(), src_rect.height())
+            need_opposing_fix = (
+                opposing_info is not None
+                and (
+                    (opposing_info["collide_h"] and has_opposing_h)
+                    or (opposing_info["collide_v"] and has_opposing_v)
+                )
+            )
+            if need_opposing_fix:
+                base_tile = QImage(ts, th, QImage.Format.Format_ARGB32)
+                base_tile.fill(0)
+                bp = QPainter(base_tile)
+                bp.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+                bp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+                bp.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+                for q_idx in range(4):
+                    state = states[q_idx]
+                    src_rect = _quad_src_rect(sub_map, q_idx, state, ts, th, precise_half)
+                    quarter_source = center_sources.get(key, tile_source) if state == QUAD_CENTER else tile_source
+                    bp.drawImage(
+                        quad_offsets[q_idx][0],
+                        quad_offsets[q_idx][1],
+                        quarter_source,
+                        src_rect.x(),
+                        src_rect.y(),
+                        src_rect.width(),
+                        src_rect.height(),
+                    )
+                bp.end()
+                resolved = _compose_opposing_borders_tile(
+                    base_tile, tile_source, sub_map, mask, ts, th, opposing_info, precise_half
+                )
+                painter.drawImage(tx, ty, resolved)
+            else:
+                for q_idx in range(4):
+                    state = states[q_idx]
+                    src_rect = _quad_src_rect(sub_map, q_idx, state, ts, th, precise_half)
+                    dest_x = tx + quad_offsets[q_idx][0]
+                    dest_y = ty + quad_offsets[q_idx][1]
+                    quarter_source = center_sources.get(key, tile_source) if state == QUAD_CENTER else tile_source
+                    painter.drawImage(dest_x, dest_y, quarter_source, src_rect.x(), src_rect.y(), src_rect.width(), src_rect.height())
 
         # Slot 47 (last slot at bottom-right, (7, 5)): Representative / Preview tile!
         # In VX/Ace and XP, top-left 1x1 full tile of source is the designated preview tile!

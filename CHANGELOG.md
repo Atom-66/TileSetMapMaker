@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.7.1] - 2026-12-14
+
+### Fixed — Opposing Border Collision in Narrow 1-Tile Paths Variants
+- **Geometry-Aware Opposing-Border Composition (`rpg_autotile.py`):**
+  - Fixed colliding opposing borders (such as two full parallel log-end columns jammed side by side on the 1-tile-wide pillar right of a wall notch) when a single tile exposes both opposing sides (`not W and not E`, `not N and not S`, 3-sided end-caps, or 4-sided isolated tiles).
+  - Added universal border-depth & similarity analysis (`_analyze_opposing_borders()`) and 1:1 unscaled proportional narrow-tile composition (`_compose_opposing_borders_tile()`) in `RPGAutotile.rebuild_atlas()`, prioritizing compatible prebuilt/custom narrow variants first, preserving both outer boundaries and inner transition rims without stretching/blurring, and maintaining a clean unscaled interior band while leaving thin-border and 4-sided terrain-surround materials (`rim_balance`) untouched.
+  - Added regression test `test_opposing_wide_borders_in_narrow_tiles_do_not_collide_2x2_2x3_3x3` in `tests/test_paths_2x2_cohesive_synthesis.py` covering 2×2, 2×3, and 3×3 sources across horizontal/vertical strips, end-caps, notches, and isolated tiles.
+- **Release CI Manifest Generator (`tileset_map_maker/core/updater/__init__.py`):**
+  - Switched `installer` and `manager` exports in `tileset_map_maker/core/updater/__init__.py` to lazy PEP 562 `__getattr__` loading so `scripts/generate_update_manifest.py` runs in bare Python 3.12 CI environments without `PyQt6` installed.
+
 ## [9.7.0] - 2026-12-14
 
 ### Added — Automatic Updates via GitHub Releases
