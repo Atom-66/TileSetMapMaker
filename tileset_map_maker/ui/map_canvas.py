@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
+import math
 from typing import Optional, Tuple, Any
-from PyQt6.QtCore import Qt, QRectF, QPointF, QPoint, pyqtSignal
+from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, QPoint, pyqtSignal
 from PyQt6.QtWidgets import QWidget, QApplication, QMenu
 from PyQt6.QtGui import (
     QPainter,
@@ -26,6 +27,7 @@ from ..core.render_engine import RenderEngine, RenderOptions
 from ..core.asset_manager import AssetManager
 from ..core.history import HistoryManager
 from ..core.tools.base import BaseTool, ToolContext
+from ..core.tools.brush import BrushTool
 from ..core.tools.eraser import EraserTool
 from ..core.tools.object_tool import ObjectTool
 from ..core.tools.select_tool import StampTool, SelectTool
@@ -102,10 +104,17 @@ class MapCanvas(QWidget):
         self._last_emitted_cursor: Tuple[int, int] = (-999999, -999999)
         self._viewport_cache: Optional[QPixmap] = None
         self._viewport_cache_key: Optional[Tuple] = None
+        self._viewport_view_sig: Optional[Tuple] = None
+        self._viewport_layers_sig: Optional[Tuple] = None
+        self._pending_vp_dirty_world: Optional[QRectF] = None
+        self._last_drag_tool_cell: Optional[Tuple[int, int]] = None
+        self._last_preview_screen_rect: QRect = QRect()
+        self._last_hud_screen_rect: QRect = QRect()
 
         self.quick_menu = QuickActionMenu(self)
         self.quick_menu.tool_selected.connect(self.quick_tool_requested.emit)
 
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAcceptDrops(True)
@@ -136,6 +145,9 @@ class MapCanvas(QWidget):
         self.tool_context.active_layer = project.get_active_layer()
         self._viewport_cache = None
         self._viewport_cache_key = None
+        self._viewport_view_sig = None
+        self._viewport_layers_sig = None
+        self._pending_vp_dirty_world = None
         self._has_visible_animation = False
         self.fit_to_view()
         self.update()
@@ -290,12 +302,54 @@ class MapCanvas(QWidget):
         ts = self.project.tile_size
         return int(world.x() // ts), int(world.y() // ts)
 
+    def _world_rect_to_screen_rect(self, world_rect: QRectF, pad: int = 4) -> QRect:
+        x0 = int(math.floor(self.pan_offset.x() + world_rect.left() * self.zoom)) - pad
+        y0 = int(math.floor(self.pan_offset.y() + world_rect.top() * self.zoom)) - pad
+        x1 = int(math.ceil(self.pan_offset.x() + world_rect.right() * self.zoom)) + pad
+        y1 = int(math.ceil(self.pan_offset.y() + world_rect.bottom() * self.zoom)) + pad
+        return QRect(x0, y0, max(1, x1 - x0), max(1, y1 - y0))
+
+    def _estimate_tool_dirty_world_rect(
+        self,
+        col: int,
+        row: int,
+        prev_col: Optional[int] = None,
+        prev_row: Optional[int] = None,
+        extra_margin_tiles: int = 2,
+    ) -> QRectF:
+        ts = float(self.project.tile_size)
+        bs = max(1, int(getattr(self.tool_context.brush_settings, "brush_size", 1)))
+        sel = self.tool_context.selected_asset
+        sel_w = int(getattr(sel, "cols_count", 1) or 1) if sel is not None else 1
+        sel_h = int(getattr(sel, "rows_count", 1) or 1) if sel is not None else 1
+        span_x = max(bs, sel_w) + extra_margin_tiles
+        span_y = max(bs, sel_h) + extra_margin_tiles
+        c_min = min(col, prev_col) if prev_col is not None else col
+        c_max = max(col, prev_col) if prev_col is not None else col
+        r_min = min(row, prev_row) if prev_row is not None else row
+        r_max = max(row, prev_row) if prev_row is not None else row
+        layer = self.project.get_active_layer()
+        off_x = float(layer.offset_x) if layer is not None else 0.0
+        off_y = float(layer.offset_y) if layer is not None else 0.0
+        return QRectF(
+            off_x + (c_min - span_x) * ts,
+            off_y + (r_min - span_y) * ts,
+            (c_max - c_min + 1 + span_x * 2) * ts,
+            (r_max - r_min + 1 + span_y * 2) * ts,
+        )
+
+    def _queue_vp_dirty_world(self, world_rect: QRectF) -> None:
+        if self._pending_vp_dirty_world is None:
+            self._pending_vp_dirty_world = QRectF(world_rect)
+        else:
+            self._pending_vp_dirty_world = self._pending_vp_dirty_world.united(world_rect)
+
     def _build_viewport_cache_key(
         self,
         theme_index: int,
         grid_color: QColor,
         dpr: float,
-    ) -> Tuple:
+    ) -> Tuple[Tuple, Tuple]:
         proj = self.project
         layers_sig = tuple(
             (
@@ -312,7 +366,7 @@ class MapCanvas(QWidget):
             for layer in proj.layers
             if not layer.is_group
         )
-        return (
+        view_sig = (
             self.width(),
             self.height(),
             round(dpr, 3),
@@ -331,11 +385,34 @@ class MapCanvas(QWidget):
             proj.isolated_layer_id,
             getattr(self.asset_manager, "cache_generation", 0),
             self.render_engine._chunk_generation,
-            layers_sig,
         )
+        return view_sig, layers_sig
+
+    def _can_patch_viewport_cache(self, view_sig: Tuple, layers_sig: Tuple) -> bool:
+        if (
+            self._viewport_cache is None
+            or self._viewport_view_sig != view_sig
+            or self._viewport_layers_sig is None
+            or self._pending_vp_dirty_world is None
+            or len(layers_sig) != len(self._viewport_layers_sig)
+        ):
+            return False
+        # Allow in-place patch when only layer tile revisions changed (not visibility/opacity/offsets/objects)
+        changed = 0
+        for old_l, new_l in zip(self._viewport_layers_sig, layers_sig):
+            if old_l == new_l:
+                continue
+            if old_l[:6] != new_l[:6] or old_l[7:] != new_l[7:]:
+                return False
+            changed += 1
+        return changed >= 1
 
     def paintEvent(self, event: QPaintEvent) -> None:
+        dirty_rect = event.rect()
+        if dirty_rect.isEmpty():
+            return
         painter = QPainter(self)
+        painter.setClipRect(dirty_rect)
         app = QApplication.instance()
         theme_index = int(app.property("theme_index") or 0) if app else 0
         theme_colors = get_canvas_theme_colors(theme_index)
@@ -388,44 +465,99 @@ class MapCanvas(QWidget):
         )
 
         if can_use_vp_cache:
-            vp_key = self._build_viewport_cache_key(theme_index, grid_qcolor, dpr)
+            view_sig, layers_sig = self._build_viewport_cache_key(theme_index, grid_qcolor, dpr)
+            vp_key = (view_sig, layers_sig)
             if self._viewport_cache is None or self._viewport_cache_key != vp_key:
                 pw = max(1, int(round(self.width() * dpr)))
                 ph = max(1, int(round(self.height() * dpr)))
+                static_opts = RenderOptions(
+                    show_grid=self.show_grid,
+                    grid_color=grid_qcolor,
+                    show_selection=False,
+                    preview_items=[],
+                    render_checkerboard=True,
+                )
                 if (
-                    self._viewport_cache is None
-                    or self._viewport_cache.width() != pw
-                    or self._viewport_cache.height() != ph
+                    self._viewport_cache is not None
+                    and self._viewport_cache.width() == pw
+                    and self._viewport_cache.height() == ph
+                    and self._can_patch_viewport_cache(view_sig, layers_sig)
                 ):
-                    self._viewport_cache = QPixmap(pw, ph)
-                    self._viewport_cache.setDevicePixelRatio(dpr)
-                self._viewport_cache.fill(bg_qcolor)
-                vp_painter = QPainter(self._viewport_cache)
-                try:
-                    vp_painter.translate(self.pan_offset)
-                    vp_painter.scale(self.zoom, self.zoom)
-                    static_opts = RenderOptions(
-                        show_grid=self.show_grid,
-                        grid_color=grid_qcolor,
-                        show_selection=False,
-                        preview_items=[],
-                        render_checkerboard=True,
-                    )
-                    self.render_engine.render(
-                        vp_painter, self.project, static_opts, clip_rect=clip_rect
-                    )
-                finally:
-                    vp_painter.end()
+                    # Fast in-place dirty patch: re-render ONLY the modified world region!
+                    dirty_world = self._pending_vp_dirty_world.intersected(clip_rect)
+                    self._pending_vp_dirty_world = None
+                    if not dirty_world.isEmpty():
+                        dirty_screen = self._world_rect_to_screen_rect(dirty_world, pad=3).intersected(self.rect())
+                        if not dirty_screen.isEmpty():
+                            vp_painter = QPainter(self._viewport_cache)
+                            try:
+                                vp_painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+                                vp_painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+                                vp_painter.setClipRect(dirty_screen)
+                                vp_painter.fillRect(dirty_screen, bg_qcolor)
+                                vp_painter.translate(self.pan_offset)
+                                vp_painter.scale(self.zoom, self.zoom)
+                                patch_world = QRectF(
+                                    self.screen_to_world(QPointF(dirty_screen.left(), dirty_screen.top())),
+                                    self.screen_to_world(QPointF(dirty_screen.right() + 1, dirty_screen.bottom() + 1)),
+                                )
+                                self.render_engine.render(
+                                    vp_painter, self.project, static_opts, clip_rect=patch_world
+                                )
+                            finally:
+                                vp_painter.end()
+                else:
+                    self._pending_vp_dirty_world = None
+                    if (
+                        self._viewport_cache is None
+                        or self._viewport_cache.width() != pw
+                        or self._viewport_cache.height() != ph
+                    ):
+                        self._viewport_cache = QPixmap(pw, ph)
+                        self._viewport_cache.setDevicePixelRatio(dpr)
+                    self._viewport_cache.fill(bg_qcolor)
+                    vp_painter = QPainter(self._viewport_cache)
+                    try:
+                        vp_painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+                        vp_painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+                        vp_painter.translate(self.pan_offset)
+                        vp_painter.scale(self.zoom, self.zoom)
+                        self.render_engine.render(
+                            vp_painter, self.project, static_opts, clip_rect=clip_rect
+                        )
+                    finally:
+                        vp_painter.end()
                 self._has_visible_animation = self.render_engine.rendered_animation
-                self._viewport_cache_key = None if self._has_visible_animation else vp_key
-            painter.drawPixmap(0, 0, self._viewport_cache)
+                if self._has_visible_animation:
+                    self._viewport_cache_key = None
+                    self._viewport_view_sig = None
+                    self._viewport_layers_sig = None
+                else:
+                    self._viewport_cache_key = vp_key
+                    self._viewport_view_sig = view_sig
+                    self._viewport_layers_sig = layers_sig
+
+            # Blit ONLY the dirty_rect slice from _viewport_cache (critical for Windows 125-200% DPI!)
+            if dirty_rect == self.rect():
+                painter.drawPixmap(0, 0, self._viewport_cache)
+            else:
+                src_dirty = QRectF(
+                    dirty_rect.x() * dpr,
+                    dirty_rect.y() * dpr,
+                    dirty_rect.width() * dpr,
+                    dirty_rect.height() * dpr,
+                )
+                painter.drawPixmap(QRectF(dirty_rect), self._viewport_cache, src_dirty)
             painter.save()
             painter.translate(self.pan_offset)
             painter.scale(self.zoom, self.zoom)
             self.render_engine.render_overlays(painter, self.project, overlay_options)
         else:
             self._viewport_cache_key = None
-            painter.fillRect(self.rect(), bg_qcolor)
+            self._viewport_view_sig = None
+            self._viewport_layers_sig = None
+            self._pending_vp_dirty_world = None
+            painter.fillRect(dirty_rect, bg_qcolor)
             painter.save()
             painter.translate(self.pan_offset)
             painter.scale(self.zoom, self.zoom)
@@ -539,6 +671,9 @@ class MapCanvas(QWidget):
             box_x = self.width() - box_w - 14
             box_y = self.height() - box_h - 14
             hud_rect = QRectF(box_x, box_y, box_w, box_h)
+            self._last_hud_screen_rect = QRect(
+                int(box_x) - 3, int(box_y) - 3, int(box_w) + 6, int(box_h) + 6
+            )
 
             painter.setPen(QPen(QColor(theme_colors["hud_border"]), 1))
             hud_background = QColor(theme_colors["hud_background"])
@@ -670,9 +805,12 @@ class MapCanvas(QWidget):
                 event.accept()
                 return
             self.is_right_erasing = True
+            self._last_drag_tool_cell = (tool_col, tool_row)
             self._begin_edit_stroke()
             self.eraser_tool.on_press(tool_col, tool_row, self.tool_context)
-            self.update()
+            dirty_w = self._estimate_tool_dirty_world_rect(tool_col, tool_row)
+            self._queue_vp_dirty_world(dirty_w)
+            self.update(self._world_rect_to_screen_rect(dirty_w).intersected(self.rect()))
             event.accept()
             return
 
@@ -680,11 +818,13 @@ class MapCanvas(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             if self.active_tool:
                 self.tool_context.selection_modifiers = event.modifiers()
+                self._last_drag_tool_cell = (tool_col, tool_row)
                 self._begin_edit_stroke()
                 self.active_tool.on_press(tool_col, tool_row, self.tool_context)
                 if not self.active_tool.is_active:
                     # One-shot tool (e.g. FillTool, WandTool, Eyedropper): end stroke immediately
                     self._end_edit_stroke()
+                    self._last_drag_tool_cell = None
                 if isinstance(self.active_tool, SelectTool) and self.active_tool.last_error:
                     self.operation_error.emit(tr(self.active_tool.last_error))
                     self.active_tool.last_error = ""
@@ -695,7 +835,12 @@ class MapCanvas(QWidget):
                         else None
                     )
                     self.object_selected.emit(selected)
-                self.update()
+                if isinstance(self.active_tool, (BrushTool, EraserTool)):
+                    dirty_w = self._estimate_tool_dirty_world_rect(tool_col, tool_row)
+                    self._queue_vp_dirty_world(dirty_w)
+                    self.update(self._world_rect_to_screen_rect(dirty_w).intersected(self.rect()))
+                else:
+                    self.update()
             event.accept()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
@@ -704,6 +849,7 @@ class MapCanvas(QWidget):
         col, row = self.screen_to_tile(pos)
         layer = self.project.get_active_layer()
         tool_col, tool_row = self._screen_to_layer_tile(pos, layer)
+        prev_cursor_tile = (self.cursor_tile_col, self.cursor_tile_row)
         self.tool_context.active_layer = layer
         self.tool_context.cursor_col = tool_col
         self.tool_context.cursor_row = tool_row
@@ -714,6 +860,7 @@ class MapCanvas(QWidget):
         self.cursor_tile_row = row
         self.cursor_px_x = world.x()
         self.cursor_px_y = world.y()
+        cell_changed = (col, row) != prev_cursor_tile
         if (col, row) != self._last_emitted_cursor:
             self._last_emitted_cursor = (col, row)
             self.cursor_moved.emit(col, row)
@@ -727,21 +874,68 @@ class MapCanvas(QWidget):
             event.accept()
             return
 
-        # Right Mouse Drag Erasing
+        # Right Mouse Drag Erasing (deduplicate 500-1000 Hz intra-cell mouse events!)
         if self.is_right_erasing and (event.buttons() & Qt.MouseButton.RightButton):
-            self.eraser_tool.on_drag(tool_col, tool_row, self.tool_context)
-            self.update()
+            if (tool_col, tool_row) != self._last_drag_tool_cell:
+                prev_dc = self._last_drag_tool_cell
+                self._last_drag_tool_cell = (tool_col, tool_row)
+                self.eraser_tool.on_drag(tool_col, tool_row, self.tool_context)
+                dirty_w = self._estimate_tool_dirty_world_rect(
+                    tool_col, tool_row, prev_dc[0] if prev_dc else None, prev_dc[1] if prev_dc else None
+                )
+                self._queue_vp_dirty_world(dirty_w)
+                region = QRegion(self._world_rect_to_screen_rect(dirty_w))
+                if not self._last_preview_screen_rect.isEmpty():
+                    region = region.united(self._last_preview_screen_rect)
+                if self.show_hud and not self._last_hud_screen_rect.isEmpty():
+                    region = region.united(self._last_hud_screen_rect)
+                self._last_preview_screen_rect = self._world_rect_to_screen_rect(dirty_w)
+                self.update(region.intersected(QRegion(self.rect())))
             event.accept()
             return
 
         # Left Mouse Drag Tool
         if event.buttons() & Qt.MouseButton.LeftButton:
             if self.active_tool and self.active_tool.is_active:
-                self.active_tool.on_drag(tool_col, tool_row, self.tool_context)
-                self.update()
+                if isinstance(self.active_tool, (BrushTool, EraserTool)):
+                    if (tool_col, tool_row) != self._last_drag_tool_cell:
+                        prev_dc = self._last_drag_tool_cell
+                        self._last_drag_tool_cell = (tool_col, tool_row)
+                        self.active_tool.on_drag(tool_col, tool_row, self.tool_context)
+                        dirty_w = self._estimate_tool_dirty_world_rect(
+                            tool_col, tool_row, prev_dc[0] if prev_dc else None, prev_dc[1] if prev_dc else None
+                        )
+                        self._queue_vp_dirty_world(dirty_w)
+                        region = QRegion(self._world_rect_to_screen_rect(dirty_w))
+                        if not self._last_preview_screen_rect.isEmpty():
+                            region = region.united(self._last_preview_screen_rect)
+                        if self.show_hud and not self._last_hud_screen_rect.isEmpty():
+                            region = region.united(self._last_hud_screen_rect)
+                        self._last_preview_screen_rect = self._world_rect_to_screen_rect(dirty_w)
+                        self.update(region.intersected(QRegion(self.rect())))
+                else:
+                    self.active_tool.on_drag(tool_col, tool_row, self.tool_context)
+                    self.update()
             event.accept()
         else:
-            self.update()
+            # Hover: use dirty-region repaint instead of full-viewport flush!
+            if isinstance(self.active_tool, (ObjectTool, SelectTool)):
+                self.update()
+            elif cell_changed:
+                new_prev_r = self._world_rect_to_screen_rect(
+                    self._estimate_tool_dirty_world_rect(tool_col, tool_row, extra_margin_tiles=1), pad=6
+                )
+                region = QRegion(new_prev_r)
+                if not self._last_preview_screen_rect.isEmpty():
+                    region = region.united(self._last_preview_screen_rect)
+                if self.show_hud and not self._last_hud_screen_rect.isEmpty():
+                    region = region.united(self._last_hud_screen_rect)
+                self._last_preview_screen_rect = new_prev_r
+                clipped = region.intersected(QRegion(self.rect()))
+                if not clipped.isEmpty():
+                    self.update(clipped)
+            elif self.show_hud and not self._last_hud_screen_rect.isEmpty():
+                self.update(self._last_hud_screen_rect.intersected(self.rect()))
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
@@ -764,6 +958,7 @@ class MapCanvas(QWidget):
         # Right Click Release: End Eraser and restore previous tool automatically!
         if event.button() == Qt.MouseButton.RightButton and self.is_right_erasing:
             self.is_right_erasing = False
+            self._last_drag_tool_cell = None
             self.eraser_tool.on_release(tool_col, tool_row, self.tool_context)
             self._end_edit_stroke()
             self.update()
@@ -772,6 +967,7 @@ class MapCanvas(QWidget):
 
         # Left Click Release: Tool commit
         if event.button() == Qt.MouseButton.LeftButton:
+            self._last_drag_tool_cell = None
             if self.active_tool and self.active_tool.is_active:
                 self.active_tool.on_release(tool_col, tool_row, self.tool_context)
                 if isinstance(self.active_tool, SelectTool) and self.active_tool.last_error:

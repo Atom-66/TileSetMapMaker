@@ -17,6 +17,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     args = list(argv if argv is not None else sys.argv[1:])
     smoke_test = "--smoke-test" in args
+    diag_backend = "--diag-backend" in args
     dock_debug = ("--dock-debug" in args) or (os.environ.get("TMM_DOCK_DEBUG", "") == "1")
     # Optional, user-controlled Linux XWayland compatibility mode:
     # Only activated when the user explicitly opts in via Preferences -> Appearance
@@ -33,10 +34,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except Exception:
             pass
 
-    qt_args = [sys.argv[0]] + [arg for arg in args if arg not in ("--smoke-test", "--dock-debug")]
+    qt_args = [sys.argv[0]] + [arg for arg in args if arg not in ("--smoke-test", "--dock-debug", "--diag-backend")]
     app = QApplication(qt_args)
     app.setApplicationName("TileSet Map Maker")
     app.setOrganizationName("TileSetMapMaker")
+
+    if diag_backend:
+        import json
+        from .core.app_services import DiagnosticService
+        print(json.dumps(DiagnosticService().build_report(), indent=2, ensure_ascii=False), flush=True)
+        return 0
 
     theme_mgr = get_theme_manager()
     settings = QSettings("TileSetMapMaker", "TileSetMapMaker")

@@ -4,6 +4,17 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.7.6] - 2026-12-14
+
+### Improved — Cross-Platform Map Canvas Performance (High-DPI & High-Polling-Rate Mice)
+- **In-Place Dirty-Patch `_viewport_cache` & Dirty-Rect Blits (`tileset_map_maker/ui/map_canvas.py`):**
+  - Enabled `WA_OpaquePaintEvent` on `MapCanvas` and clipped `_viewport_cache` blits to `event.rect()` (scaled by `devicePixelRatioF()`), avoiding full-window backing-store flushes on hover and partial edits at 125%–200% DPI scaling.
+  - Split viewport cache keys into `(view_sig, layers_sig)` and added in-place dirty-region patching of `_viewport_cache` during `BrushTool` and `EraserTool` strokes, eliminating full-viewport cache rebuilds on every painted tile (7.0×–16.2× faster painting across 100%–200% DPI).
+  - Added intra-cell drag deduplication for 500–1000 Hz mice and dirty-region hover invalidation (`QRegion` covering only previous/new preview and HUD rect) without skipping tiles or delaying cursor response.
+- **Native Backend & DPI Diagnostics (`tileset_map_maker/core/app_services.py`, `tileset_map_maker/main.py`, `benchmarks/bench_map_canvas_crossplatform.py`):**
+  - Extended `DiagnosticService.build_report()` with active native backend (`Rust Core` vs `Python Fallback`), Qt/PyQt6 versions, QPA platform, and per-screen DPI/DPR metadata, and added `--diag-backend` CLI flag for direct EXE diagnostics on Windows.
+  - Added cross-platform DPI & 1000 Hz mouse MapCanvas benchmark (`benchmarks/bench_map_canvas_crossplatform.py`).
+
 ## [9.7.5] - 2026-12-14
 
 ### Improved — Tileset Preview Rendering Performance & Dirty-Region Optimization

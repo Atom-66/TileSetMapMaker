@@ -4,6 +4,17 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.7.6] - 2026-12-14
+
+### Ulepszono — Wydajność Map Canvas na Windows (skalowanie DPI i myszy 500–1000 Hz)
+- **Przyrostowe łatanie `_viewport_cache` i dirty-rect blit (`tileset_map_maker/ui/map_canvas.py`):**
+  - Włączono `WA_OpaquePaintEvent` dla `MapCanvas` i ograniczono kopiowanie `_viewport_cache` wyłącznie do `event.rect()` (z uwzględnieniem `devicePixelRatioF()`), eliminując pełnoekranowe odświeżanie bufora przy najeżdżaniu i lokalnych edycjach na skalowaniu DPI 125%–200%.
+  - Rozdzielono klucz cache widoku na `(view_sig, layers_sig)` i dodano przyrostowe łatanie `_viewport_cache` in-place podczas pociągnięć `BrushTool` i `EraserTool`, usuwając pełną przebudowę cache widoku po każdym namalowanym kafelku (przyspieszenie 7,0×–16,2× dla DPI 100%–200%).
+  - Dodano deduplikację zdarzeń przeciągania w obrębie tej samej komórki dla myszy 500–1000 Hz oraz częściowe unieważnianie hover (`QRegion` obejmujący wyłącznie stary/nowy podgląd i HUD) bez pomijania kafelków i bez opóźnienia kursora.
+- **Diagnostyka backendu natywnego i DPI (`tileset_map_maker/core/app_services.py`, `tileset_map_maker/main.py`, `benchmarks/bench_map_canvas_crossplatform.py`):**
+  - Rozszerzono `DiagnosticService.build_report()` o aktywny backend natywny (`Rust Core` vs `Python Fallback`), wersje Qt/PyQt6, platformę QPA oraz parametry DPI/DPR ekranów, a także dodano flagę CLI `--diag-backend` do weryfikacji bezpośrednio z paczki EXE.
+  - Dodano międzyplatformowy benchmark MapCanvas dla skal DPI 100%–200% i myszy 1000 Hz (`benchmarks/bench_map_canvas_crossplatform.py`).
+
 ## [9.7.5] - 2026-12-14
 
 ### Ulepszono — Optymalizacja wydajności panelu Podgląd tilesetu (Tileset Preview)

@@ -47,12 +47,34 @@ class DiagnosticService:
         )
 
     def build_report(self, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        from PyQt6.QtCore import PYQT_VERSION_STR, QT_VERSION_STR
+        from PyQt6.QtGui import QGuiApplication
+        from .native_bridge import get_native_status
+
+        screens_info: List[Dict[str, Any]] = []
+        app = QGuiApplication.instance()
+        if app is not None:
+            for scr in QGuiApplication.screens():
+                g = scr.geometry()
+                screens_info.append({
+                    "name": scr.name(),
+                    "geometry": [g.x(), g.y(), g.width(), g.height()],
+                    "device_pixel_ratio": round(scr.devicePixelRatio(), 3),
+                    "logical_dpi": round(scr.logicalDotsPerInch(), 1),
+                })
+
         report: Dict[str, Any] = {
             "application": "TileSet Map Maker",
             "python": sys.version,
             "platform": platform.platform(),
             "machine": platform.machine(),
             "executable": sys.executable,
+            "frozen": bool(getattr(sys, "frozen", False)),
+            "qt_version": QT_VERSION_STR,
+            "pyqt_version": PYQT_VERSION_STR,
+            "qt_platform": QGuiApplication.platformName() if app is not None else "",
+            "native_backend": get_native_status(),
+            "screens": screens_info,
             "log_path": self.log_path,
         }
         if isinstance(extra, dict):
