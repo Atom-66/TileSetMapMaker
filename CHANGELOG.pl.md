@@ -4,6 +4,17 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.7.5] - 2026-12-14
+
+### Ulepszono — Optymalizacja wydajności panelu Podgląd tilesetu (Tileset Preview)
+- **Renderowanie widocznego obszaru i brudnych regionów (`tileset_map_maker/ui/tileset_palette_widget.py`):**
+  - Zastąpiono pętlę rysowania szachownicy w Pythonie (wykonującą nawet do 262 144 wywołań `fillRect` na klatkę dla dużych arkuszy) pojedynczym cache'owanym kafelkowym `QBrush` rysowanym wyłącznie na widocznym brudnym obszarze.
+  - Dodano przycinanie źródłowego prostokąta `drawPixmap` (nearest-neighbor) do `event.rect()`, eliminując skalowanie całego tilesetu przy najeżdżaniu, zaznaczaniu, przewijaniu i zoomowaniu bez tworzenia dodatkowych kopii w RAM.
+  - Zastąpiono pełnoarkuszowe pętle `O(cols × rows)` dla siatki i podkafelków zaznaczenia zgrupowanym rysowaniem `painter.drawLines()` / `painter.drawRects()` ograniczonym do widocznego obszaru.
+  - Dodano częściowe unieważnianie (`QRegion`) dla hover, `leaveEvent`, kliknięcia i przeciągania zaznaczenia, usunięto nadmiarowe emisje `selection_changed` w obrębie tej samej komórki, dodano cache siatki oraz `O(1)` `get_selected_cell_count()`.
+- **Benchmarki i testy regresji (`benchmarks/bench_tileset_preview.py`, `tests/test_tileset_preview_performance.py`):**
+  - Skrócono czas renderowania z cache dla `4096×4096` z `276,7 ms` do `0,48 ms` (576×) oraz dla `8192×8192` z `1110,3 ms` do `0,42 ms` (2643×), przy medianie hover `0,13–0,14 ms` i pan/zoom `0,32–0,48 ms` w całym zakresie `512×512`–`8192×8192`.
+
 ## [9.7.4] - 2026-12-14
 
 ### Naprawiono — Audyt spójności i deduplikacja ikon interfejsu

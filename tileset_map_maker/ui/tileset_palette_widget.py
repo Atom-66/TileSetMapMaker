@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
 import os
+import math
 import logging
 import threading
 from typing import Optional, Tuple, List, Set, Dict, Any
 from PyQt6.QtCore import (
-    Qt, QRect, QRectF, QPointF, pyqtSignal, QSize, QSettings, QByteArray, QTimer,
+    Qt, QRect, QRectF, QPointF, QLineF, pyqtSignal, QSize, QSettings, QByteArray, QTimer,
     QMimeData, QItemSelectionModel, QThread, QEvent,
 )
 from PyQt6.QtWidgets import (
@@ -39,9 +40,11 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtGui import (
     QAction,
+    QBrush,
     QPainter,
     QColor,
     QPen,
+    QRegion,
     QWheelEvent,
     QMouseEvent,
     QKeyEvent,
@@ -138,6 +141,12 @@ class TilesetCanvas(QWidget):
         self._user_adjusted_view: Dict[str, bool] = {}
         self._pending_initial_fit: bool = False
         self._has_init_shown = False
+
+        # Lightweight rendering caches (zero full-sheet scaled copies!)
+        self._checker_cache_key: Optional[Tuple[int, str, str]] = None
+        self._checker_brush: Optional[QBrush] = None
+        self._grid_cache_key: Optional[Tuple[str, int, int, int, int, int, int, int, int]] = None
+        self._grid_cache: Optional[Dict[str, Any]] = None
 
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
@@ -385,18 +394,83 @@ class TilesetCanvas(QWidget):
     def screen_to_world(self, screen_pos: QPointF) -> QPointF:
         return (screen_pos - self.pan_offset) / self.zoom
 
+    def _get_tileset_config_and_grid(self) -> Tuple[TilesetConfig, Dict[str, Any]]:
+        asset = self.current_asset
+        cfg = (asset.tileset_config if asset else None) or TilesetConfig(tile_width=32, tile_height=32)
+        if not asset:
+            return cfg, {"cols": 0, "rows": 0, "total_cells": 0, "has_incomplete_edges": False, "remainder_x": 0, "remainder_y": 0}
+        key = (
+            asset.id,
+            asset.width,
+            asset.height,
+            cfg.tile_width,
+            cfg.tile_height,
+            cfg.margin_x,
+            cfg.margin_y,
+            cfg.spacing_x,
+            cfg.spacing_y,
+        )
+        if key != self._grid_cache_key or self._grid_cache is None:
+            self._grid_cache_key = key
+            self._grid_cache = cfg.compute_grid(asset.width, asset.height)
+        return cfg, self._grid_cache
+
+    def _get_checker_brush(self, check_size: int, c1_hex: str, c2_hex: str) -> QBrush:
+        key = (check_size, c1_hex, c2_hex)
+        if self._checker_cache_key == key and self._checker_brush is not None:
+            return self._checker_brush
+        pm = QPixmap(check_size * 2, check_size * 2)
+        c1 = QColor(c1_hex)
+        c2 = QColor(c2_hex)
+        pm.fill(c1)
+        p = QPainter(pm)
+        p.fillRect(check_size, 0, check_size, check_size, c2)
+        p.fillRect(0, check_size, check_size, check_size, c2)
+        p.end()
+        self._checker_cache_key = key
+        self._checker_brush = QBrush(pm)
+        return self._checker_brush
+
+    def _cell_screen_rect(self, col: int, row: int, pad: int = 4) -> QRect:
+        if not self.current_asset:
+            return QRect()
+        cfg, _ = self._get_tileset_config_and_grid()
+        hx, hy, hw, hh = cfg.get_tile_rect(col, row)
+        x0 = int(math.floor(self.pan_offset.x() + hx * self.zoom)) - pad
+        y0 = int(math.floor(self.pan_offset.y() + hy * self.zoom)) - pad
+        x1 = int(math.ceil(self.pan_offset.x() + (hx + hw) * self.zoom)) + pad
+        y1 = int(math.ceil(self.pan_offset.y() + (hy + hh) * self.zoom)) + pad
+        return QRect(x0, y0, max(1, x1 - x0), max(1, y1 - y0))
+
+    def _selection_screen_rect(self, c1: int, r1: int, c2: int, r2: int, pad: int = 5) -> QRect:
+        if not self.current_asset:
+            return QRect()
+        cfg, grid = self._get_tileset_config_and_grid()
+        if grid["cols"] <= 0 or grid["rows"] <= 0:
+            return QRect()
+        cc1 = max(0, min(c1, c2))
+        cc2 = min(grid["cols"] - 1, max(c1, c2))
+        rr1 = max(0, min(r1, r2))
+        rr2 = min(grid["rows"] - 1, max(r1, r2))
+        x1, y1, _, _ = cfg.get_tile_rect(cc1, rr1)
+        x2, y2, tw2, th2 = cfg.get_tile_rect(cc2, rr2)
+        sx0 = int(math.floor(self.pan_offset.x() + x1 * self.zoom)) - pad
+        sy0 = int(math.floor(self.pan_offset.y() + y1 * self.zoom)) - pad
+        sx1 = int(math.ceil(self.pan_offset.x() + (x2 + tw2) * self.zoom)) + pad
+        sy1 = int(math.ceil(self.pan_offset.y() + (y2 + th2) * self.zoom)) + pad
+        return QRect(sx0, sy0, max(1, sx1 - sx0), max(1, sy1 - sy0))
+
     def world_to_cell(self, world_pos: QPointF) -> Optional[Tuple[int, int]]:
         if not self.current_asset:
             return None
-        cfg = self.current_asset.tileset_config or TilesetConfig(tile_width=32, tile_height=32)
-        grid = cfg.compute_grid(self.current_asset.width, self.current_asset.height)
+        cfg, grid = self._get_tileset_config_and_grid()
 
         x = world_pos.x() - cfg.start_x - cfg.margin_x
         y = world_pos.y() - cfg.start_y - cfg.margin_y
         step_w = cfg.tile_width + cfg.spacing_x
         step_h = cfg.tile_height + cfg.spacing_y
 
-        if x < 0 or y < 0:
+        if x < 0 or y < 0 or step_w <= 0 or step_h <= 0:
             return None
 
         col = int(x // step_w)
@@ -430,6 +504,19 @@ class TilesetCanvas(QWidget):
         self.is_selecting = False
         self.update()
 
+    def get_selected_cell_count(self) -> int:
+        """O(1) count of currently selected cells without allocating a coordinate list."""
+        if not self.current_asset or not getattr(self, "has_selection", True):
+            return 0
+        _, grid = self._get_tileset_config_and_grid()
+        if grid["cols"] <= 0 or grid["rows"] <= 0:
+            return 0
+        c1 = max(0, min(self.sel_start_col, self.sel_end_col))
+        c2 = min(grid["cols"] - 1, max(self.sel_start_col, self.sel_end_col))
+        r1 = max(0, min(self.sel_start_row, self.sel_end_row))
+        r2 = min(grid["rows"] - 1, max(self.sel_start_row, self.sel_end_row))
+        return max(0, c2 - c1 + 1) * max(0, r2 - r1 + 1)
+
     def get_selected_cells(self) -> List[Tuple[int, int]]:
         """
         Returns the ordered list of currently selected (col, row) cells in the
@@ -438,8 +525,7 @@ class TilesetCanvas(QWidget):
         """
         if not self.current_asset or not getattr(self, "has_selection", True):
             return []
-        cfg = self.current_asset.tileset_config or TilesetConfig(tile_width=32, tile_height=32)
-        grid = cfg.compute_grid(self.current_asset.width, self.current_asset.height)
+        _, grid = self._get_tileset_config_and_grid()
         if grid["cols"] <= 0 or grid["rows"] <= 0:
             return []
 
@@ -450,16 +536,21 @@ class TilesetCanvas(QWidget):
         return [(c, r) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1)]
 
     def paintEvent(self, event: QPaintEvent) -> None:
+        dirty_rect = event.rect()
+        if dirty_rect.isEmpty():
+            return
+
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.setClipRect(dirty_rect)
 
-        # Background
+        # Layer 1: Background (dirty region only)
         app = QApplication.instance()
         theme_index = int(app.property("theme_index") or 0) if app else 0
         theme_colors = get_canvas_theme_colors(theme_index)
         painter.fillRect(
-            self.rect(),
+            dirty_rect,
             QColor(theme_colors["background"]),
         )
 
@@ -484,118 +575,204 @@ class TilesetCanvas(QWidget):
 
         w = self.current_asset.width
         h = self.current_asset.height
-        dest_rect = QRectF(
-            self.pan_offset.x(),
-            self.pan_offset.y(),
-            w * self.zoom,
-            h * self.zoom,
-        )
+        zoom = self.zoom
+        ox = self.pan_offset.x()
+        oy = self.pan_offset.y()
+        dest_rect = QRectF(ox, oy, w * zoom, h * zoom)
+        dirty_f = QRectF(dirty_rect)
+        vis_dest = dest_rect.intersected(dirty_f)
 
-        # Checkerboard background (theme-aware)
-        check_size = max(4, int(12 * self.zoom))
-        c1 = QColor(theme_colors.get("checker_a", "#1e1e24"))
-        c2 = QColor(theme_colors.get("checker_b", "#282830"))
-        painter.setPen(Qt.PenStyle.NoPen)
-        for cy in range(int(dest_rect.top()), int(dest_rect.bottom()), check_size):
-            for cx in range(int(dest_rect.left()), int(dest_rect.right()), check_size):
-                rw = min(check_size, int(dest_rect.right() - cx))
-                rh = min(check_size, int(dest_rect.bottom() - cy))
-                is_even = ((cx - int(dest_rect.left())) // check_size + (cy - int(dest_rect.top())) // check_size) % 2 == 0
-                painter.fillRect(QRect(cx, cy, rw, rh), c1 if is_even else c2)
+        # Layer 2 & 3: Cached tiled checkerboard + viewport/dirty-clipped sheet blit (nearest-neighbor)
+        if not vis_dest.isEmpty() and zoom > 0:
+            check_size = max(4, min(64, int(12 * zoom)))
+            checker_brush = self._get_checker_brush(
+                check_size,
+                theme_colors.get("checker_a", "#1e1e24"),
+                theme_colors.get("checker_b", "#282830"),
+            )
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrushOrigin(int(math.floor(ox)), int(math.floor(oy)))
+            painter.fillRect(vis_dest, checker_brush)
 
-        # Draw sheet image
-        painter.drawPixmap(dest_rect, pixmap, QRectF(0, 0, w, h))
+            # Blit ONLY the source sub-rect covering the dirty/visible region
+            sx0 = max(0, int(math.floor((vis_dest.left() - ox) / zoom)))
+            sy0 = max(0, int(math.floor((vis_dest.top() - oy) / zoom)))
+            sx1 = min(w, int(math.ceil((vis_dest.right() - ox) / zoom)))
+            sy1 = min(h, int(math.ceil((vis_dest.bottom() - oy) / zoom)))
+            if sx1 > sx0 and sy1 > sy0:
+                src_sub = QRectF(sx0, sy0, sx1 - sx0, sy1 - sy0)
+                dst_sub = QRectF(
+                    ox + sx0 * zoom,
+                    oy + sy0 * zoom,
+                    (sx1 - sx0) * zoom,
+                    (sy1 - sy0) * zoom,
+                )
+                painter.drawPixmap(dst_sub, pixmap, src_sub)
 
-        # Reset brush to NoBrush so grid drawing never fills cells with solid color
+        # Reset brush to NoBrush so grid/overlay drawing never fills cells
         painter.setBrush(Qt.BrushStyle.NoBrush)
 
-        cfg = self.current_asset.tileset_config or TilesetConfig(tile_width=32, tile_height=32)
-        grid = cfg.compute_grid(w, h)
+        cfg, grid = self._get_tileset_config_and_grid()
+        cols = grid["cols"]
+        rows = grid["rows"]
+        step_w = cfg.tile_width + cfg.spacing_x
+        step_h = cfg.tile_height + cfg.spacing_y
+        grid_origin_x = cfg.start_x + cfg.margin_x
+        grid_origin_y = cfg.start_y + cfg.margin_y
 
-        # Grid overlay (theme-aware)
-        if self.show_grid:
+        # Layer 4: Viewport-culled batched grid overlay
+        if (
+            self.show_grid
+            and cols > 0
+            and rows > 0
+            and step_w > 0
+            and step_h > 0
+            and not vis_dest.isEmpty()
+            and cfg.tile_width * zoom >= 3.0
+            and cfg.tile_height * zoom >= 3.0
+        ):
             gr, gg, gb, ga = theme_colors.get("tileset_grid", (255, 255, 255, 75))
             grid_pen = QPen(QColor(gr, gg, gb, ga))
             grid_pen.setWidth(1)
             painter.setPen(grid_pen)
 
-            for r in range(grid["rows"]):
-                for c in range(grid["cols"]):
-                    sx, sy, tw, th = cfg.get_tile_rect(c, r)
-                    screen_x = self.pan_offset.x() + sx * self.zoom
-                    screen_y = self.pan_offset.y() + sy * self.zoom
-                    screen_w = tw * self.zoom
-                    screen_h = th * self.zoom
-                    painter.drawRect(QRectF(screen_x, screen_y, screen_w, screen_h))
+            vis_wx0 = (vis_dest.left() - ox) / zoom - grid_origin_x
+            vis_wy0 = (vis_dest.top() - oy) / zoom - grid_origin_y
+            vis_wx1 = (vis_dest.right() - ox) / zoom - grid_origin_x
+            vis_wy1 = (vis_dest.bottom() - oy) / zoom - grid_origin_y
 
-        # Outer border
-        border_pen = QPen(QColor("#3b82f6"))
-        border_pen.setWidth(2)
-        painter.setPen(border_pen)
-        painter.drawRect(dest_rect)
+            c_start = max(0, int(math.floor(vis_wx0 / step_w)))
+            c_end = min(cols - 1, int(math.floor(vis_wx1 / step_w)))
+            r_start = max(0, int(math.floor(vis_wy0 / step_h)))
+            r_end = min(rows - 1, int(math.floor(vis_wy1 / step_h)))
 
-        # Hover cell
+            if c_start <= c_end and r_start <= r_end:
+                if cfg.spacing_x == 0 and cfg.spacing_y == 0:
+                    gx0 = ox + (grid_origin_x + c_start * cfg.tile_width) * zoom
+                    gx1 = ox + (grid_origin_x + (c_end + 1) * cfg.tile_width) * zoom
+                    gy0 = oy + (grid_origin_y + r_start * cfg.tile_height) * zoom
+                    gy1 = oy + (grid_origin_y + (r_end + 1) * cfg.tile_height) * zoom
+                    lines: List[QLineF] = []
+                    tw_z = cfg.tile_width * zoom
+                    th_z = cfg.tile_height * zoom
+                    base_x = ox + grid_origin_x * zoom
+                    base_y = oy + grid_origin_y * zoom
+                    for c in range(c_start, c_end + 2):
+                        x_pos = base_x + c * tw_z
+                        lines.append(QLineF(x_pos, gy0, x_pos, gy1))
+                    for r in range(r_start, r_end + 2):
+                        y_pos = base_y + r * th_z
+                        lines.append(QLineF(gx0, y_pos, gx1, y_pos))
+                    if lines:
+                        painter.drawLines(lines)
+                else:
+                    rects: List[QRectF] = []
+                    tw_z = cfg.tile_width * zoom
+                    th_z = cfg.tile_height * zoom
+                    for r in range(r_start, r_end + 1):
+                        sy_px = oy + (grid_origin_y + r * step_h) * zoom
+                        for c in range(c_start, c_end + 1):
+                            sx_px = ox + (grid_origin_x + c * step_w) * zoom
+                            rects.append(QRectF(sx_px, sy_px, tw_z, th_z))
+                    if rects:
+                        painter.drawRects(rects)
+
+        # Layer 5a: Outer border
+        if dest_rect.adjusted(-3, -3, 3, 3).intersects(dirty_f):
+            border_pen = QPen(QColor("#3b82f6"))
+            border_pen.setWidth(2)
+            painter.setPen(border_pen)
+            painter.drawRect(dest_rect)
+
+        # Layer 5b: Hover cell (only if inside dirty region)
         if self.hover_cell:
             hc, hr = self.hover_cell
-            if 0 <= hc < grid["cols"] and 0 <= hr < grid["rows"]:
+            if 0 <= hc < cols and 0 <= hr < rows:
                 hx, hy, hw, hh = cfg.get_tile_rect(hc, hr)
                 hs_rect = QRectF(
-                    self.pan_offset.x() + hx * self.zoom,
-                    self.pan_offset.y() + hy * self.zoom,
-                    hw * self.zoom,
-                    hh * self.zoom,
+                    ox + hx * zoom,
+                    oy + hy * zoom,
+                    hw * zoom,
+                    hh * zoom,
                 )
-                painter.fillRect(hs_rect, QColor(255, 255, 255, 30))
-                h_pen = QPen(QColor(255, 255, 255, 180))
-                h_pen.setWidth(1)
-                painter.setPen(h_pen)
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRect(hs_rect)
+                if hs_rect.adjusted(-2, -2, 2, 2).intersects(dirty_f):
+                    painter.fillRect(hs_rect, QColor(255, 255, 255, 30))
+                    h_pen = QPen(QColor(255, 255, 255, 180))
+                    h_pen.setWidth(1)
+                    painter.setPen(h_pen)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawRect(hs_rect)
 
-        # Selection block
-        if getattr(self, "has_selection", True) and grid["cols"] > 0 and grid["rows"] > 0:
+        # Layer 5c: Selection block (viewport/dirty-culled)
+        if getattr(self, "has_selection", True) and cols > 0 and rows > 0:
             c1 = max(0, min(self.sel_start_col, self.sel_end_col))
-            c2 = min(grid["cols"] - 1, max(self.sel_start_col, self.sel_end_col))
+            c2 = min(cols - 1, max(self.sel_start_col, self.sel_end_col))
             r1 = max(0, min(self.sel_start_row, self.sel_end_row))
-            r2 = min(grid["rows"] - 1, max(self.sel_start_row, self.sel_end_row))
+            r2 = min(rows - 1, max(self.sel_start_row, self.sel_end_row))
 
             x1, y1, _, _ = cfg.get_tile_rect(c1, r1)
             x2, y2, tw2, th2 = cfg.get_tile_rect(c2, r2)
-            sel_world_rect = QRectF(x1, y1, (x2 + tw2) - x1, (y2 + th2) - y1)
-
             sel_screen = QRectF(
-                self.pan_offset.x() + sel_world_rect.x() * self.zoom,
-                self.pan_offset.y() + sel_world_rect.y() * self.zoom,
-                sel_world_rect.width() * self.zoom,
-                sel_world_rect.height() * self.zoom,
+                ox + x1 * zoom,
+                oy + y1 * zoom,
+                ((x2 + tw2) - x1) * zoom,
+                ((y2 + th2) - y1) * zoom,
             )
 
-            # Highlight fill
-            painter.fillRect(sel_screen, QColor(59, 130, 246, 65))
+            if sel_screen.adjusted(-3, -3, 3, 3).intersects(dirty_f):
+                # Highlight fill (clipped to dirty region by painter)
+                painter.fillRect(sel_screen, QColor(59, 130, 246, 65))
 
-            # Primary outer selection border
-            sel_pen = QPen(QColor("#38bdf8"))
-            sel_pen.setWidth(2)
-            painter.setPen(sel_pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(sel_screen)
+                # Primary outer selection border
+                sel_pen = QPen(QColor("#38bdf8"))
+                sel_pen.setWidth(2)
+                painter.setPen(sel_pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(sel_screen)
 
-            # Sub-tile internal cells
-            if c1 != c2 or r1 != r2:
-                inner_pen = QPen(QColor(56, 189, 248, 120))
-                inner_pen.setWidth(1)
-                inner_pen.setStyle(Qt.PenStyle.DashLine)
-                painter.setPen(inner_pen)
-                for r in range(r1, r2 + 1):
-                    for c in range(c1, c2 + 1):
-                        ix, iy, iw, ih = cfg.get_tile_rect(c, r)
-                        ic_rect = QRectF(
-                            self.pan_offset.x() + ix * self.zoom,
-                            self.pan_offset.y() + iy * self.zoom,
-                            iw * self.zoom,
-                            ih * self.zoom,
-                        )
-                        painter.drawRect(ic_rect)
+                # Sub-tile internal separators (culled to visible/dirty region!)
+                if (c1 != c2 or r1 != r2) and cfg.tile_width * zoom >= 4.0 and cfg.tile_height * zoom >= 4.0:
+                    inner_pen = QPen(QColor(56, 189, 248, 120))
+                    inner_pen.setWidth(1)
+                    inner_pen.setStyle(Qt.PenStyle.DashLine)
+                    painter.setPen(inner_pen)
+
+                    vis_sel = sel_screen.intersected(dirty_f)
+                    vc1 = max(c1, int(math.floor(((vis_sel.left() - ox) / zoom - grid_origin_x) / max(1, step_w))))
+                    vc2 = min(c2, int(math.floor(((vis_sel.right() - ox) / zoom - grid_origin_x) / max(1, step_w))))
+                    vr1 = max(r1, int(math.floor(((vis_sel.top() - oy) / zoom - grid_origin_y) / max(1, step_h))))
+                    vr2 = min(r2, int(math.floor(((vis_sel.bottom() - oy) / zoom - grid_origin_y) / max(1, step_h))))
+
+                    if vc1 <= vc2 and vr1 <= vr2:
+                        if cfg.spacing_x == 0 and cfg.spacing_y == 0:
+                            sel_lines: List[QLineF] = []
+                            base_x = ox + grid_origin_x * zoom
+                            base_y = oy + grid_origin_y * zoom
+                            tw_z = cfg.tile_width * zoom
+                            th_z = cfg.tile_height * zoom
+                            sy0_l = max(sel_screen.top(), dirty_f.top())
+                            sy1_l = min(sel_screen.bottom(), dirty_f.bottom())
+                            sx0_l = max(sel_screen.left(), dirty_f.left())
+                            sx1_l = min(sel_screen.right(), dirty_f.right())
+                            for c in range(max(c1 + 1, vc1), min(c2, vc2) + 1):
+                                xp = base_x + c * tw_z
+                                sel_lines.append(QLineF(xp, sy0_l, xp, sy1_l))
+                            for r in range(max(r1 + 1, vr1), min(r2, vr2) + 1):
+                                yp = base_y + r * th_z
+                                sel_lines.append(QLineF(sx0_l, yp, sx1_l, yp))
+                            if sel_lines:
+                                painter.drawLines(sel_lines)
+                        else:
+                            sel_rects: List[QRectF] = []
+                            tw_z = cfg.tile_width * zoom
+                            th_z = cfg.tile_height * zoom
+                            for r in range(vr1, vr2 + 1):
+                                iy = oy + (grid_origin_y + r * step_h) * zoom
+                                for c in range(vc1, vc2 + 1):
+                                    ix = ox + (grid_origin_x + c * step_w) * zoom
+                                    sel_rects.append(QRectF(ix, iy, tw_z, th_z))
+                            if sel_rects:
+                                painter.drawRects(sel_rects)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = event.angleDelta().y()
@@ -659,6 +836,14 @@ class TilesetCanvas(QWidget):
             world = self.screen_to_world(pos)
             cell = self.world_to_cell(world)
             if cell:
+                old_had = self.has_selection
+                old_rect = (
+                    self._selection_screen_rect(
+                        self.sel_start_col, self.sel_start_row, self.sel_end_col, self.sel_end_row
+                    )
+                    if old_had
+                    else QRect()
+                )
                 self.has_selection = True
                 col, row = cell
                 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
@@ -671,9 +856,13 @@ class TilesetCanvas(QWidget):
                     self.sel_end_col = col
                     self.sel_end_row = row
 
+                new_rect = self._selection_screen_rect(
+                    self.sel_start_col, self.sel_start_row, self.sel_end_col, self.sel_end_row
+                )
                 self._emit_selection()
                 self.save_current_view_state()
-                self.update()
+                dirty = old_rect.united(new_rect) if not old_rect.isEmpty() else new_rect
+                self.update(dirty.intersected(self.rect()))
             event.accept()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
@@ -683,29 +872,50 @@ class TilesetCanvas(QWidget):
         # Pan Drag
         if self.is_panning:
             diff = pos - self.last_mouse_pos
-            self.pan_offset += diff
-            self.last_mouse_pos = pos
-            self.save_current_view_state()
-            self.update()
+            if diff.x() != 0.0 or diff.y() != 0.0:
+                self.pan_offset += diff
+                self.last_mouse_pos = pos
+                self.update()
             event.accept()
             return
 
         # Selection Drag (Multi-tile rectangular block selection)
         if self.is_selecting and (event.buttons() & Qt.MouseButton.LeftButton):
             cell = self.world_to_cell(world)
-            if cell:
+            if cell and cell != (self.sel_end_col, self.sel_end_row):
+                old_rect = self._selection_screen_rect(
+                    self.sel_start_col, self.sel_start_row, self.sel_end_col, self.sel_end_row
+                )
                 self.sel_end_col, self.sel_end_row = cell
+                new_rect = self._selection_screen_rect(
+                    self.sel_start_col, self.sel_start_row, self.sel_end_col, self.sel_end_row
+                )
                 self._emit_selection()
-                self.save_current_view_state()
-                self.update()
+                self.update(old_rect.united(new_rect).intersected(self.rect()))
             event.accept()
             return
 
-        # Hover update
+        # Hover update (dirty-region repaint ONLY for previous + new cell!)
         prev_hover = self.hover_cell
-        self.hover_cell = self.world_to_cell(world)
-        if self.hover_cell != prev_hover:
-            self.update()
+        new_hover = self.world_to_cell(world)
+        if new_hover != prev_hover:
+            self.hover_cell = new_hover
+            region = QRegion()
+            if prev_hover is not None:
+                region = region.united(self._cell_screen_rect(*prev_hover))
+            if new_hover is not None:
+                region = region.united(self._cell_screen_rect(*new_hover))
+            clipped = region.intersected(QRegion(self.rect()))
+            if not clipped.isEmpty():
+                self.update(clipped)
+
+    def leaveEvent(self, event) -> None:
+        if self.hover_cell is not None:
+            old_rect = self._cell_screen_rect(*self.hover_cell).intersected(self.rect())
+            self.hover_cell = None
+            if not old_rect.isEmpty():
+                self.update(old_rect)
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() in (Qt.MouseButton.MiddleButton, Qt.MouseButton.LeftButton) and self.is_panning:
@@ -719,7 +929,6 @@ class TilesetCanvas(QWidget):
             self.is_selecting = False
             self._emit_selection()
             self.save_current_view_state()
-            self.update()
             event.accept()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -2851,8 +3060,7 @@ class TilesetPaletteWidget(QWidget):
             return
         has_asset = self.canvas.current_asset is not None
         self.act_export_all_tiles.setEnabled(has_asset)
-        selected_cells = self.canvas.get_selected_cells() if has_asset else []
-        count = len(selected_cells)
+        count = self.canvas.get_selected_cell_count() if has_asset else 0
         self.act_export_selected_tiles.setEnabled(has_asset and count > 0)
         if count > 0:
             self.act_export_selected_tiles.setText(

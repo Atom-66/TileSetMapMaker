@@ -4,6 +4,17 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.7.5] - 2026-12-14
+
+### Improved — Tileset Preview Rendering Performance & Dirty-Region Optimization
+- **Viewport-Clipped & Dirty-Region Rendering (`tileset_map_maker/ui/tileset_palette_widget.py`):**
+  - Replaced the per-cell Python checkerboard `fillRect` loop (which executed up to 262,144 calls/frame on large sheets) with a single cached 2×2 tiled `QBrush` filled only over the visible dirty intersection.
+  - Added source-subrect viewport/dirty clipping for nearest-neighbor `drawPixmap` blits, eliminating full-sheet scaling on hover, selection, pan, and zoom while keeping zero extra full-sheet RAM copies.
+  - Replaced full-sheet `O(cols × rows)` grid and selection `drawRect` loops with viewport/dirty-culled batched `painter.drawLines()` / `painter.drawRects()` calls.
+  - Added dirty-region invalidation (`QRegion`) on hover, `leaveEvent`, click, and drag selection, deduplicated intra-cell drag `selection_changed` emissions, cached grid metadata, and added `O(1)` `get_selected_cell_count()`.
+- **Benchmarks & Regression Tests (`benchmarks/bench_tileset_preview.py`, `tests/test_tileset_preview_performance.py`):**
+  - Cut `4096×4096` cached paint from `276.7 ms` to `0.48 ms` (576×) and `8192×8192` from `1110.3 ms` to `0.42 ms` (2,643×), with hover at `0.13–0.14 ms` median and pan/zoom at `0.32–0.48 ms` median across `512×512`–`8192×8192`.
+
 ## [9.7.4] - 2026-12-14
 
 ### Fixed — Action Icon Deduplication & Visual Consistency Audit
