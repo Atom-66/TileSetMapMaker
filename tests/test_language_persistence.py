@@ -161,6 +161,89 @@ class TestLanguagePersistence(unittest.TestCase):
         self.assertEqual(cfg.get_app_setting("language"), "pl")
         self.assertEqual(cfg.get_app_setting("brush_size"), 3)
 
+    def test_live_language_switch_completeness_preserves_state_and_accent(self) -> None:
+        import time
+        from PyQt6.QtCore import QCoreApplication
+        from PyQt6.QtWidgets import QApplication
+        from tileset_map_maker.core.localization import TRANSLATIONS
+        from tileset_map_maker.ui.dialogs.about_dialog import AboutDialog
+        from tileset_map_maker.ui.dialogs.update_dialog import UpdateDialog
+        from tileset_map_maker.ui.main_window import MainWindow
+        from tileset_map_maker.ui.theme_manager import get_theme_manager
+
+        cfg = ConfigManager(config_path=self.config_path)
+        loc = init_localization(cfg)
+        loc.set_language("en", persist=False)
+
+        win = MainWindow(config_manager=cfg)
+        win.resize(1280, 760)
+        win.show()
+        win.project.is_modified = True
+        tm = get_theme_manager()
+        tm.set_active_theme("dark", persist=False)
+        tm.set_accent_override("custom", "#22c55e", persist=False)
+        win.render_engine._chunk_cache[("i18n_sentinel", 0, 0, 0)] = object()
+
+        prefs = PreferencesDialog(win, config_manager=cfg, update_manager=win.update_manager)
+        prefs.show()
+        about = AboutDialog(win)
+        about.show()
+        upd = UpdateDialog(win.update_manager, parent=win)
+        upd.show()
+        QCoreApplication.processEvents()
+
+        app = QApplication.instance()
+        en_vals = {v for k, v in TRANSLATIONS["en"].items() if v != TRANSLATIONS["pl"].get(k) and len(v) >= 4}
+        pl_vals = {v for k, v in TRANSLATIONS["pl"].items() if v != TRANSLATIONS["en"].get(k) and len(v) >= 4}
+
+        def _collect_leftovers(forbidden: set[str]) -> list[tuple[str, str, str]]:
+            out = set()
+            for w in app.allWidgets():
+                for attr in ("text", "title", "windowTitle", "toolTip", "placeholderText"):
+                    fn = getattr(w, attr, None)
+                    if callable(fn):
+                        try:
+                            val = fn()
+                        except Exception:
+                            continue
+                        if isinstance(val, str) and val in forbidden:
+                            out.add((type(w).__name__, attr, val))
+            for act in win.findChildren(type(win.act_new)):
+                for attr in ("text", "toolTip"):
+                    val = getattr(act, attr)()
+                    if isinstance(val, str) and val in forbidden:
+                        out.add(("QAction", attr, val))
+            return sorted(out)
+
+        try:
+            t0 = time.perf_counter()
+            loc.set_language("pl", persist=False)
+            QCoreApplication.processEvents()
+            dt_pl_ms = (time.perf_counter() - t0) * 1000.0
+            self.assertEqual(_collect_leftovers(en_vals), [])
+            self.assertLess(dt_pl_ms, 500.0)
+
+            t1 = time.perf_counter()
+            loc.set_language("en", persist=False)
+            QCoreApplication.processEvents()
+            dt_en_ms = (time.perf_counter() - t1) * 1000.0
+            self.assertEqual(_collect_leftovers(pl_vals), [])
+            self.assertLess(dt_en_ms, 500.0)
+
+            # Language switch must preserve project state, accent color, and render ChunkCache
+            self.assertTrue(win.project.is_modified)
+            self.assertEqual(tm.get_active_theme().tokens["accent"].lower(), "#22c55e")
+            self.assertIn(("i18n_sentinel", 0, 0, 0), win.render_engine._chunk_cache)
+        finally:
+            win.render_engine._chunk_cache.pop(("i18n_sentinel", 0, 0, 0), None)
+            tm.set_accent_override("theme", persist=False)
+            upd.close()
+            about.close()
+            prefs.close()
+            win.project.is_modified = False
+            win.close()
+            QCoreApplication.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

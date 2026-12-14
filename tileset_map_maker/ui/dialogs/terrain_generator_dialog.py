@@ -276,10 +276,11 @@ class TerrainGeneratorDialog(QDialog):
     def _save_preset(self) -> None:
         key = f"custom_{len(self.generator.presets) + 1}"
         config = self._config()
+        preset_name = tr("terrain.custom_preset_name", num=len(self.generator.presets) + 1)
         self.generator.presets[key] = type(
             self.generator.presets["temperate"]
-        )(f"Preset {len(self.generator.presets) + 1}", config)
-        self.combo_preset.addItem(f"Preset {len(self.generator.presets)}", key)
+        )(preset_name, config)
+        self.combo_preset.addItem(preset_name, key)
         self.combo_preset.setCurrentIndex(self.combo_preset.count() - 1)
 
     def preview_generation(self) -> None:

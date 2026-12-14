@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.11.8] - 2026-12-14
+
+### Naprawiono — Kompletna zmiana języka na żywo, spójność terminologii i automatyczna kontrola AST i18n
+- **Pełna retranslacja na żywo bez mieszania języków (`localization.py`, `terrain_generator_dialog.py`):**
+  - Dodano buforowanie tabeli mapowania w `retranslate_application()` (`_RETRANSLATE_MAP_CACHE`), zachowano kanoniczne tłumaczenia wspólnych krótkich etykiet (`Reset`, `Thumbnail size`, `Choose Color`) zamiast usuwania ich przy kolizjach, dodano symetryczne pary `LEGACY_TEXT` (w tym standardowe przyciski Qt `Close`/`Cancel`/`Apply`/`Yes`/`No`) oraz rozszerzono retranslację na żywo o `QAction.toolTip()`, `QAction.statusTip()` i `QMenu.title()`.
+  - Usunięto przestarzałą, sztywną gałąź 5 zakładek `QTabWidget` kolidującą z 9-zakładkowym oknem `PreferencesDialog` oraz ograniczono `widget.update()` do widocznych kontrolek (mediana zmiany języka: **53,4 ms**, p95: **65,0 ms**, wzrost RSS po 100 zmianach: **0 KB**, bez resetu projektu, akcentu ani `ChunkCache`).
+  - Ujednolicono polską terminologię rozmiaru miniatur (`palette.thumb_size_tooltip` → `Rozmiar miniatur`) i przetłumaczono etykiety własnych presetów generatora terenu (`terrain.custom_preset_name`).
+- **Automatyczna kontrola duplikatów AST i testy regresyjne (`scripts/check_i18n.py`, `tests/test_language_persistence.py`):**
+  - Dodano sprawdzanie duplikatów kluczy przez AST (`check_duplicate_keys_ast()`) w `scripts/check_i18n.py` oraz test E2E żywego przełączania `EN ↔ PL` potwierdzający 0 pozostałości obcojęzycznych w `MainWindow`, `PreferencesDialog`, `AboutDialog` i `UpdateDialog`.
+
 ## [9.11.7] - 2026-12-14
 
 ### Naprawiono — Kolor akcentu separatorów dokowania, uchwytów zmiany rozmiaru i podglądu dokowania

@@ -5,7 +5,7 @@ from typing import Any, Dict, Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal, QEvent
 from PyQt6 import sip
-from PyQt6.QtWidgets import QApplication, QComboBox, QGroupBox, QTabWidget, QTableWidget
+from PyQt6.QtWidgets import QApplication, QComboBox, QGroupBox, QMenu, QTabWidget, QTableWidget
 from PyQt6.QtGui import QAction
 from .config_manager import ConfigManager
 
@@ -1817,6 +1817,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "updater.log.btn_copy": "Copy Log",
         "updater.log.copied": "Copied!",
         "updater.log.btn_close": "Close",
+        "terrain.custom_preset_name": "Preset {num}",
     },
     "pl": {
         'app.title': 'TileSet Map Maker',
@@ -3358,7 +3359,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "palette.filter_all": "Filtr: Wszystkie",
         "palette.filter_favorites": "Filtr: Ulubione",
         "palette.filter_recent": "Filtr: Ostatnie",
-        "palette.thumb_size_tooltip": "Rozmiar miniaturek",
+        "palette.thumb_size_tooltip": "Rozmiar miniatur",
         "palette.favorite": "Dodaj do ulubionych",
         "palette.unfavorite": "Usuń z ulubionych",
         "theme.manager.gallery": "Motywy:",
@@ -3620,6 +3621,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "updater.log.btn_copy": "Kopiuj log",
         "updater.log.copied": "Skopiowano!",
         "updater.log.btn_close": "Zamknij",
+        "terrain.custom_preset_name": "Własny preset {num}",
     },
 }
 
@@ -3777,6 +3779,8 @@ LEGACY_TEXT: Dict[str, Dict[str, str]] = {
         "Widoczność": "Visibility", "Blokada": "Lock", "Warstwa / grupa": "Layer / Group",
         "Zmień nazwę": "Rename", "Duplikuj": "Duplicate", "Usuń": "Delete",
         "Anuluj": "Cancel", "Zamknij": "Close", "Zastosuj": "Apply",
+        "&Anuluj": "&Cancel", "&Zamknij": "&Close", "&Zastosuj": "&Apply",
+        "&Tak": "&Yes", "&Nie": "&No", "Tak": "Yes", "Nie": "No",
         "Zapisz i Zastosuj": "Save and Apply",
         "Język": "Language", "Wygląd": "Appearance",
         "Siatka i płótno": "Canvas & Grid", "Narzędzia": "Tools",
@@ -3879,6 +3883,8 @@ LEGACY_TEXT: Dict[str, Dict[str, str]] = {
         "Visibility": "Widoczność", "Lock": "Blokada", "Layer / Group": "Warstwa / grupa",
         "Rename": "Zmień nazwę", "Duplicate": "Duplikuj", "Delete": "Usuń",
         "Cancel": "Anuluj", "Close": "Zamknij", "Apply": "Zastosuj",
+        "&Cancel": "&Anuluj", "&Close": "&Zamknij", "&Apply": "&Zastosuj",
+        "&Yes": "&Tak", "&No": "&Nie", "Yes": "Tak", "No": "Nie",
         "Save and Apply": "Zapisz i Zastosuj", "Language": "Język",
         "Appearance": "Wygląd", "Canvas & Grid": "Siatka i płótno",
         "Tileset Import": "Import tilesetów", "Keyboard Shortcuts": "Skróty klawiszowe",
@@ -3888,57 +3894,80 @@ LEGACY_TEXT: Dict[str, Dict[str, str]] = {
 }
 
 
+_RETRANSLATE_MAP_CACHE: Dict[str, Dict[str, str]] = {}
+
+
+def _get_retranslate_mapping(language: str) -> Dict[str, str]:
+    """Return cached source-text -> target-text translation mapping for live retranslation."""
+    cached = _RETRANSLATE_MAP_CACHE.get(language)
+    if cached is not None:
+        return cached
+
+    target = TRANSLATIONS.get(language, TRANSLATIONS[DEFAULT_LANGUAGE])
+    mapping: Dict[str, str] = {}
+    for source_language in SUPPORTED_LANGUAGES:
+        if source_language == language:
+            continue
+        source = TRANSLATIONS[source_language]
+        for key in source.keys() & target.keys():
+            old_text, new_text = source[key], target[key]
+            if old_text == new_text or not old_text:
+                continue
+            # Keep the first canonical translation rather than dropping the entry on collisions
+            # so common labels like 'Reset', 'Thumbnail size', or 'Choose Color' always switch.
+            if old_text not in mapping:
+                mapping[old_text] = new_text
+
+    # Add symmetric reverse pairs from LEGACY_TEXT so both EN->PL and PL->EN stay complete
+    for src_lang, leg_dict in LEGACY_TEXT.items():
+        if src_lang == language:
+            for k, v in leg_dict.items():
+                mapping[k] = v
+        else:
+            for k, v in leg_dict.items():
+                if v not in mapping:
+                    mapping[v] = k
+
+    _RETRANSLATE_MAP_CACHE[language] = mapping
+    return mapping
+
+
 def retranslate_application(language: str) -> None:
     app = QApplication.instance()
     if app is None:
         return
-    target = TRANSLATIONS.get(language, TRANSLATIONS[DEFAULT_LANGUAGE])
-    mapping: Dict[str, str] = {}
-    ambiguous = set()
-    for source_language in SUPPORTED_LANGUAGES:
-        source = TRANSLATIONS[source_language]
-        for key in source.keys() & target.keys():
-            old_text, new_text = source[key], target[key]
-            if old_text == new_text:
-                continue
-            if old_text in mapping and mapping[old_text] != new_text:
-                ambiguous.add(old_text)
-            else:
-                mapping[old_text] = new_text
-    for text in ambiguous:
-        mapping.pop(text, None)
-    mapping.update(LEGACY_TEXT.get(language, {}))
-    actions = {}
-    for widget in app.allWidgets():
+    mapping = _get_retranslate_mapping(language)
+
+    actions: Dict[int, QAction] = {}
+    all_widgets = app.allWidgets()
+    for widget in all_widgets:
         for action in widget.findChildren(QAction):
             actions[id(action)] = action
         for action in widget.actions():
             actions[id(action)] = action
+
     for action in actions.values():
         old = action.text()
         if isinstance(old, str) and old in mapping:
             action.setText(mapping[old])
+        old_tip = action.toolTip()
+        if isinstance(old_tip, str) and old_tip in mapping:
+            action.setToolTip(mapping[old_tip])
+        old_status = action.statusTip()
+        if isinstance(old_status, str) and old_status in mapping:
+            action.setStatusTip(mapping[old_status])
 
-    for widget in app.allWidgets():
+    for widget in all_widgets:
         try:
-            if isinstance(widget, QGroupBox):
+            if isinstance(widget, (QGroupBox, QMenu)):
                 old_title = widget.title()
                 if old_title in mapping:
                     widget.setTitle(mapping[old_title])
             if isinstance(widget, QTabWidget):
-                if widget.count() >= 5 and widget.tabText(0) in ("Canvas & Grid", "Siatka i płótno"):
-                    if language == "en":
-                        tab_names = ("Canvas & Grid", "Appearance", "Tools", "Tileset Import", "Keyboard Shortcuts")
-                    else:
-                        tab_names = ("Siatka i płótno", "Wygląd", "Narzędzia", "Import tilesetów", "Skróty klawiszowe")
-                    for index, name in enumerate(tab_names):
-                        if index < widget.count():
-                            widget.setTabText(index, name)
-                else:
-                    for index in range(widget.count()):
-                        old_tab = widget.tabText(index)
-                        if old_tab in mapping:
-                            widget.setTabText(index, mapping[old_tab])
+                for index in range(widget.count()):
+                    old_tab = widget.tabText(index)
+                    if old_tab in mapping:
+                        widget.setTabText(index, mapping[old_tab])
             if hasattr(widget, "setText") and hasattr(widget, "text"):
                 old = widget.text()
                 if isinstance(old, str) and old in mapping:
@@ -3965,8 +3994,7 @@ def retranslate_application(language: str) -> None:
                     header = widget.horizontalHeaderItem(column)
                     if header and header.text() in mapping:
                         header.setText(mapping[header.text()])
-            widget.update()
-            if hasattr(widget, "setTabText"):
-                continue
+            if widget.isVisible():
+                widget.update()
         except (RuntimeError, AttributeError, TypeError):
             pass

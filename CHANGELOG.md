@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.11.8] - 2026-12-14
+
+### Fixed — Live Language Switching Completeness, Terminology Consistency & AST i18n Checks
+- **Complete Live Retranslation Without Mixed-Language Leftovers (`localization.py`, `terrain_generator_dialog.py`):**
+  - Cached the live `retranslate_application()` translation table (`_RETRANSLATE_MAP_CACHE`), preserved canonical translations for shared short labels (`Reset`, `Thumbnail size`, `Choose Color`) instead of dropping them on collisions, added symmetric `LEGACY_TEXT` reverse pairs (including Qt standard dialog buttons `Close`/`Cancel`/`Apply`/`Yes`/`No`), and extended live retranslation to cover `QAction.toolTip()`, `QAction.statusTip()`, and `QMenu.title()`.
+  - Removed the obsolete hardcoded 5-tab `QTabWidget` branch in `retranslate_application()` that conflicted with the 9-tab `PreferencesDialog`, and limited `widget.update()` calls to visible widgets (live switch median: **53.4 ms**, p95: **65.0 ms**, **0 KB** RSS growth across 100 switches, preserving active project state, custom accent color, and `ChunkCache`).
+  - Unified Polish thumbnail-size terminology (`palette.thumb_size_tooltip` → `Rozmiar miniatur`) and localized custom Terrain Generator preset labels (`terrain.custom_preset_name`).
+- **Automated AST Duplicate-Key & Completeness Verification (`scripts/check_i18n.py`, `tests/test_language_persistence.py`):**
+  - Added AST duplicate-key detection (`check_duplicate_keys_ast()`) to `scripts/check_i18n.py` and added an end-to-end live `EN ↔ PL` regression test verifying 0 English/Polish leftovers across `MainWindow`, `PreferencesDialog`, `AboutDialog`, and `UpdateDialog`.
+
 ## [9.11.7] - 2026-12-14
 
 ### Fixed — Apply Custom Accent Colors to Dock Separators, Splitter Handles & Docking Previews

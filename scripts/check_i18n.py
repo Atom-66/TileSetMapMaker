@@ -3,6 +3,8 @@
 # Copyright (C) 2026 Atom-66
 """Fast, lightweight i18n completeness checker (no Qt startup required)."""
 
+import ast
+import collections
 import re
 import sys
 from pathlib import Path
@@ -98,8 +100,36 @@ def check_release_notes() -> list[str]:
     return errors
 
 
+def check_duplicate_keys_ast() -> list[str]:
+    """Parse localization.py AST to catch duplicate dictionary keys that Python silently overwrites."""
+    errors: list[str] = []
+    loc_path = ROOT / "tileset_map_maker" / "core" / "localization.py"
+    tree = ast.parse(loc_path.read_text(encoding="utf-8"), filename=str(loc_path))
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "TRANSLATIONS"
+            and isinstance(node.value, ast.Dict)
+        ):
+            for lang_node, dict_node in zip(node.value.keys, node.value.values):
+                if not (isinstance(lang_node, ast.Constant) and isinstance(dict_node, ast.Dict)):
+                    continue
+                counts: collections.Counter[str] = collections.Counter()
+                for k_node in dict_node.keys:
+                    if isinstance(k_node, ast.Constant) and isinstance(k_node.value, str):
+                        counts[k_node.value] += 1
+                for dup_key, cnt in sorted(counts.items()):
+                    if cnt > 1:
+                        errors.append(
+                            f"Duplicate translation key in TRANSLATIONS[{lang_node.value!r}]: {dup_key!r} ({cnt}x)"
+                        )
+    return errors
+
+
 def main() -> int:
     errors: list[str] = []
+    errors.extend(check_duplicate_keys_ast())
     errors.extend(check_localization_dict())
     errors.extend(check_bilingual_docs())
     errors.extend(check_release_notes())
