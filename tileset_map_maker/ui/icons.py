@@ -31,8 +31,11 @@ class IconFactory:
     """
 
     _cache: Dict[str, QIcon] = {}
+    _cache_max: int = 512
     _icon_sources: Dict[int, Tuple[str, int, bool]] = {}
     _svg_cache: Dict[str, str] = {}
+    _pixmap_cache: Dict[str, QPixmap] = {}
+    _pixmap_cache_max: int = 1024
     _icons_dir: Optional[str] = None
 
     # Canonical mapping from semantic UI keys to SVG file names in icons/
@@ -263,7 +266,8 @@ class IconFactory:
 
         app = QApplication.instance()
         theme_index = int(app.property("theme_index") or 0) if app else 0
-        cache_key = f"{name}_{size}_{filled}_{theme_index}"
+        icon_sig = getattr(app, "_tmm_applied_icon_sig", None) if app else None
+        cache_key = f"{name}_{size}_{filled}_{theme_index}_{icon_sig}"
         if cache_key in cls._cache:
             return cls._cache[cache_key]
 
@@ -280,11 +284,19 @@ class IconFactory:
                 (QIcon.Mode.Disabled, QIcon.State.Off),
             ):
                 foreground, secondary = get_icon_palette(theme_index, mode, state)
-                pixmap = cls._render_pixmap(
-                    name, icon_size, QColor(foreground), QColor(secondary), filled
-                )
+                pm_key = f"{name}_{icon_size}_{foreground}_{secondary}_{filled}"
+                pixmap = cls._pixmap_cache.get(pm_key)
+                if pixmap is None:
+                    pixmap = cls._render_pixmap(
+                        name, icon_size, QColor(foreground), QColor(secondary), filled
+                    )
+                    if len(cls._pixmap_cache) >= cls._pixmap_cache_max:
+                        cls._pixmap_cache.pop(next(iter(cls._pixmap_cache)))
+                    cls._pixmap_cache[pm_key] = pixmap
                 icon.addPixmap(pixmap, mode, state)
 
+        if len(cls._cache) >= cls._cache_max:
+            cls._cache.pop(next(iter(cls._cache)))
         cls._cache[cache_key] = icon
         cls._icon_sources[icon.cacheKey()] = (name, size, filled)
         return icon

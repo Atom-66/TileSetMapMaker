@@ -3583,10 +3583,16 @@ class MainWindow(QMainWindow):
             self.minimap_widget.update()
         if hasattr(self, "tileset_palette") and hasattr(self.tileset_palette, "canvas"):
             self.tileset_palette.canvas.update()
+
+        app = QApplication.instance()
+        if app is not None and getattr(app, "_tmm_last_change_accent_only", False):
+            # Accent-only updates never alter icon palettes or widget geometry;
+            # skip expensive panel/toolbar layout rebuilds.
+            return
+
         if hasattr(self, "properties_panel"):
             self.properties_panel.refresh()
         if hasattr(self, "context_tool_bar"):
-            self.context_tool_bar.refresh_icons()
             self.context_tool_bar.finalize_layout()
         if hasattr(self, "toolbar"):
             QTimer.singleShot(0, self.toolbar._sync_container)

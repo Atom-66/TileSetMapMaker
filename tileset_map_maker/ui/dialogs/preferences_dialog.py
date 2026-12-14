@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Atom-66
 import sys
 from typing import Any, Dict, Optional
-from PyQt6.QtCore import Qt, QSettings, QSize, pyqtSignal
+from PyQt6.QtCore import Qt, QSettings, QSize, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon
 from PyQt6.QtWidgets import (
     QDialog,
@@ -152,6 +152,11 @@ class PreferencesDialog(QDialog):
         self._initial_appearance_state = self.theme_manager.snapshot_state()
         self._initial_language = get_localization().get_language()
         self._ext_signals_connected = True
+        self._pending_live_accent: Optional[str] = None
+        self._live_accent_timer = QTimer(self)
+        self._live_accent_timer.setSingleShot(True)
+        self._live_accent_timer.setInterval(16)
+        self._live_accent_timer.timeout.connect(self._flush_live_accent_preview)
         self._default_map_bg_color = "#22242a"
         self._init_ui()
         self._load_preferences()
@@ -1396,6 +1401,7 @@ class PreferencesDialog(QDialog):
         self._persist_preferences(close_dialog=True)
 
     def _persist_preferences(self, close_dialog: bool = True) -> bool:
+        self._flush_live_accent_preview()
         # 1. Compute exact diffs against last saved snapshot
         current_shortcuts = self._collect_current_shortcuts()
         shortcuts_changed = current_shortcuts != getattr(self, "_saved_shortcuts", None)
@@ -1651,27 +1657,58 @@ class PreferencesDialog(QDialog):
         self.radio_accent_custom.blockSignals(False)
         self.radio_accent_theme.blockSignals(False)
 
+    def schedule_live_accent_preview(self, color_hex: str) -> None:
+        """Coalesce rapid accent preview changes (color picker drag / typing) to 60fps without dropping the final color."""
+        self._pending_live_accent = color_hex
+        self._live_accent_timer.start()
+
+    def _flush_live_accent_preview(self) -> None:
+        if self._live_accent_timer.isActive():
+            self._live_accent_timer.stop()
+        pending = self._pending_live_accent
+        self._pending_live_accent = None
+        if pending is not None:
+            self._set_accent_radio_silently(True)
+            self.theme_manager.set_accent_override("custom", pending, persist=False)
+            self._sync_accent_controls_ui()
+
     def _pick_custom_accent(self) -> None:
         initial = parse_color(self.theme_manager.get_custom_accent())
-        chosen = QColorDialog.getColor(initial, self, tr("theme.editor.pick_color"))
-        if chosen.isValid():
-            self._set_accent_radio_silently(True)
-            self.theme_manager.set_accent_override("custom", chosen.name(), persist=False)
+        dlg = QColorDialog(initial, self)
+        dlg.setWindowTitle(tr("theme.editor.pick_color"))
+        dlg.currentColorChanged.connect(
+            lambda c: self.schedule_live_accent_preview(c.name()) if c.isValid() else None
+        )
+        if dlg.exec():
+            chosen = dlg.selectedColor()
+            if chosen.isValid():
+                self._pending_live_accent = chosen.name()
+                self._flush_live_accent_preview()
+        else:
+            # Cancel color picker -> restore pre-picker accent
+            self._live_accent_timer.stop()
+            self._pending_live_accent = None
+            if self.theme_manager.get_accent_mode() == "custom":
+                self.theme_manager.set_accent_override("custom", initial.name(), persist=False)
             self._sync_accent_controls_ui()
 
     def _on_accent_text_edited(self) -> None:
         parsed = parse_user_color(self.edit_accent_color.text())
         if parsed:
             self._set_accent_radio_silently(True)
-            self.theme_manager.set_accent_override("custom", parsed, persist=False)
+            self.schedule_live_accent_preview(parsed)
         self._sync_accent_controls_ui()
 
     def _apply_quick_accent(self, color_hex: str) -> None:
+        self._live_accent_timer.stop()
+        self._pending_live_accent = None
         self._set_accent_radio_silently(True)
         self.theme_manager.set_accent_override("custom", color_hex, persist=False)
         self._sync_accent_controls_ui()
 
     def _reset_accent_to_theme(self) -> None:
+        self._live_accent_timer.stop()
+        self._pending_live_accent = None
         self._set_accent_radio_silently(False)
         self.theme_manager.set_accent_override("theme", persist=False)
         self._sync_accent_controls_ui()
@@ -1722,6 +1759,8 @@ class PreferencesDialog(QDialog):
         super().done(result)
 
     def reject(self) -> None:
+        self._live_accent_timer.stop()
+        self._pending_live_accent = None
         # Restore theme & language ONLY if live preview actually modified them (zero-cost close when unchanged!)
         if (
             self.theme_manager.snapshot_state() != self._initial_appearance_state

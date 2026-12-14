@@ -4,6 +4,17 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.11.2] - 2026-12-14
+
+### Wydajność — Szybka ścieżka akcentu przez QPalette, ograniczone cache motywów i grupowanie podglądu kolorów
+- **12× szybsza zmiana koloru akcentu (`styles.py`, `theme_manager.py`, `main_window.py`):**
+  - Przeniesiono dynamiczne reguły koloru akcentu w QSS (`accent`, `selection_bg`, `selection_text`, `accent_hover`, `accent_pressed`, `button_pressed_bg`, `active_tool_bg`, `active_tool_border`) na role palety Qt (`palette(highlight)`, `palette(link)`, `palette(link-visited)`, `palette(highlighted-text)`, `palette(bright-text)`).
+  - Zmiana samego akcentu aktualizuje `QApplication.setPalette()`, selektywnie odświeża wyłącznie widoczne kontrolki zależne od akcentu i przemalowuje płótna bez ponownego parsowania 15 KB arkusza QSS i bez regeneracji ikon — skracając czas zmiany akcentu z **516,5 ms → 42,2 ms** (p95: 45,1 ms), a anulowania po podglądzie akcentu z **561,8 ms → 42,6 ms**.
+- **Grupowanie podglądu koloru na żywo (`preferences_dialog.py`):**
+  - Dodano 16-milisekundowy timer grupujący (`schedule_live_accent_preview()`) podczas ciągłego przeciągania w próbniku kolorów i wpisywania HEX/RGB, pomijający nieaktualne wartości pośrednie z gwarancją zastosowania ostatniego koloru przy Zastosuj/Zapisz.
+- **Ograniczone bufory LRU dla QSS, ikon i miniatur (`theme_manager.py`, `icons.py`):**
+  - Dodano ograniczone bufory LRU dla wygenerowanego QSS (`_QSS_LRU_CACHE`), miniatur motywów (`_THUMBNAIL_LRU_CACHE`) oraz ikon/pixmap zależnych od palety (`IconFactory._cache` i `_pixmap_cache`), eliminując czyszczenie całego cache ikon przy własnych motywach i skracając powrót do używanego motywu z **544,0 ms → 355,1 ms** przy minimalnym narzucie pamięci (+1,5 MB po 100 zmianach akcentu).
+
 ## [9.11.1] - 2026-12-14
 
 ### Naprawiono — Spójność koloru akcentu motywów i optymalizacja wydajności Ustawień

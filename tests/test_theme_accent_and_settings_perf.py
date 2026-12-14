@@ -208,6 +208,29 @@ class TestThemeAccentAndSettingsPerformance(unittest.TestCase):
         self.assertEqual(tl_before, tl_after)
         dlg.deleteLater()
 
+    def test_live_accent_coalescing_and_bounded_caches(self) -> None:
+        """Rapid live accent updates coalesce to the final color and caches remain bounded."""
+        from tileset_map_maker.ui.icons import IconFactory
+        from tileset_map_maker.ui.theme_manager import _QSS_LRU_CACHE, _QSS_LRU_MAX, _THUMBNAIL_LRU_CACHE, _THUMBNAIL_LRU_MAX
+
+        dlg = PreferencesDialog(None, config_manager=self.cfg)
+        dlg.show()
+        QCoreApplication.processEvents()
+
+        # Schedule 20 rapid colors -> flush applies ONLY the final color (#f97316)
+        for i in range(19):
+            dlg.schedule_live_accent_preview(f"#{20 + i * 10:02x}80c0")
+        dlg.schedule_live_accent_preview("#f97316")
+        dlg._flush_live_accent_preview()
+        self.assertEqual(self.theme_mgr.get_active_theme().tokens["accent"].lower(), "#f97316")
+
+        # Verify bounded LRU cache invariants
+        self.assertLessEqual(len(_QSS_LRU_CACHE), _QSS_LRU_MAX)
+        self.assertLessEqual(len(_THUMBNAIL_LRU_CACHE), _THUMBNAIL_LRU_MAX)
+        self.assertLessEqual(len(IconFactory._cache), IconFactory._cache_max)
+        dlg.reject()
+        dlg.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

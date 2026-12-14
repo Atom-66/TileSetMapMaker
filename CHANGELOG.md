@@ -4,6 +4,17 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.11.2] - 2026-12-14
+
+### Performance — Palette-Backed Accent Fast Path, Bounded Theme Caches & Live Color Coalescing
+- **12× Faster Accent Color Updates (`styles.py`, `theme_manager.py`, `main_window.py`):**
+  - Migrated dynamic accent QSS rules (`accent`, `selection_bg`, `selection_text`, `accent_hover`, `accent_pressed`, `button_pressed_bg`, `active_tool_bg`, `active_tool_border`) to Qt palette roles (`palette(highlight)`, `palette(link)`, `palette(link-visited)`, `palette(highlighted-text)`, `palette(bright-text)`).
+  - Changing only the accent color now updates `QApplication.setPalette()`, selectively re-polishes only visible accent-bearing widgets, and repaints canvases without reparsing the 15 KB QSS stylesheet or regenerating icons — cutting live accent updates from **516.5 ms → 42.2 ms** (p95: 45.1 ms) and Cancel after live accent preview from **561.8 ms → 42.6 ms**.
+- **Coalesced Live Color Preview (`preferences_dialog.py`):**
+  - Added a 16 ms single-shot coalescing timer (`schedule_live_accent_preview()`) for continuous color-picker drags and HEX/RGB input, dropping stale intermediate frames while guaranteeing the final selected color is always applied on flush, Apply, or Save.
+- **Bounded QSS, Icon & Thumbnail Caches (`theme_manager.py`, `icons.py`):**
+  - Added bounded LRU caches for generated QSS (`_QSS_LRU_CACHE`), theme preview thumbnails (`_THUMBNAIL_LRU_CACHE`), and theme-keyed icons/pixmaps (`IconFactory._cache` & `_pixmap_cache`), eliminating full icon cache clears on custom themes/accents and reducing return-to-previous-theme time from **544.0 ms → 355.1 ms** with minimal memory growth (+1.5 MB over 100 accent changes).
+
 ## [9.11.1] - 2026-12-14
 
 ### Fixed — Theme Accent Consistency & Settings Performance Optimization

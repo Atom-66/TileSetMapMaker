@@ -14,7 +14,17 @@ import re
 from typing import Any, Dict, Optional, Tuple
 
 from PyQt6.QtCore import QEvent, QObject, QSize, Qt
-from PyQt6.QtWidgets import QApplication, QAbstractButton, QDockWidget, QWidget
+from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtWidgets import (
+    QAbstractButton,
+    QAbstractItemView,
+    QApplication,
+    QDockWidget,
+    QProgressBar,
+    QSlider,
+    QTabBar,
+    QWidget,
+)
 
 from .theme_manager import (
     BUILTIN_THEMES,
@@ -175,8 +185,112 @@ def _recolor_inline_stylesheet(
     return out
 
 
+_ACCENT_TOKEN_KEYS = frozenset(
+    {
+        "accent",
+        "accent_hover",
+        "accent_pressed",
+        "active_tool_bg",
+        "active_tool_border",
+        "button_pressed_bg",
+        "selection_bg",
+        "selection_text",
+        "selection_border",
+        "icon_active",
+        "icon_active_secondary",
+        "hover_cursor",
+        "drag_drop_indicator",
+        "minimap_viewport",
+        "tab_active_border",
+        "tab_active_text",
+        "focus_ring",
+    }
+)
+
+_ACCENT_HEX_RE = re.compile(
+    r"#(?:3b82f6|60a5fa|38bdf8|2563eb|1d4ed8|1e3a8a|1e3a5f|93c5fd|bfdbfe)",
+    re.IGNORECASE,
+)
+
+
 def _theme_visual_signature(theme: ThemeDefinition, font_pt: int) -> Tuple[Any, ...]:
     return (theme.id, int(font_pt), tuple(sorted(theme.tokens.items())))
+
+
+def _non_accent_visual_signature(theme: ThemeDefinition, font_pt: int) -> Tuple[Any, ...]:
+    return (
+        theme.id,
+        int(font_pt),
+        tuple(sorted((k, v) for k, v in theme.tokens.items() if k not in _ACCENT_TOKEN_KEYS)),
+    )
+
+
+def _sync_app_accent_palette(app: QApplication, theme: ThemeDefinition) -> None:
+    """Sync dynamic accent color roles into QApplication QPalette for zero-QSS-reparse accent updates."""
+    t = theme.tokens
+    pal = app.palette()
+    pal.setColor(QPalette.ColorRole.Highlight, QColor(t["accent"]))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(t["selection_text"]))
+    pal.setColor(QPalette.ColorRole.Link, QColor(t["accent_hover"]))
+    pal.setColor(QPalette.ColorRole.LinkVisited, QColor(t["accent_pressed"]))
+    pal.setColor(QPalette.ColorRole.BrightText, QColor(t["active_tool_border"]))
+    if hasattr(QPalette.ColorRole, "Accent"):
+        pal.setColor(QPalette.ColorRole.Accent, QColor(t["active_tool_bg"]))
+    app.setPalette(pal)
+
+
+def _apply_accent_only_fast(
+    root: QWidget,
+    theme: ThemeDefinition,
+    *,
+    theme_index: int,
+    replacements: Dict[str, str],
+    font_size_pt: int,
+) -> None:
+    """Fast-path accent update: re-polish ONLY visible accent-bearing widgets & accent inline styles."""
+    for child in root.findChildren(QWidget):
+        if not child.isVisible():
+            continue
+        # 1. Custom-painted accent widgets (SwitchToggle, etc.) or explicit theme hooks
+        apply_theme = getattr(child, "_apply_application_theme", None)
+        if callable(apply_theme):
+            try:
+                apply_theme(theme_index)
+            except TypeError:
+                apply_theme(theme)
+            continue
+
+        # 2. Inline stylesheets that actually reference an accent color hex
+        if not child.property("_tmm_skip_theme_recolor") and not child.property("_tmm_has_full_theme_qss"):
+            current = child.styleSheet()
+            original = child.property("_tmm_original_theme_stylesheet")
+            if current or original:
+                src = original if original is not None else current
+                if _ACCENT_HEX_RE.search(src):
+                    last_applied = child.property("_tmm_applied_theme_stylesheet")
+                    if original is None or (last_applied is not None and current != last_applied):
+                        original = current
+                        child.setProperty("_tmm_original_theme_stylesheet", original)
+                    themed = _recolor_inline_stylesheet(
+                        original,
+                        theme,
+                        font_size_pt=font_size_pt,
+                        replacements=replacements,
+                    )
+                    if current != themed:
+                        child.setStyleSheet(themed)
+                    child.setProperty("_tmm_applied_theme_stylesheet", themed)
+                    continue
+
+        # 3. Selectively re-polish QSS-styled widgets that visibly display palette(highlight)/link
+        if isinstance(child, (QTabBar, QSlider, QProgressBar, QAbstractItemView)) or (
+            isinstance(child, QAbstractButton) and (child.isCheckable() or child.isChecked())
+        ):
+            st = child.style()
+            if st is not None:
+                st.unpolish(child)
+                st.polish(child)
+            child.update()
 
 
 def _icon_palette_signature(theme: ThemeDefinition) -> Tuple[str, ...]:
@@ -363,33 +477,68 @@ def apply_theme_definition(app: QApplication, theme: ThemeDefinition) -> None:
         font.setPointSize(font_pt)
         app.setFont(font)
 
-    qss = build_qss(theme, font_size_pt=font_pt)
+    qss = build_qss(theme, font_size_pt=font_pt, use_palette_accent=True)
     top_widgets = app.topLevelWidgets()
     has_main_window = any(w.inherits("QMainWindow") for w in top_widgets)
 
+    _sync_app_accent_palette(app, theme)
+
+    non_accent_sig = _non_accent_visual_signature(theme, font_pt)
+    prev_non_accent_sig = getattr(app, "_tmm_applied_non_accent_sig", None)
+    accent_only_change = (
+        has_main_window
+        and prev_non_accent_sig == non_accent_sig
+        and bool(getattr(app, "_tmm_palette_accent_qss_active", False))
+    )
+    app._tmm_last_change_accent_only = accent_only_change
+
+    if accent_only_change:
+        app._tmm_applied_theme_sig = sig
+        replacements = _inline_map_for_theme(theme)
+        for w in top_widgets:
+            if not w.isVisible():
+                continue
+            if w.parentWidget() is not None and not w.inherits("QMainWindow"):
+                continue
+            _apply_accent_only_fast(
+                w,
+                theme,
+                theme_index=theme_index,
+                replacements=replacements,
+                font_size_pt=font_pt,
+            )
+            w.setProperty("_tmm_widget_theme_sig", sig)
+            w.update()
+        return
+
     if has_main_window:
-        # Window-scoped QSS avoids Qt6's slow/unstable QApplication::setStyle(QStyleSheetStyle*)
-        # sweep over all hidden/internal widgets while styling visible MainWindow, floating docks, and dialogs.
+        # Window-scoped palette-backed QSS: future accent-only changes skip setStyleSheet() entirely!
         app._tmm_window_scoped_qss = True
+        app._tmm_palette_accent_qss_active = True
         for w in top_widgets:
             if not w.isVisible():
                 continue
             if w.parentWidget() is None or w.inherits("QMainWindow"):
                 w.setProperty("_tmm_has_full_theme_qss", True)
-                w.setStyleSheet(qss)
+                w.setUpdatesEnabled(False)
+                try:
+                    w.setStyleSheet(qss)
+                finally:
+                    w.setUpdatesEnabled(True)
                 w.setProperty("_tmm_window_qss_sig", sig)
+        app._tmm_applied_qss = qss
     else:
         app._tmm_window_scoped_qss = False
+        app._tmm_palette_accent_qss_active = True
         if app.styleSheet() != qss:
             app.setStyleSheet(qss)
-    app._tmm_applied_qss = qss
+        app._tmm_applied_qss = qss
+
+    app._tmm_applied_non_accent_sig = non_accent_sig
 
     icon_sig = _icon_palette_signature(theme)
     icons_changed = getattr(app, "_tmm_applied_icon_sig", None) != icon_sig
     if icons_changed:
-        from .icons import IconFactory
-        if not theme.builtin or mgr.get_accent_mode() == "custom":
-            IconFactory._cache.clear()
         app._tmm_applied_icon_sig = icon_sig
 
     app._tmm_applied_theme_sig = sig
@@ -404,8 +553,10 @@ def apply_theme_definition(app: QApplication, theme: ThemeDefinition) -> None:
     from .icons import IconFactory
 
     for widget in app.topLevelWidgets():
-        # Skip hidden transient popups/menus/closed dialogs; _ThemeStyleFilter styles them lazily on Show.
         if _is_hidden_transient_window(widget):
+            continue
+        if has_main_window and widget.parentWidget() is not None and not widget.inherits("QMainWindow"):
+            widget.setProperty("_tmm_widget_theme_sig", sig)
             continue
         _apply_theme_to_widget(
             widget,

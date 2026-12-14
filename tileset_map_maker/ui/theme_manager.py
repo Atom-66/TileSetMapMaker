@@ -832,14 +832,45 @@ def _ensure_spinbox_arrow_icon(direction: str, color_value: str) -> str:
     return posix_path
 
 
-def build_qss(theme: ThemeDefinition, font_size_pt: int = DEFAULT_UI_FONT_SIZE_PT) -> str:
+_QSS_LRU_CACHE: Dict[Tuple[Any, ...], str] = {}
+_QSS_LRU_MAX: int = 32
+
+
+def build_qss(
+    theme: ThemeDefinition,
+    font_size_pt: int = DEFAULT_UI_FONT_SIZE_PT,
+    *,
+    use_palette_accent: bool = False,
+) -> str:
     """
     Generate a single, consistent desktop-grade Qt stylesheet from a ThemeDefinition
     and global UI font size (8..20 pt).
+
+    When `use_palette_accent=True`, accent color rules reference Qt palette roles
+    (`palette(highlight)`, `palette(link)`, `palette(link-visited)`, `palette(bright-text)`),
+    enabling fast accent-only live updates without reparsing the entire QSS stylesheet.
     """
-    t = theme.tokens
-    btn_border = t["button_border"]
     pt = max(MIN_UI_FONT_SIZE_PT, min(MAX_UI_FONT_SIZE_PT, int(font_size_pt)))
+    raw_accent = theme.tokens.get("accent", "#3b82f6")
+    if use_palette_accent:
+        t = dict(theme.tokens)
+        t["accent"] = "palette(highlight)"
+        t["selection_bg"] = "palette(highlight)"
+        t["selection_text"] = "palette(highlighted-text)"
+        t["accent_hover"] = "palette(link)"
+        t["accent_pressed"] = "palette(link-visited)"
+        t["button_pressed_bg"] = "palette(link-visited)"
+        t["active_tool_bg"] = "palette(highlight)"
+        t["active_tool_border"] = "palette(bright-text)"
+    else:
+        t = theme.tokens
+
+    cache_key = (theme.id, pt, bool(use_palette_accent), raw_accent if use_palette_accent else "", tuple(sorted(t.items())))
+    cached = _QSS_LRU_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    btn_border = t["button_border"]
     body_px = max(10, int(round(pt * 1.2)))
     small_px = max(9, body_px - 1)
     pad_v = max(3, int(round((body_px - 8) * 0.6)))
@@ -856,7 +887,8 @@ def build_qss(theme: ThemeDefinition, font_size_pt: int = DEFAULT_UI_FONT_SIZE_P
     down_arrow_disabled_img = f'image: url("{down_arrow_disabled_url}");' if down_arrow_disabled_url else ""
     up_arrow_pressed_img = f'image: url("{up_arrow_pressed_url}");' if up_arrow_pressed_url else ""
     down_arrow_pressed_img = f'image: url("{down_arrow_pressed_url}");' if down_arrow_pressed_url else ""
-    return f"""
+    accent_comment = f"/* accent: {raw_accent} */\n" if use_palette_accent else ""
+    qss = accent_comment + f"""
 QMainWindow {{
     background-color: {t["app_bg"]};
     color: {t["text_primary"]};
@@ -1588,12 +1620,36 @@ QToolTip {{
     font-size: {small_px}px;
 }}
 """
+    if len(_QSS_LRU_CACHE) >= _QSS_LRU_MAX:
+        _QSS_LRU_CACHE.pop(next(iter(_QSS_LRU_CACHE)))
+    _QSS_LRU_CACHE[cache_key] = qss
+    return qss
+
+
+_THUMBNAIL_LRU_CACHE: Dict[Tuple[Any, ...], QPixmap] = {}
+_THUMBNAIL_LRU_MAX: int = 64
 
 
 def render_theme_thumbnail(theme: ThemeDefinition, width: int = 84, height: int = 52) -> QPixmap:
-    """Render a crisp miniature UI preview pixmap of a theme for the Theme Manager."""
-    pm = QPixmap(width, height)
+    """Render a crisp miniature UI preview pixmap of a theme for the Theme Manager (LRU-cached)."""
     t = theme.tokens
+    cache_key = (
+        theme.id,
+        width,
+        height,
+        t["app_bg"],
+        t["toolbar_bg"],
+        t["panel_bg"],
+        t["active_tool_bg"],
+        t["canvas_bg"],
+        t["selection_border"],
+        t["text_primary"],
+        t["selection_bg"],
+    )
+    cached = _THUMBNAIL_LRU_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    pm = QPixmap(width, height)
     p = QPainter(pm)
     p.fillRect(0, 0, width, height, parse_color(t["app_bg"]))
     # Top toolbar
@@ -1626,6 +1682,9 @@ def render_theme_thumbnail(theme: ThemeDefinition, width: int = 84, height: int 
     p.setPen(parse_color(t["border_strong"]))
     p.drawRect(0, 0, width - 1, height - 1)
     p.end()
+    if len(_THUMBNAIL_LRU_CACHE) >= _THUMBNAIL_LRU_MAX:
+        _THUMBNAIL_LRU_CACHE.pop(next(iter(_THUMBNAIL_LRU_CACHE)))
+    _THUMBNAIL_LRU_CACHE[cache_key] = pm
     return pm
 
 
