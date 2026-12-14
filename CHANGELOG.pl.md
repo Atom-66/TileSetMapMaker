@@ -4,6 +4,18 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.7.4] - 2026-12-14
+
+### Naprawiono — Audyt spójności i deduplikacja ikon interfejsu
+- **Centralny rejestr ikon akcji i nowe ikony SVG (`icons/outline/`, `tileset_map_maker/ui/icons.py`):**
+  - Dodano `IconFactory.ACTION_ICON_REGISTRY`, `resolve_svg_name()`, `resolve_action_svg_name()` oraz `get_action_icon()` jako jedno źródło prawdy dla przypisań ikon akcji.
+  - Dodano 5 spójnych ikon wektorowych SVG 24×24 w stylu Tabler: `toolbar-customize.svg`, `pixel-editor.svg`, `export-tmx.svg`, `perf-hud.svg` oraz `update.svg`.
+- **Usunięcie powtarzających się ikon na paskach, w menu i panelach (`main_window.py`, `toolbar_manager.py`, `brush_options_bar.py`, `tileset_palette_widget.py`, `paths_panel.py`, `map_canvas.py`, `preferences_dialog.py`, `update_dialog.py`):**
+  - Usunięto konflikt powtarzających się kół zębatych: Preferencje aplikacji zachowują `settings` (koło zębate), Ustawienia mapy używają `map-edit`, Personalizacja paska `toolbar-customize`, Widoczność paska `eye`, Konfiguracja siatki tilesetu `slicer`, a opcje importu / wyświetlania / losowych wariantów `adjustments`.
+  - Rozróżniono akcje eksportu (`export` PNG, `export-tmx` TMX, `file-zip` pakiet gry i ZIP tilesetu), nawigacji/projektu (`zoom_reset` vs `fit`, `open_last` `history` vs `open`), generatorów i pędzla (`terrain` vs `sparkles`, `dice` dla ziarna losowania, `pixel-editor` vs `pencil` dla zmiany nazwy, `move` dla trybu przeciągania paska), wskaźników HUD (`hud` vs `perf-hud`), nowego folderu tilesetów (`folder-plus`) oraz systemu aktualizacji (`update`).
+- **Automatyczne testy spójności ikon (`tests/test_icon_consistency.py`):**
+  - Dodano testy wykrywające identyczne pliki SVG, weryfikujące renderowanie we wszystkich 4 motywach wbudowanych, pilnujące braku niezamierzonych duplikatów ikon wśród wszystkich 42 elementów paska narzędzi oraz sprawdzające poprawność przetłumaczonych etykiet i tooltipów.
+
 ## [9.7.3] - 2026-12-14
 
 ### Naprawiono — Zawieszanie się `--smoke-test` w CI

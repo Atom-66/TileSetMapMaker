@@ -1,0 +1,21 @@
+<!--
+tags: [pixel, art, editor, sprite, grid, draw, paint]
+category: Design
+version: "1.0"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect x="3" y="3" width="6" height="6" rx="0.5" />
+  <rect x="9" y="3" width="6" height="6" rx="0.5" />
+  <rect x="3" y="9" width="6" height="6" rx="0.5" />
+  <path d="M12.5 19.5l7 -7a1.5 1.5 0 0 0 -2.12 -2.12l-7 7v2.12h2.12z" />
+</svg>

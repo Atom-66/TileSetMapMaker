@@ -464,7 +464,7 @@ class MainWindow(QMainWindow):
         self._update_dialog: Optional[UpdateDialog] = None
         self.update_manager = UpdateManager(self.config_manager, parent=self)
         self.btn_update_badge = QToolButton(self.status_bar)
-        self.btn_update_badge.setIcon(IconFactory.get_icon("refresh", 14))
+        self.btn_update_badge.setIcon(IconFactory.get_icon("update", 14))
         self.btn_update_badge.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.btn_update_badge.setVisible(False)
         self.btn_update_badge.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -843,19 +843,20 @@ class MainWindow(QMainWindow):
         self.act_terrain_generator = QAction(
             IconFactory.get_icon("terrain", 20), tr("action.terrain_generator"), self
         )
+        self.act_terrain_generator.setToolTip(tr("action.terrain_generator"))
         self.act_terrain_generator.triggered.connect(
             self.open_terrain_generator_dialog
         )
 
         self.act_pixel_editor = QAction(
-            IconFactory.get_icon("pencil", 20), tr("action.pixel_editor"), self
+            IconFactory.get_icon("pixel-editor", 20), tr("action.pixel_editor"), self
         )
         self.act_pixel_editor.setToolTip(tr("tooltip.pixel_editor"))
         self.act_pixel_editor.triggered.connect(self.open_pixel_editor_smart)
         self.addAction(self.act_pixel_editor)
 
         # 5. System actions
-        self.act_settings = QAction(IconFactory.get_icon("settings", 20), tr("action.settings"), self)
+        self.act_settings = QAction(IconFactory.get_icon("map-edit", 20), tr("action.settings"), self)
         self.act_settings.setToolTip(tr("tooltip.settings"))
         self.act_settings.triggered.connect(self.open_map_settings)
         self.addAction(self.act_settings)
@@ -895,8 +896,8 @@ class MainWindow(QMainWindow):
 
         # Register Stamps & Generators items
         self.toolbar_manager.register_item("save_stamp", tr("action.save_stamp"), "stamps", action=self.act_save_stamp, icon_name="save_stamp")
-        self.toolbar_manager.register_item("terrain_gen", tr("action.terrain_generator"), "paths", action=self.act_terrain_generator, icon_name="sparkles")
-        self.toolbar_manager.register_item("pixel_editor", tr("action.pixel_editor"), "brush", action=self.act_pixel_editor, icon_name="pencil")
+        self.toolbar_manager.register_item("terrain_gen", tr("action.terrain_generator"), "paths", action=self.act_terrain_generator, icon_name="terrain")
+        self.toolbar_manager.register_item("pixel_editor", tr("action.pixel_editor"), "brush", action=self.act_pixel_editor, icon_name="pixel-editor")
 
         # Register Brush Options Bar modular items (brush size, paths, randomizer, transforms)
         for item_id, item_data in self.brush_options.get_toolbar_items().items():
@@ -910,7 +911,7 @@ class MainWindow(QMainWindow):
             )
 
         # Register Map, Workspace & Application items
-        self.toolbar_manager.register_item("settings", tr("action.settings"), "map", action=self.act_settings, icon_name="settings")
+        self.toolbar_manager.register_item("settings", tr("action.settings"), "map", action=self.act_settings, icon_name="map-edit")
         self.toolbar_manager.register_item("shortcuts", tr("action.shortcuts"), "system", action=self.act_shortcuts, icon_name="shortcuts")
         self.toolbar_manager.register_item("reset_ui", tr("action.reset_ui"), "workspace", action=self.act_reset_ui, icon_name="reset_ui")
 
@@ -930,7 +931,7 @@ class MainWindow(QMainWindow):
     def _register_secondary_toolbar_items(self) -> None:
         """Registers shared menu actions into their logical customizable toolbar categories."""
         self.toolbar_manager.register_item("save_as", tr("action.save_as"), "project", action=self.act_save_as, icon_name="save-as")
-        self.toolbar_manager.register_item("open_last", tr("action.open_last_session"), "project", action=self.act_open_last, icon_name="open")
+        self.toolbar_manager.register_item("open_last", tr("action.open_last_session"), "project", action=self.act_open_last, icon_name="history")
         self.toolbar_manager.register_item("cut", tr("selection.cut"), "selection", action=self.act_cut, icon_name="cut")
         self.toolbar_manager.register_item("copy", tr("selection.copy"), "selection", action=self.act_copy, icon_name="copy")
         self.toolbar_manager.register_item("paste", tr("selection.paste"), "selection", action=self.act_paste, icon_name="paste")
@@ -938,11 +939,11 @@ class MainWindow(QMainWindow):
         self.toolbar_manager.register_item("select_all", tr("selection.all"), "selection", action=self.act_select_all, icon_name="select")
         self.toolbar_manager.register_item("zoom_in", tr("action.zoom_in"), "view", action=self.act_zoom_in, icon_name="zoom-in")
         self.toolbar_manager.register_item("zoom_out", tr("action.zoom_out"), "view", action=self.act_zoom_out, icon_name="zoom-out")
-        self.toolbar_manager.register_item("zoom_reset", tr("action.zoom_reset"), "view", action=self.act_zoom_reset, icon_name="fit")
+        self.toolbar_manager.register_item("zoom_reset", tr("action.zoom_reset"), "view", action=self.act_zoom_reset, icon_name="zoom_reset")
         self.toolbar_manager.register_item("import_map", tr("action.import_map"), "import_export", action=self.act_import_map, icon_name="import")
-        self.toolbar_manager.register_item("export_tmx", tr("action.export_tmx"), "import_export", action=self.act_export_tmx, icon_name="export")
-        self.toolbar_manager.register_item("export_bundle", tr("action.export_bundle"), "import_export", action=self.act_export_bundle, icon_name="export")
-        self.toolbar_manager.register_item("customize_toolbar", tr("action.customize_toolbar"), "workspace", action=self.act_customize_toolbar, icon_name="settings")
+        self.toolbar_manager.register_item("export_tmx", tr("action.export_tmx"), "import_export", action=self.act_export_tmx, icon_name="export-tmx")
+        self.toolbar_manager.register_item("export_bundle", tr("action.export_bundle"), "import_export", action=self.act_export_bundle, icon_name="file-zip")
+        self.toolbar_manager.register_item("customize_toolbar", tr("action.customize_toolbar"), "workspace", action=self.act_customize_toolbar, icon_name="toolbar-customize")
         self.toolbar_manager.register_item("preferences", tr("action.preferences"), "system", action=self.act_prefs, icon_name="settings")
         self.toolbar_manager.register_item("command_search", tr("action.command_search"), "system", action=self.act_command_search, icon_name="search")
 
@@ -958,7 +959,7 @@ class MainWindow(QMainWindow):
         )
         self.act_import_map.triggered.connect(lambda: self.import_map_dialog())
         menu_file.addAction(self.act_import_map)
-        self.act_open_last = QAction(IconFactory.get_icon("open", 16), tr("action.open_last_session"), self)
+        self.act_open_last = QAction(IconFactory.get_icon("history", 16), tr("action.open_last_session"), self)
         self.act_open_last.triggered.connect(self.open_last_session)
         menu_file.addAction(self.act_open_last)
         menu_file.addAction(self.act_save)
@@ -969,12 +970,12 @@ class MainWindow(QMainWindow):
         menu_file.addSeparator()
         menu_file.addAction(self.act_export)
         self.act_export_tmx = QAction(
-            IconFactory.get_icon("export", 16), tr("action.export_tmx"), self
+            IconFactory.get_icon("export-tmx", 16), tr("action.export_tmx"), self
         )
         self.act_export_tmx.triggered.connect(self.export_tmx_dialog)
         menu_file.addAction(self.act_export_tmx)
         self.act_export_bundle = QAction(
-            IconFactory.get_icon("export", 16), tr("action.export_bundle"), self
+            IconFactory.get_icon("file-zip", 16), tr("action.export_bundle"), self
         )
         self.act_export_bundle.triggered.connect(self.export_bundle_dialog)
         menu_file.addAction(self.act_export_bundle)
@@ -1128,14 +1129,14 @@ class MainWindow(QMainWindow):
         self.act_map_tab_bar = self._make_widget_toggle_action(tr("action.map_tab_bar"), self.map_tab_bar)
         menu_view.addAction(self.act_map_tab_bar)
         menu_view.addAction(self.toolbar.toggleViewAction())
-        self.act_toolbar_edit = QAction(IconFactory.get_icon("edit", 16), tr("action.toolbar_edit"), self)
+        self.act_toolbar_edit = QAction(IconFactory.get_icon("move", 16), tr("action.toolbar_edit"), self)
         self.act_toolbar_edit.setShortcut("Ctrl+Alt+T")
         self.act_toolbar_edit.setCheckable(True)
         self.act_toolbar_edit.triggered.connect(self.toolbar_manager.toggle_edit_mode)
         menu_view.addAction(self.act_toolbar_edit)
         self.toolbar_manager.edit_mode_changed.connect(self.act_toolbar_edit.setChecked)
 
-        self.act_customize_toolbar = QAction(IconFactory.get_icon("adjustments", 16), tr("action.customize_toolbar"), self)
+        self.act_customize_toolbar = QAction(IconFactory.get_icon("toolbar-customize", 16), tr("action.customize_toolbar"), self)
         self.act_customize_toolbar.setToolTip(tr("tooltip.customize_toolbar"))
         self.act_customize_toolbar.triggered.connect(lambda: self.toolbar_manager.open_customizer_dialog())
         menu_view.addAction(self.act_customize_toolbar)
@@ -1156,7 +1157,7 @@ class MainWindow(QMainWindow):
         self.act_hud.setChecked(self.canvas.show_hud)
         self.act_hud.triggered.connect(lambda ch: setattr(self.canvas, "show_hud", ch) or self.canvas.update())
         menu_view.addAction(self.act_hud)
-        self.act_perf_hud = QAction(IconFactory.get_icon("hud", 16), tr("action.perf_hud"), self)
+        self.act_perf_hud = QAction(IconFactory.get_icon("perf-hud", 16), tr("action.perf_hud"), self)
         self.act_perf_hud.setCheckable(True)
         self.act_perf_hud.setChecked(False)
         self.act_perf_hud.triggered.connect(lambda ch: setattr(self.canvas, "show_perf_hud", ch) or self.canvas.update())
@@ -1238,11 +1239,11 @@ class MainWindow(QMainWindow):
         self.act_tileset_import_folder = QAction(IconFactory.get_icon("folder", 16), tr("action.tileset_import_folder"), self)
         self.act_tileset_import_folder.triggered.connect(lambda: self.tileset_palette._import_folder_action())
         menu_tileset.addAction(self.act_tileset_import_folder)
-        self.act_tileset_new_folder = QAction(IconFactory.get_icon("plus", 16), tr("action.tileset_new_folder"), self)
+        self.act_tileset_new_folder = QAction(IconFactory.get_icon("folder-plus", 16), tr("action.tileset_new_folder"), self)
         self.act_tileset_new_folder.triggered.connect(lambda: self.tileset_palette._create_folder_action())
         menu_tileset.addAction(self.act_tileset_new_folder)
         menu_tileset.addSeparator()
-        self.act_tileset_export_zip = QAction(IconFactory.get_icon("export", 16), tr("action.tileset_export_zip"), self)
+        self.act_tileset_export_zip = QAction(IconFactory.get_icon("file-zip", 16), tr("action.tileset_export_zip"), self)
         self.act_tileset_export_zip.triggered.connect(lambda: self.tileset_palette._export_tileset_zip_action(selected_only=False))
         menu_tileset.addAction(self.act_tileset_export_zip)
 
@@ -1274,7 +1275,7 @@ class MainWindow(QMainWindow):
         menu_help.addAction(self.act_diagnostics)
         menu_help.addSeparator()
         self.act_check_updates = QAction(
-            IconFactory.get_icon("refresh", 16), tr("action.check_updates"), self
+            IconFactory.get_icon("update", 16), tr("action.check_updates"), self
         )
         self.act_check_updates.triggered.connect(lambda: self.open_update_dialog(check_now=True))
         menu_help.addAction(self.act_check_updates)

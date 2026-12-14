@@ -170,7 +170,7 @@ class BrushOptionsBar(QWidget):
         layout.addWidget(self.chk_avoid)
 
         self.btn_randomizer = QToolButton()
-        self.btn_randomizer.setIcon(IconFactory.get_icon("randomizer", 14))
+        self.btn_randomizer.setIcon(IconFactory.get_icon("adjustments", 14))
         self.btn_randomizer.setText(" " + tr("brush.options"))
         self.btn_randomizer.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.btn_randomizer.setToolTip(tr("brush.randomizer_tooltip"))
@@ -282,7 +282,7 @@ class BrushOptionsBar(QWidget):
                 "label": tr("toolbar.item.variants_dialog"),
                 "category": "randomizer",
                 "widget": self.btn_randomizer,
-                "icon": "randomizer",
+                "icon": "adjustments",
                 "tooltip": tr("brush.randomizer_tooltip"),
             },
             "flip_toggle": {
@@ -310,7 +310,7 @@ class BrushOptionsBar(QWidget):
                 "label": tr("toolbar.item.seed_group"),
                 "category": "transforms",
                 "widget": self.widget_seed,
-                "icon": "sparkles",
+                "icon": "dice",
                 "tooltip": tr("brush.seed_tooltip"),
             },
         }

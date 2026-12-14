@@ -200,7 +200,7 @@ class TilesetCanvas(QWidget):
         act_export_sel = None
         if self.has_selection:
             act_edit_sel = menu.addAction(
-                IconFactory.get_icon("pencil", 16), tr("pixel_editor.context.edit_selected_tiles")
+                IconFactory.get_icon("pixel-editor", 16), tr("pixel_editor.context.edit_selected_tiles")
             )
             act_anim_tile = menu.addAction(
                 IconFactory.get_icon("play", 16), tr("anim.action.create_animated_tile")
@@ -211,7 +211,7 @@ class TilesetCanvas(QWidget):
             )
             menu.addSeparator()
         act_edit_all = menu.addAction(
-            IconFactory.get_icon("edit", 16), tr("pixel_editor.context.edit_entire_tileset")
+            IconFactory.get_icon("pixel-editor", 16), tr("pixel_editor.context.edit_entire_tileset")
         )
         chosen = menu.exec(event.globalPos())
         if chosen is not None and chosen is act_export_sel:
@@ -1246,7 +1246,7 @@ class TilesetPaletteWidget(QWidget):
         top_header.addWidget(self.lbl_active_title)
 
         self.btn_config = QToolButton(self.top_widget)
-        self.btn_config.setIcon(IconFactory.get_icon("settings", 16))
+        self.btn_config.setIcon(IconFactory.get_icon("slicer", 16))
         self.btn_config.setFixedSize(26, 26)
         self.btn_config.setToolTip(tr("palette.slicer_tooltip"))
         self.btn_config.setStyleSheet(self._button_style())
@@ -1445,7 +1445,7 @@ class TilesetPaletteWidget(QWidget):
         lib_header.addWidget(self.btn_delete)
 
         self.btn_settings = QToolButton(self.bottom_widget)
-        self.btn_settings.setIcon(IconFactory.get_icon("settings", 14))
+        self.btn_settings.setIcon(IconFactory.get_icon("adjustments", 14))
         self.btn_settings.setFixedSize(26, 26)
         self.btn_settings.setToolTip(tr("palette.settings_tooltip"))
         self.btn_settings.setStyleSheet(self._button_style())
@@ -2262,7 +2262,7 @@ class TilesetPaletteWidget(QWidget):
                         IconFactory.get_icon("slicer", 16), tr("palette.folder_context_slicer")
                     )
                     act_edit_ts = menu.addAction(
-                        IconFactory.get_icon("pencil", 16), tr("pixel_editor.context.edit_tileset")
+                        IconFactory.get_icon("pixel-editor", 16), tr("pixel_editor.context.edit_tileset")
                     )
                     act_rename = menu.addAction(
                         IconFactory.get_icon("pencil", 16),
@@ -2347,7 +2347,7 @@ class TilesetPaletteWidget(QWidget):
         )
         menu.addSeparator()
         act_global = menu.addAction(
-            IconFactory.get_icon("settings", 16),
+            IconFactory.get_icon("adjustments", 16),
             tr("palette.folder_context_settings"),
         )
 

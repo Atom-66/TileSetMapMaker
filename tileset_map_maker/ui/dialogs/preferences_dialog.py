@@ -1036,7 +1036,7 @@ class PreferencesDialog(QDialog):
         act_row = QHBoxLayout()
         act_row.setSpacing(8)
         self.btn_upd_check_now = QPushButton(tr("updater.btn_check_now"))
-        self.btn_upd_check_now.setIcon(IconFactory.get_icon("refresh", 14))
+        self.btn_upd_check_now.setIcon(IconFactory.get_icon("update", 14))
         self.btn_upd_check_now.clicked.connect(self._on_updates_check_now)
         act_row.addWidget(self.btn_upd_check_now)
 
@@ -1053,7 +1053,7 @@ class PreferencesDialog(QDialog):
 
         u_layout.addStretch(1)
         self.tab_widget.addTab(
-            self.tab_updates, IconFactory.get_icon("refresh", 16), tr("tab.updates")
+            self.tab_updates, IconFactory.get_icon("update", 16), tr("tab.updates")
         )
 
         if self.update_manager is not None:

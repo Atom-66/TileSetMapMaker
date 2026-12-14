@@ -2776,7 +2776,7 @@ class ToolbarManager(QObject):
         ("randomizer", "Randomizer", "randomizer", "main", ["variants_toggle", "variants_count", "variants_add", "variants_avoid", "variants_dialog"]),
         ("brush", "Brush", "brush", "main", ["brush_size"]),
         ("stamps", "Stamps", "stamp", "main", ["save_stamp"]),
-        ("map", "Map", "settings", "main", ["settings"]),
+        ("map", "Map", "map-edit", "main", ["settings"]),
         ("import_export", "Import & Export", "export", "main", ["import_map", "export", "export_tmx", "export_bundle"]),
         ("workspace", "Workspace", "layout", "main", ["customize_toolbar", "reset_ui"]),
         ("system", "Application", "shortcuts", "main", ["preferences", "shortcuts", "command_search"]),
@@ -3780,7 +3780,7 @@ class ToolbarManager(QObject):
         act_show_all.triggered.connect(lambda: self.show_all_items())
 
         act_vis_dlg = menu_vis.addAction(
-            IconFactory.get_icon("settings", 16), tr("toolbar.manage_visibility")
+            IconFactory.get_icon("eye", 16), tr("toolbar.manage_visibility")
         )
         act_vis_dlg.triggered.connect(lambda: self.open_visibility_dialog())
 
@@ -3803,7 +3803,7 @@ class ToolbarManager(QObject):
         menu.addSeparator()
 
         act_customize = menu.addAction(
-            IconFactory.get_icon("settings", 16), tr("toolbar.customize_dialog")
+            IconFactory.get_icon("toolbar-customize", 16), tr("toolbar.customize_dialog")
         )
         act_customize.triggered.connect(lambda: self.open_customizer_dialog())
 

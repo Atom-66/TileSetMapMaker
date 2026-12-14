@@ -4,6 +4,18 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.7.4] - 2026-12-14
+
+### Fixed — Action Icon Deduplication & Visual Consistency Audit
+- **Central Action Icon Registry & New Tabler-Style SVGs (`icons/outline/`, `tileset_map_maker/ui/icons.py`):**
+  - Added `IconFactory.ACTION_ICON_REGISTRY`, `resolve_svg_name()`, `resolve_action_svg_name()`, and `get_action_icon()` as the single source of truth for action-to-icon mappings.
+  - Added 5 consistent 24×24 Tabler-style outline SVGs: `toolbar-customize.svg`, `pixel-editor.svg`, `export-tmx.svg`, `perf-hud.svg`, and `update.svg`.
+- **Eliminated Duplicate Icons Across Toolbars, Menus & Panels (`main_window.py`, `toolbar_manager.py`, `brush_options_bar.py`, `tileset_palette_widget.py`, `paths_panel.py`, `map_canvas.py`, `preferences_dialog.py`, `update_dialog.py`):**
+  - Resolved the duplicate gear icon conflict: Application Preferences keeps `settings` (gear), Map Settings now uses `map-edit`, Customize Toolbar uses `toolbar-customize`, Toolbar Visibility uses `eye`, Tileset Slicer Config uses `slicer`, and Import/Display/Randomizer Options use `adjustments`.
+  - Disambiguated Export actions (`export` PNG, `export-tmx` TMX, `file-zip` Game Bundle & Tileset ZIP), View/Project actions (`zoom_reset` vs `fit`, `open_last` `history` vs `open`), Generators/Brush actions (`terrain` vs `sparkles`, `dice` for Seed, `pixel-editor` vs `pencil` Rename, `move` for Toolbar Drag-Reorder), HUD toggles (`hud` vs `perf-hud`), New Tileset Folder (`folder-plus`), and Software Updates (`update`).
+- **Automated Regression Guard (`tests/test_icon_consistency.py`):**
+  - Added automated tests verifying zero byte-identical SVG files, rendering across all 4 built-in themes, zero unintended duplicate SVG icons across all 42 toolbar items, distinct settings/map/toolbar icons, and valid translated labels/tooltips.
+
 ## [9.7.3] - 2026-12-14
 
 ### Fixed — Headless `--smoke-test` CI Timeout

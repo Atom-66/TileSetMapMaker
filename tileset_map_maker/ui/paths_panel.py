@@ -244,7 +244,7 @@ class PathsPanel(QWidget):
         self.btn_duplicate = self._make_icon_btn("copy", tr("paths_panel.action.duplicate"), self._on_duplicate_selected)
         self.btn_new_folder = self._make_icon_btn("folder", tr("paths_panel.action.new_folder"), self._create_folder)
         self.btn_delete = self._make_icon_btn("trash", tr("paths_panel.action.delete"), self._on_delete_selected)
-        self.btn_display = self._make_icon_btn("settings", tr("paths_panel.action.display_settings"), self._open_display_menu)
+        self.btn_display = self._make_icon_btn("adjustments", tr("paths_panel.action.display_settings"), self._open_display_menu)
 
         for b in (
             self.btn_add,
@@ -405,7 +405,7 @@ class PathsPanel(QWidget):
             (self.btn_duplicate, "copy"),
             (self.btn_new_folder, "folder"),
             (self.btn_delete, "trash"),
-            (self.btn_display, "settings"),
+            (self.btn_display, "adjustments"),
             (self.btn_view_list, "list"),
             (self.btn_view_grid, "grid"),
         ):

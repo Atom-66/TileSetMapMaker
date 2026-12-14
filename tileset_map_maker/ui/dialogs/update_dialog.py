@@ -116,7 +116,7 @@ class UpdateDialog(QDialog):
         btn_row.setSpacing(8)
 
         self.btn_check = QPushButton(tr("updater.btn_check_now"), self)
-        self.btn_check.setIcon(IconFactory.get_icon("refresh", 14))
+        self.btn_check.setIcon(IconFactory.get_icon("update", 14))
         self.btn_check.clicked.connect(lambda: self.update_manager.check_for_updates(user_initiated=True))
         btn_row.addWidget(self.btn_check)
 

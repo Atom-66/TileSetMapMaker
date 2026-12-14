@@ -160,10 +160,87 @@ class IconFactory:
         "help": "help",
         "world": "world",
         "map": "map",
+        "map_settings": "map-edit",
         "layers": "layers-intersect",
         "arrows-maximize": "arrows-maximize",
         "fullscreen": "arrows-maximize",
+        "toolbar-customize": "toolbar-customize",
+        "toolbar_customize": "toolbar-customize",
+        "pixel-editor": "pixel-editor",
+        "pixel_editor": "pixel-editor",
+        "export-tmx": "export-tmx",
+        "export_tmx": "export-tmx",
+        "perf-hud": "perf-hud",
+        "perf_hud": "perf-hud",
+        "update": "update",
     }
+
+    # Central action-to-icon registry: single source of truth preventing duplicate
+    # icon assignments across distinct toolbar/menu/panel actions.
+    ACTION_ICON_REGISTRY: Dict[str, str] = {
+        # Project & Export
+        "new": "new",
+        "open": "open",
+        "open_last": "history",
+        "save": "save",
+        "save_as": "save-as",
+        "import_map": "import",
+        "export": "export",
+        "export_tmx": "export-tmx",
+        "export_bundle": "file-zip",
+        # History & Selection
+        "undo": "undo",
+        "redo": "redo",
+        "cut": "cut",
+        "copy": "copy",
+        "paste": "paste",
+        "delete_sel": "trash",
+        "select_all": "select",
+        # View & HUD
+        "grid": "grid",
+        "fit": "fit",
+        "palette": "palette",
+        "zoom_in": "zoom-in",
+        "zoom_out": "zoom-out",
+        "zoom_reset": "zoom_reset",
+        "hud": "hud",
+        "perf_hud": "perf-hud",
+        # Generators, Brush, Stamps & Pixel Editor
+        "path_gen_dialog": "path",
+        "terrain_gen": "terrain",
+        "pixel_editor": "pixel-editor",
+        "save_stamp": "save_stamp",
+        # Map, Workspace & System
+        "settings": "map-edit",
+        "customize_toolbar": "toolbar-customize",
+        "toolbar_edit": "move",
+        "reset_ui": "reset_ui",
+        "preferences": "settings",
+        "shortcuts": "shortcuts",
+        "command_search": "search",
+        "check_updates": "update",
+        # Panel-specific configuration controls
+        "tileset_slicer": "slicer",
+        "tileset_import_settings": "adjustments",
+        "paths_display_settings": "adjustments",
+    }
+
+    @classmethod
+    def resolve_svg_name(cls, icon_key: str) -> str:
+        """Resolve an icon key to its canonical SVG file stem."""
+        return cls.ICON_NAME_MAP.get(icon_key, icon_key)
+
+    @classmethod
+    def resolve_action_svg_name(cls, action_id: str) -> str:
+        """Resolve a registered action ID to its canonical SVG file stem."""
+        mapped = cls.ACTION_ICON_REGISTRY.get(action_id, action_id)
+        return cls.ICON_NAME_MAP.get(mapped, mapped)
+
+    @classmethod
+    def get_action_icon(cls, action_id: str, size: int = 24, filled: bool = False) -> QIcon:
+        """Return the canonical QIcon for a registered action ID."""
+        key = cls.ACTION_ICON_REGISTRY.get(action_id, action_id)
+        return cls.get_icon(key, size=size, filled=filled)
 
     @classmethod
     def _get_icons_dir(cls) -> str:

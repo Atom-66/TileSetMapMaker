@@ -800,7 +800,7 @@ class MapCanvas(QWidget):
         fill = menu.addAction(tr("selection.fill"))
         menu.addSeparator()
         edit_pixels = menu.addAction(
-            IconFactory.get_icon("pencil", 16), tr("selection.edit_pixels")
+            IconFactory.get_icon("pixel-editor", 16), tr("selection.edit_pixels")
         )
         export_tiles = menu.addAction(
             IconFactory.get_icon("export-zip", 16), tr("selection.export_tiles")
