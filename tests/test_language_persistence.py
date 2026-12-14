@@ -206,13 +206,17 @@ class TestLanguagePersistence(unittest.TestCase):
                             val = fn()
                         except Exception:
                             continue
-                        if isinstance(val, str) and val in forbidden:
-                            out.add((type(w).__name__, attr, val))
+                        if isinstance(val, str):
+                            stripped = val.strip()
+                            if val in forbidden or (stripped and stripped in forbidden):
+                                out.add((type(w).__name__, attr, val))
             for act in win.findChildren(type(win.act_new)):
                 for attr in ("text", "toolTip"):
                     val = getattr(act, attr)()
-                    if isinstance(val, str) and val in forbidden:
-                        out.add(("QAction", attr, val))
+                    if isinstance(val, str):
+                        stripped = val.strip()
+                        if val in forbidden or (stripped and stripped in forbidden):
+                            out.add(("QAction", attr, val))
             return sorted(out)
 
         try:
@@ -221,6 +225,9 @@ class TestLanguagePersistence(unittest.TestCase):
             QCoreApplication.processEvents()
             dt_pl_ms = (time.perf_counter() - t0) * 1000.0
             self.assertEqual(_collect_leftovers(en_vals), [])
+            self.assertEqual(prefs.btn_cancel.text().strip(), "Anuluj")
+            self.assertEqual(prefs.btn_apply.text().strip(), "Zastosuj")
+            self.assertEqual(prefs.btn_save.text().strip(), "Zapisz i zastosuj")
             self.assertLess(dt_pl_ms, 500.0)
 
             t1 = time.perf_counter()
@@ -228,7 +235,55 @@ class TestLanguagePersistence(unittest.TestCase):
             QCoreApplication.processEvents()
             dt_en_ms = (time.perf_counter() - t1) * 1000.0
             self.assertEqual(_collect_leftovers(pl_vals), [])
+            self.assertEqual(prefs.btn_cancel.text().strip(), "Cancel")
+            self.assertEqual(prefs.btn_apply.text().strip(), "Apply")
+            self.assertEqual(prefs.btn_save.text().strip(), "Save & Apply")
             self.assertLess(dt_en_ms, 500.0)
+
+            # Reusing PreferencesDialog after language changed while closed must retranslate cleanly
+            prefs.hide()
+            prefs.close()
+            QCoreApplication.processEvents()
+            loc.set_language("pl", persist=False)
+            QCoreApplication.processEvents()
+            prefs.prepare_for_open()
+            prefs.show()
+            QCoreApplication.processEvents()
+            self.assertEqual(prefs.btn_cancel.text().strip(), "Anuluj")
+            self.assertEqual(prefs.btn_apply.text().strip(), "Zastosuj")
+            self.assertEqual(prefs.btn_save.text().strip(), "Zapisz i zastosuj")
+
+            # Switch back to English and verify QDialogButtonBox & QMessageBox ignore OS locale
+            from PyQt6.QtWidgets import QDialogButtonBox, QMessageBox
+            loc.set_language("en", persist=False)
+            QCoreApplication.processEvents()
+            box_en = QDialogButtonBox(
+                QDialogButtonBox.StandardButton.Ok
+                | QDialogButtonBox.StandardButton.Cancel
+                | QDialogButtonBox.StandardButton.Save
+                | QDialogButtonBox.StandardButton.Close
+            )
+            box_en.show()
+            QCoreApplication.processEvents()
+            self.assertEqual(box_en.button(QDialogButtonBox.StandardButton.Cancel).text(), "Cancel")
+            self.assertEqual(box_en.button(QDialogButtonBox.StandardButton.Save).text(), "Save")
+            self.assertEqual(box_en.button(QDialogButtonBox.StandardButton.Close).text(), "Close")
+            box_en.close()
+
+            loc.set_language("pl", persist=False)
+            QCoreApplication.processEvents()
+            msg_pl = QMessageBox()
+            msg_pl.setStandardButtons(
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No
+                | QMessageBox.StandardButton.Cancel
+            )
+            msg_pl.show()
+            QCoreApplication.processEvents()
+            self.assertEqual(msg_pl.button(QMessageBox.StandardButton.Yes).text(), "Tak")
+            self.assertEqual(msg_pl.button(QMessageBox.StandardButton.No).text(), "Nie")
+            self.assertEqual(msg_pl.button(QMessageBox.StandardButton.Cancel).text(), "Anuluj")
+            msg_pl.close()
 
             # Language switch must preserve project state, accent color, and render ChunkCache
             self.assertTrue(win.project.is_modified)

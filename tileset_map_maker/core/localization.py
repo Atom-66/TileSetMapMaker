@@ -3,9 +3,18 @@
 import json
 from typing import Any, Dict, Optional
 
-from PyQt6.QtCore import QObject, pyqtSignal, QEvent
+from PyQt6.QtCore import QLocale, QObject, pyqtSignal, QEvent
 from PyQt6 import sip
-from PyQt6.QtWidgets import QApplication, QComboBox, QGroupBox, QMenu, QTabWidget, QTableWidget
+from PyQt6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialogButtonBox,
+    QGroupBox,
+    QMenu,
+    QMessageBox,
+    QTabWidget,
+    QTableWidget,
+)
 from PyQt6.QtGui import QAction
 from .config_manager import ConfigManager
 
@@ -742,7 +751,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         'dialog.shortcuts.conflict': "Shortcut '{key}' is assigned to both '{first}' and '{second}'. Resolve the conflict before saving.",
         'dialog.shortcuts.filter': 'Filter keyboard shortcuts...',
         'dialog.shortcuts.tool_action': 'Tool / Action',
-        'dialog.shortcuts.save_apply': 'Save and Apply',
+        'dialog.shortcuts.save_apply': 'Save & Apply',
         'dialog.export.area_full': 'Entire map (full dimensions)',
         'dialog.export.area_crop': 'Automatically crop to content (Bounding Box)',
         'dialog.export.layers_all': 'All visible layers',
@@ -3637,16 +3646,20 @@ class LocalizationManager(QObject):
             app.installEventFilter(self)
         stored = ""
         if config_manager is not None:
-            app = config_manager.get_app_settings()
-            stored = app.get("language", DEFAULT_LANGUAGE)
+            app_cfg = config_manager.get_app_settings()
+            stored = app_cfg.get("language", DEFAULT_LANGUAGE)
         self._language = stored if stored in SUPPORTED_LANGUAGES else DEFAULT_LANGUAGE
+        _sync_qt_locale(self._language)
 
     def get_language(self) -> str:
         return self._language
 
     def eventFilter(self, watched: Any, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Show:
-            retranslate_application(self._language)
+            if isinstance(watched, QDialogButtonBox):
+                localize_dialog_button_box(watched, self._language)
+            elif isinstance(watched, QMessageBox):
+                localize_message_box(watched, self._language)
         return False
 
     def set_language(self, language: str, persist: bool = True) -> None:
@@ -3654,6 +3667,7 @@ class LocalizationManager(QObject):
             language = DEFAULT_LANGUAGE
         changed = self._language != language
         self._language = language
+        _sync_qt_locale(language)
         if persist and self.config_manager is not None:
             self.config_manager.update_app_settings({"language": language})
         if changed:
@@ -3781,7 +3795,8 @@ LEGACY_TEXT: Dict[str, Dict[str, str]] = {
         "Anuluj": "Cancel", "Zamknij": "Close", "Zastosuj": "Apply",
         "&Anuluj": "&Cancel", "&Zamknij": "&Close", "&Zastosuj": "&Apply",
         "&Tak": "&Yes", "&Nie": "&No", "Tak": "Yes", "Nie": "No",
-        "Zapisz i Zastosuj": "Save and Apply",
+        "Zapisz i Zastosuj": "Save & Apply",
+        "Zapisz i zastosuj": "Save & Apply",
         "Język": "Language", "Wygląd": "Appearance",
         "Siatka i płótno": "Canvas & Grid", "Narzędzia": "Tools",
         "Import tilesetów": "Tileset Import", "Skróty klawiszowe": "Keyboard Shortcuts",
@@ -3885,13 +3900,150 @@ LEGACY_TEXT: Dict[str, Dict[str, str]] = {
         "Cancel": "Anuluj", "Close": "Zamknij", "Apply": "Zastosuj",
         "&Cancel": "&Anuluj", "&Close": "&Zamknij", "&Apply": "&Zastosuj",
         "&Yes": "&Tak", "&No": "&Nie", "Yes": "Tak", "No": "Nie",
-        "Save and Apply": "Zapisz i Zastosuj", "Language": "Język",
+        "Save and Apply": "Zapisz i zastosuj",
+        "Save & Apply": "Zapisz i zastosuj", "Language": "Język",
         "Appearance": "Wygląd", "Canvas & Grid": "Siatka i płótno",
         "Tileset Import": "Import tilesetów", "Keyboard Shortcuts": "Skróty klawiszowe",
         "Customize Toolbars": "Dostosuj paski narzędzi",
         "Search for a button...": "Szukaj przycisku...",
     },
 }
+
+
+_STANDARD_BUTTON_LABELS: Dict[str, Dict[Any, str]] = {
+    "en": {
+        QDialogButtonBox.StandardButton.Ok: "OK",
+        QDialogButtonBox.StandardButton.Cancel: "Cancel",
+        QDialogButtonBox.StandardButton.Apply: "Apply",
+        QDialogButtonBox.StandardButton.Save: "Save",
+        QDialogButtonBox.StandardButton.Close: "Close",
+        QDialogButtonBox.StandardButton.Yes: "Yes",
+        QDialogButtonBox.StandardButton.No: "No",
+        QDialogButtonBox.StandardButton.Retry: "Retry",
+        QDialogButtonBox.StandardButton.Reset: "Reset",
+        QDialogButtonBox.StandardButton.RestoreDefaults: "Restore Defaults",
+        QDialogButtonBox.StandardButton.Discard: "Discard",
+        QDialogButtonBox.StandardButton.Open: "Open",
+        QDialogButtonBox.StandardButton.Help: "Help",
+    },
+    "pl": {
+        QDialogButtonBox.StandardButton.Ok: "OK",
+        QDialogButtonBox.StandardButton.Cancel: "Anuluj",
+        QDialogButtonBox.StandardButton.Apply: "Zastosuj",
+        QDialogButtonBox.StandardButton.Save: "Zapisz",
+        QDialogButtonBox.StandardButton.Close: "Zamknij",
+        QDialogButtonBox.StandardButton.Yes: "Tak",
+        QDialogButtonBox.StandardButton.No: "Nie",
+        QDialogButtonBox.StandardButton.Retry: "Ponów",
+        QDialogButtonBox.StandardButton.Reset: "Resetuj",
+        QDialogButtonBox.StandardButton.RestoreDefaults: "Przywróć domyślne",
+        QDialogButtonBox.StandardButton.Discard: "Odrzuć",
+        QDialogButtonBox.StandardButton.Open: "Otwórz",
+        QDialogButtonBox.StandardButton.Help: "Pomoc",
+    },
+}
+
+_MSGBOX_BUTTON_LABELS: Dict[str, Dict[Any, str]] = {
+    "en": {
+        QMessageBox.StandardButton.Ok: "OK",
+        QMessageBox.StandardButton.Cancel: "Cancel",
+        QMessageBox.StandardButton.Apply: "Apply",
+        QMessageBox.StandardButton.Save: "Save",
+        QMessageBox.StandardButton.Close: "Close",
+        QMessageBox.StandardButton.Yes: "Yes",
+        QMessageBox.StandardButton.No: "No",
+        QMessageBox.StandardButton.Retry: "Retry",
+        QMessageBox.StandardButton.Reset: "Reset",
+        QMessageBox.StandardButton.Discard: "Discard",
+        QMessageBox.StandardButton.Open: "Open",
+        QMessageBox.StandardButton.Help: "Help",
+    },
+    "pl": {
+        QMessageBox.StandardButton.Ok: "OK",
+        QMessageBox.StandardButton.Cancel: "Anuluj",
+        QMessageBox.StandardButton.Apply: "Zastosuj",
+        QMessageBox.StandardButton.Save: "Zapisz",
+        QMessageBox.StandardButton.Close: "Zamknij",
+        QMessageBox.StandardButton.Yes: "Tak",
+        QMessageBox.StandardButton.No: "Nie",
+        QMessageBox.StandardButton.Retry: "Ponów",
+        QMessageBox.StandardButton.Reset: "Resetuj",
+        QMessageBox.StandardButton.Discard: "Odrzuć",
+        QMessageBox.StandardButton.Open: "Otwórz",
+        QMessageBox.StandardButton.Help: "Pomoc",
+    },
+}
+
+
+def localize_dialog_button_box(box: QDialogButtonBox, language: Optional[str] = None) -> None:
+    """Force QDialogButtonBox standard buttons to use the active app language, never OS locale."""
+    lang = language or get_localization().get_language()
+    labels = _STANDARD_BUTTON_LABELS.get(lang, _STANDARD_BUTTON_LABELS[DEFAULT_LANGUAGE])
+    for std_btn, label in labels.items():
+        btn = box.button(std_btn)
+        if btn is not None and btn.text() != label:
+            btn.setText(label)
+
+
+def localize_message_box(box: QMessageBox, language: Optional[str] = None) -> None:
+    """Force QMessageBox standard buttons to use the active app language, never OS locale."""
+    lang = language or get_localization().get_language()
+    labels = _MSGBOX_BUTTON_LABELS.get(lang, _MSGBOX_BUTTON_LABELS[DEFAULT_LANGUAGE])
+    for std_btn, label in labels.items():
+        btn = box.button(std_btn)
+        if btn is not None and btn.text() != label:
+            btn.setText(label)
+
+
+def _sync_qt_locale(language: str) -> None:
+    """Keep Qt's default QLocale aligned with the application's chosen language."""
+    try:
+        loc_name = "pl_PL" if language == "pl" else "en_US"
+        QLocale.setDefault(QLocale(loc_name))
+    except Exception:
+        pass
+
+
+class _QtStandardButtonLocaleFilter(QObject):
+    """Lightweight event filter ensuring newly shown QDialogButtonBox / QMessageBox widgets
+    always display buttons in the application's selected language regardless of OS locale."""
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Show:
+            if isinstance(watched, QDialogButtonBox):
+                localize_dialog_button_box(watched)
+            elif isinstance(watched, QMessageBox):
+                localize_message_box(watched)
+        return False
+
+
+def _ensure_qt_button_locale_filter() -> None:
+    app = QApplication.instance()
+    if app is None:
+        return
+    if getattr(app, "_tmm_qt_button_locale_filter", None) is None:
+        flt = _QtStandardButtonLocaleFilter(app)
+        app.installEventFilter(flt)
+        app._tmm_qt_button_locale_filter = flt
+
+
+def _translate_preserving_whitespace(text: str, mapping: Dict[str, str]) -> Optional[str]:
+    """Translate text using mapping while preserving leading/trailing whitespace (e.g. ' Cancel')."""
+    if not isinstance(text, str) or not text:
+        return None
+    direct = mapping.get(text)
+    if direct is not None:
+        return direct
+    stripped = text.strip()
+    if stripped and stripped != text:
+        mapped = mapping.get(stripped)
+        if mapped is not None:
+            lead_len = len(text) - len(text.lstrip())
+            trail_len = len(text) - len(text.rstrip())
+            leading = text[:lead_len]
+            trailing = text[len(text) - trail_len :] if trail_len else ""
+            return f"{leading}{mapped}{trailing}"
+    return None
 
 
 _RETRANSLATE_MAP_CACHE: Dict[str, Dict[str, str]] = {}
@@ -3933,6 +4085,8 @@ def _get_retranslate_mapping(language: str) -> Dict[str, str]:
 
 
 def retranslate_application(language: str) -> None:
+    _sync_qt_locale(language)
+    _ensure_qt_button_locale_filter()
     app = QApplication.instance()
     if app is None:
         return
@@ -3947,53 +4101,59 @@ def retranslate_application(language: str) -> None:
             actions[id(action)] = action
 
     for action in actions.values():
-        old = action.text()
-        if isinstance(old, str) and old in mapping:
-            action.setText(mapping[old])
-        old_tip = action.toolTip()
-        if isinstance(old_tip, str) and old_tip in mapping:
-            action.setToolTip(mapping[old_tip])
-        old_status = action.statusTip()
-        if isinstance(old_status, str) and old_status in mapping:
-            action.setStatusTip(mapping[old_status])
+        new_t = _translate_preserving_whitespace(action.text(), mapping)
+        if new_t is not None:
+            action.setText(new_t)
+        new_tip = _translate_preserving_whitespace(action.toolTip(), mapping)
+        if new_tip is not None:
+            action.setToolTip(new_tip)
+        new_status = _translate_preserving_whitespace(action.statusTip(), mapping)
+        if new_status is not None:
+            action.setStatusTip(new_status)
 
     for widget in all_widgets:
         try:
+            if isinstance(widget, QDialogButtonBox):
+                localize_dialog_button_box(widget, language)
+            elif isinstance(widget, QMessageBox):
+                localize_message_box(widget, language)
             if isinstance(widget, (QGroupBox, QMenu)):
-                old_title = widget.title()
-                if old_title in mapping:
-                    widget.setTitle(mapping[old_title])
+                new_title = _translate_preserving_whitespace(widget.title(), mapping)
+                if new_title is not None:
+                    widget.setTitle(new_title)
             if isinstance(widget, QTabWidget):
                 for index in range(widget.count()):
-                    old_tab = widget.tabText(index)
-                    if old_tab in mapping:
-                        widget.setTabText(index, mapping[old_tab])
+                    new_tab = _translate_preserving_whitespace(widget.tabText(index), mapping)
+                    if new_tab is not None:
+                        widget.setTabText(index, new_tab)
             if hasattr(widget, "setText") and hasattr(widget, "text"):
-                old = widget.text()
-                if isinstance(old, str) and old in mapping:
-                    widget.setText(mapping[old])
+                new_text = _translate_preserving_whitespace(widget.text(), mapping)
+                if new_text is not None:
+                    widget.setText(new_text)
             if hasattr(widget, "setToolTip"):
-                old_tip = widget.toolTip()
-                if isinstance(old_tip, str) and old_tip in mapping:
-                    widget.setToolTip(mapping[old_tip])
+                new_tip = _translate_preserving_whitespace(widget.toolTip(), mapping)
+                if new_tip is not None:
+                    widget.setToolTip(new_tip)
             if hasattr(widget, "setPlaceholderText"):
-                old_hint = widget.placeholderText()
-                if isinstance(old_hint, str) and old_hint in mapping:
-                    widget.setPlaceholderText(mapping[old_hint])
+                new_hint = _translate_preserving_whitespace(widget.placeholderText(), mapping)
+                if new_hint is not None:
+                    widget.setPlaceholderText(new_hint)
             if hasattr(widget, "setWindowTitle"):
-                old_title = widget.windowTitle()
-                if isinstance(old_title, str) and old_title in mapping:
-                    widget.setWindowTitle(mapping[old_title])
+                new_wt = _translate_preserving_whitespace(widget.windowTitle(), mapping)
+                if new_wt is not None:
+                    widget.setWindowTitle(new_wt)
             if isinstance(widget, QComboBox):
                 for index in range(widget.count()):
-                    old_item = widget.itemText(index)
-                    if old_item in mapping:
-                        widget.setItemText(index, mapping[old_item])
+                    new_item = _translate_preserving_whitespace(widget.itemText(index), mapping)
+                    if new_item is not None:
+                        widget.setItemText(index, new_item)
             if isinstance(widget, QTableWidget):
                 for column in range(widget.columnCount()):
                     header = widget.horizontalHeaderItem(column)
-                    if header and header.text() in mapping:
-                        header.setText(mapping[header.text()])
+                    if header:
+                        new_hdr = _translate_preserving_whitespace(header.text(), mapping)
+                        if new_hdr is not None:
+                            header.setText(new_hdr)
             if widget.isVisible():
                 widget.update()
         except (RuntimeError, AttributeError, TypeError):

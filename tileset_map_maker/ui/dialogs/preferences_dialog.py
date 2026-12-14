@@ -228,6 +228,25 @@ class PreferencesDialog(QDialog):
         self.combo_autosave.setItemText(2, tr("autosave.five"))
         self.combo_autosave.setItemText(3, tr("autosave.ten"))
         self.combo_autosave.setItemText(4, tr("autosave.off"))
+        if hasattr(self, "btn_cancel"):
+            self.btn_cancel.setText(f" {tr('button.cancel')}")
+        if hasattr(self, "btn_apply"):
+            self.btn_apply.setText(tr("settings.btn_apply"))
+        if hasattr(self, "btn_save"):
+            self.btn_save.setText(f" {tr('dialog.shortcuts.save_apply')}")
+        if hasattr(self, "btn_reset_category"):
+            self.btn_reset_category.setText(tr("settings.btn_reset_category"))
+        if hasattr(self, "btn_reset_all"):
+            self.btn_reset_all.setText(tr("settings.btn_reset_all"))
+        if hasattr(self, "btn_export_config"):
+            self.btn_export_config.setText(tr("settings.btn_export_config"))
+        if hasattr(self, "btn_import_config"):
+            self.btn_import_config.setText(tr("settings.btn_import_config"))
+        if hasattr(self, "btn_reset_selected_shortcut"):
+            self.btn_reset_selected_shortcut.setText(tr("settings.btn_reset_shortcut"))
+        if hasattr(self, "btn_reset_all_shortcuts"):
+            self.btn_reset_all_shortcuts.setText(tr("settings.btn_reset_all_shortcuts"))
+        self._last_retranslated_lang = get_localization().get_language()
         self._retranslate_updates_tab()
 
     def _wrap_scroll(self, inner: QWidget) -> QWidget:
@@ -937,18 +956,18 @@ class PreferencesDialog(QDialog):
 
         btn_layout.addStretch()
 
-        btn_cancel = QPushButton(f" {tr('button.cancel')}")
-        btn_cancel.setIcon(IconFactory.get_icon("close", 14))
-        btn_cancel.clicked.connect(self.reject)
-        btn_layout.addWidget(btn_cancel)
+        self.btn_cancel = QPushButton(f" {tr('button.cancel')}")
+        self.btn_cancel.setIcon(IconFactory.get_icon("close", 14))
+        self.btn_cancel.clicked.connect(self.reject)
+        btn_layout.addWidget(self.btn_cancel)
 
         self.btn_apply = QPushButton(tr("settings.btn_apply"))
         self.btn_apply.clicked.connect(self._apply_without_closing)
         btn_layout.addWidget(self.btn_apply)
 
-        btn_save = QPushButton(f" {tr('dialog.shortcuts.save_apply')}")
-        btn_save.setIcon(IconFactory.get_icon("save", 16))
-        btn_save.setStyleSheet("""
+        self.btn_save = QPushButton(f" {tr('dialog.shortcuts.save_apply')}")
+        self.btn_save.setIcon(IconFactory.get_icon("save", 16))
+        self.btn_save.setStyleSheet("""
             QPushButton {
                 background-color: #2563eb;
                 color: white;
@@ -960,8 +979,8 @@ class PreferencesDialog(QDialog):
                 background-color: #1d4ed8;
             }
         """)
-        btn_save.clicked.connect(self._save_and_accept)
-        btn_layout.addWidget(btn_save)
+        self.btn_save.clicked.connect(self._save_and_accept)
+        btn_layout.addWidget(self.btn_save)
 
         main_layout.addLayout(btn_layout)
 
@@ -1741,6 +1760,9 @@ class PreferencesDialog(QDialog):
         """Refresh controls and snapshot before reusing an existing PreferencesDialog instance."""
         self._connect_external_signals()
         self._load_preferences()
+        cur_lang = get_localization().get_language()
+        if getattr(self, "_last_retranslated_lang", None) != cur_lang:
+            self._apply_language(cur_lang)
 
     def _connect_external_signals(self) -> None:
         if not getattr(self, "_ext_signals_connected", False):

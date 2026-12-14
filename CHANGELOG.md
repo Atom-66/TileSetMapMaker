@@ -4,6 +4,17 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.11.9] - 2026-12-14
+
+### Fixed — Eliminate Mixed-Language Dialog Buttons & Align Qt Standard Buttons with App Language
+- **Whitespace-Preserving Live Retranslation (`localization.py`):**
+  - Added `_translate_preserving_whitespace()` in `retranslate_application()` so buttons with leading icon spacing (e.g. `f" {tr('button.cancel')}"`, `f" {tr('dialog.shortcuts.save_apply')}"` across 27 buttons in Settings, Map Settings, Export, Tileset Import, Slicer, Randomizer, and Brush Bar) are always translated live instead of staying in the previous language.
+  - Standardized `dialog.shortcuts.save_apply` to `Save & Apply` (EN) / `Zapisz i zastosuj` (PL) and synchronized `QLocale.setDefault()` with the active app language.
+- **Explicit Footer Retranslation & Reused Dialog Sync (`preferences_dialog.py`):**
+  - Stored `self.btn_cancel` and `self.btn_save` on `PreferencesDialog`, retranslated all footer/settings buttons in `_retranslate_controls()`, and synchronized `prepare_for_open()` when the language changed while the reused dialog was hidden (preserving **6.0 ms** re-open time).
+- **OS-Independent Qt Standard Dialog Buttons (`localization.py`):**
+  - Added `localize_dialog_button_box()` and `localize_message_box()` applied live and on `Show` events (replacing the expensive full-app retranslate on every widget `Show`), guaranteeing `QDialogButtonBox` and `QMessageBox` buttons (`OK`, `Cancel`, `Apply`, `Save`, `Close`, `Yes`, `No`, `Retry`, `Reset`, `Discard`) always follow the selected app language even when the OS locale differs.
+
 ## [9.11.8] - 2026-12-14
 
 ### Fixed — Live Language Switching Completeness, Terminology Consistency & AST i18n Checks

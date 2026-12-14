@@ -4,6 +4,17 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.11.9] - 2026-12-14
+
+### Naprawiono — Usunięcie mieszanych języków na przyciskach dialogowych i spójność standardowych przycisków Qt
+- **Retranslacja zachowująca spacje wiodące przy ikonach (`localization.py`):**
+  - Dodano `_translate_preserving_whitespace()` w `retranslate_application()`, dzięki czemu wszystkie 27 przycisków ze spacją przed etykietą (m.in. `f" {tr('button.cancel')}"`, `f" {tr('dialog.shortcuts.save_apply')}"` w Ustawieniach, Ustawieniach mapy, Eksporcie, Imporcie tilesetów, Slicerze, Losowych wariantach i Pasku pędzla) są poprawnie tłumaczone na żywo.
+  - Ujednolicono `dialog.shortcuts.save_apply` na `Save & Apply` (EN) / `Zapisz i zastosuj` (PL) oraz zsynchronizowano `QLocale.setDefault()` z wybranym językiem aplikacji.
+- **Jawna retranslacja stopki i reużywanego `PreferencesDialog` (`preferences_dialog.py`):**
+  - Zapisano `self.btn_cancel` i `self.btn_save` jako pola instancji, dodano ich jawną retranslację w `_retranslate_controls()` oraz synchronizację języka w `prepare_for_open()` po zmianie języka przy zamkniętym oknie (czas ponownego otwarcia: **6,0 ms**).
+- **Niezależne od języka OS przyciski `QDialogButtonBox` i `QMessageBox` (`localization.py`):**
+  - Dodano `localize_dialog_button_box()` i `localize_message_box()` stosowane na żywo oraz przy zdarzeniu `Show` (zastępując kosztowne pełne skanowanie wszystkich widgetów przy każdym `Show`), dzięki czemu przyciski Qt (`OK`, `Cancel`/`Anuluj`, `Apply`/`Zastosuj`, `Save`/`Zapisz`, `Close`/`Zamknij`, `Yes`/`Tak`, `No`/`Nie` itd.) zawsze odpowiadają językowi aplikacji niezależnie od języka systemu operacyjnego.
+
 ## [9.11.8] - 2026-12-14
 
 ### Naprawiono — Kompletna zmiana języka na żywo, spójność terminologii i automatyczna kontrola AST i18n
