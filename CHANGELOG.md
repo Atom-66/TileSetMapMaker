@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.10.4] - 2026-12-14
+
+### Fixed — Complete Tileset Settings Layout Rebuild
+- **Balanced 3×2 Preset Grid & Shared Form Alignment (`tileset_slicer_dialog.py`):**
+  - Replaced 5+1 preset wrapping in `TilesetSlicerDialog` with `_BalancedPresetGrid`, rendering 3 equal columns × 2 rows (`16×16 | 24×24 | 32×32`, `32×48 | 48×48 | 64×64`, reflowing cleanly to 2×3 only on ultra-narrow widths) with active accent highlighting synced to the current cell size.
+  - Unified **Cell Size** and **Additional Grid Parameters** onto a shared, font-metrics-aligned 2-column grid so all 8 numeric `QSpinBox` inputs align to the exact same left and right edges with uniform height, `" px"` suffix, and full arrow visibility.
+  - Rebuilt **File and Grid Information** with a structured theme-aware key/value grid and full-width wrapped status/warning label (eliminating dark-only hardcoded colors and text clipping across all 4 themes, EN/PL locales, and 9–18 pt font sizes).
+  - Reserved vertical scrollbar width dynamically so controls never overlap the scrollbar at larger font sizes while keeping **Cancel** and **Apply and Select** pinned cleanly at the bottom.
+
 ## [9.10.3] - 2026-12-14
 
 ### Fixed — Tileset Settings Text Wrapping & Scrollable Left Panel

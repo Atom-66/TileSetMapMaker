@@ -119,25 +119,47 @@ class TestResponsivePresetButtons(unittest.TestCase):
                 loc.set_language(lang)
                 dlg = TilesetSlicerDialog(rem_asset, am)
                 try:
-                    dlg.resize(900, 440)
+                    dlg.spin_w.setValue(48)
+                    dlg.spin_h.setValue(48)
+                    dlg.resize(960, 460)
                     dlg.show()
                     QApplication.processEvents()
+                    QApplication.processEvents()
+
+                    # 1. Balanced 3x2 preset grid (2 rows, 3 equal-width columns, active 48x48 checked)
+                    btns = dlg.preset_button_group.buttons
+                    row_ys = sorted({b.geometry().y() for b in btns})
+                    self.assertEqual(len(row_ys), 2)
+                    self.assertEqual(len({b.width() for b in btns}), 1)
+                    self.assertTrue(btns[4].isChecked())
+                    self.assertFalse(btns[0].isChecked())
+
+                    # 2. All 8 spinboxes across Cell Size & Additional Grid Parameters align left & right
+                    spin_lefts = {s.mapTo(dlg, s.rect().topLeft()).x() for s in dlg._form_spins}
+                    spin_rights = {s.mapTo(dlg, s.rect().topRight()).x() for s in dlg._form_spins}
+                    spin_heights = {s.height() for s in dlg._form_spins}
+                    self.assertEqual(len(spin_lefts), 1)
+                    self.assertEqual(len(spin_rights), 1)
+                    self.assertEqual(len(spin_heights), 1)
+
+                    # 3. File & Grid Info word-wrapping & scroll area
                     self.assertTrue(dlg.lbl_info.wordWrap())
                     self.assertEqual(
                         dlg.ctrl_scroll.horizontalScrollBarPolicy(),
                         Qt.ScrollBarPolicy.ScrollBarAlwaysOff,
                     )
-                    # Warning text fits inside info label width without clipping
                     info_w = max(1, dlg.lbl_info.width())
                     self.assertGreaterEqual(dlg.lbl_info.height(), dlg.lbl_info.heightForWidth(info_w))
-                    # Cancel & Apply buttons stay pinned and visible inside dialog bounds
+
+                    # 4. Cancel & Apply buttons stay pinned, visible, and equal height
                     self.assertTrue(dlg.btn_cancel.isVisibleTo(dlg))
                     self.assertTrue(dlg.btn_ok.isVisibleTo(dlg))
+                    self.assertEqual(dlg.btn_cancel.height(), dlg.btn_ok.height())
                     self.assertLessEqual(
                         dlg.btn_ok.mapTo(dlg, dlg.btn_ok.rect().bottomRight()).y(),
                         dlg.height(),
                     )
-                    # Preview keeps majority of dialog width
+                    # 5. Preview keeps majority of dialog width
                     self.assertGreater(dlg.canvas.width(), dlg.ctrl_scroll.width())
                 finally:
                     dlg.close()

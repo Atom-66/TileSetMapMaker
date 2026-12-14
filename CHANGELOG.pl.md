@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.10.4] - 2026-12-14
+
+### Naprawiono — Kompletna przebudowa układu okna Tileset Settings
+- **Równomierna siatka presetów 3×2 i wspólne wyrównanie pól (`tileset_slicer_dialog.py`):**
+  - Zastąpiono zawijanie 5+1 w `TilesetSlicerDialog` komponentem `_BalancedPresetGrid` z 3 równymi kolumnami i 2 rzędami (`16×16 | 24×24 | 32×32`, `32×48 | 48×48 | 64×64`, przechodzącym w 2×3 wyłącznie przy bardzo małej szerokości) oraz wyraźnym podświetleniem aktywnego rozmiaru kolorem akcentu.
+  - Ujednolicono sekcje **Rozmiar komórki** i **Dodatkowe parametry siatki** na wspólnym, wyznaczanym z `QFontMetrics` układzie dwukolumnowym — wszystkie 8 pól numerycznych zaczyna się i kończy w tym samym miejscu, ma jednakową wysokość, sufiks ` px` i pełną widoczność strzałek.
+  - Przebudowano sekcję **Informacje o pliku i podziale** jako uporządkowaną siatkę klucz–wartość z pełnym zawijaniem komunikatów ostrzegawczych, bez sztywnych kolorów ciemnego motywu (pełna czytelność we wszystkich 4 motywach, EN/PL i rozmiarach czcionki 9–18 pt).
+  - Dynamicznie zarezerwowano szerokość pionowego paska przewijania, eliminując nakładanie się suwaka na kontrolki przy większych czcionkach i utrzymując przypięte przyciski **Anuluj** oraz **Zastosuj i wybierz**.
+
 ## [9.10.3] - 2026-12-14
 
 ### Naprawiono — Zawijanie tekstu i przewijana kolumna w oknie Tileset Settings
