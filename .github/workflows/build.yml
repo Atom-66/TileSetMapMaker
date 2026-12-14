@@ -222,16 +222,27 @@ jobs:
           $updatesDir = Join-Path $testRoot "Updates State"
           New-Item -ItemType Directory -Path $installDir, $portableDir, $updatesDir -Force | Out-Null
 
-          # 0. Verify built Portable EXE reports the exact target version via ProductVersion & --version
+          function Get-AppRuntimeVersion([string]$ExePath, [string]$Label) {
+            $verFile = Join-Path $env:RUNNER_TEMP ("tmm_ver_" + [guid]::NewGuid().ToString("N") + ".txt")
+            $rc = Invoke-TimedProcess $ExePath @("--version-file", "`"$verFile`"") 30000 $Label
+            if ($rc -ne 0 -or -not (Test-Path -LiteralPath $verFile)) {
+              throw "$Label failed (exit=$rc)"
+            }
+            $val = (Get-Content -LiteralPath $verFile -Raw -Encoding UTF8).Trim()
+            Remove-Item -LiteralPath $verFile -Force -ErrorAction SilentlyContinue
+            return $val
+          }
+
+          # 0. Verify built Portable EXE reports the exact target version via ProductVersion & runtime --version-file
           $portVerInfo = (Get-Item -LiteralPath $portableExe).VersionInfo.ProductVersion.Trim()
           if (-not $portVerInfo.StartsWith($version)) {
             throw "Portable EXE ProductVersion mismatch: expected '$version', got '$portVerInfo'"
           }
-          $portCliVer = (& $portableExe --version).Trim()
+          $portCliVer = Get-AppRuntimeVersion $portableExe "[0/4] Verify Portable EXE runtime version"
           if ($portCliVer -ne $version) {
-            throw "Portable EXE --version mismatch: expected '$version', got '$portCliVer'"
+            throw "Portable EXE runtime version mismatch: expected '$version', got '$portCliVer'"
           }
-          Write-Host "Verified Portable EXE version: ProductVersion=$portVerInfo, --version=$portCliVer"
+          Write-Host "Verified Portable EXE version: ProductVersion=$portVerInfo, runtime=$portCliVer"
 
           # 1. Windows Setup: install -> verify -> --version -> --smoke-test
           $installArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CURRENTUSER", "`"/DIR=$installDir`"")
@@ -252,9 +263,9 @@ jobs:
             throw "Unexpected distribution.json content: $($markerObj | ConvertTo-Json -Compress)"
           }
 
-          $instCliVer = (& $installedExe --version).Trim()
+          $instCliVer = Get-AppRuntimeVersion $installedExe "[1/4] Verify installed TileSetMapMaker.exe runtime version"
           if ($instCliVer -ne $version) {
-            throw "Installed TileSetMapMaker.exe --version mismatch: expected '$version', got '$instCliVer'"
+            throw "Installed TileSetMapMaker.exe runtime version mismatch: expected '$version', got '$instCliVer'"
           }
 
           # Create canary user config file to ensure upgrade and uninstall preserve user settings
@@ -305,9 +316,9 @@ jobs:
             throw "User config canary was deleted during Windows Setup upgrade!"
           }
 
-          $upgCliVer = (& $installedExe --version).Trim()
+          $upgCliVer = Get-AppRuntimeVersion $installedExe "[2/4] Verify upgraded TileSetMapMaker.exe runtime version"
           if ($upgCliVer -ne $version) {
-            throw "Upgraded TileSetMapMaker.exe --version mismatch: expected '$version', got '$upgCliVer'"
+            throw "Upgraded TileSetMapMaker.exe runtime version mismatch: expected '$version', got '$upgCliVer'"
           }
           $smokeUpgCode = Invoke-TimedProcess $installedExe @("--smoke-test") 60000 "[2/4] Upgraded Windows Setup --smoke-test"
           if ($smokeUpgCode -ne 0) {
@@ -354,9 +365,9 @@ jobs:
             throw "Previous Portable EXE should remain intact until confirm_healthy_startup!"
           }
 
-          $newPortCliVer = (& $newPortable --version).Trim()
+          $newPortCliVer = Get-AppRuntimeVersion $newPortable "[3/4] Verify updated Portable EXE runtime version"
           if ($newPortCliVer -ne $version) {
-            throw "Updated Portable EXE --version mismatch: expected '$version', got '$newPortCliVer'"
+            throw "Updated Portable EXE runtime version mismatch: expected '$version', got '$newPortCliVer'"
           }
           $smokePortCode = Invoke-TimedProcess $newPortable @("--smoke-test") 60000 "[3/4] Updated Windows Portable --smoke-test"
           if ($smokePortCode -ne 0) {

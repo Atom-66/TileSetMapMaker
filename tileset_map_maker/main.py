@@ -13,9 +13,20 @@ from .ui.theme_manager import get_theme_manager
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = list(argv if argv is not None else sys.argv[1:])
+    if "--version-file" in args:
+        from .version import APP_VERSION
+        idx = args.index("--version-file")
+        if idx + 1 < len(args):
+            with open(args[idx + 1], "w", encoding="utf-8") as f:
+                f.write(APP_VERSION + "\n")
+        return 0
     if "--version" in args:
         from .version import APP_VERSION
-        print(APP_VERSION, flush=True)
+        if sys.stdout is not None:
+            try:
+                print(APP_VERSION, flush=True)
+            except OSError:
+                pass
         return 0
 
     # Enable High DPI scaling
