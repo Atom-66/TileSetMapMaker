@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.19] - 2026-12-14
+
+### Naprawiono — Poziome ucięcia brzegów na górnych zakończeniach i zakrętach w Paths 3×3
+- **Płynne domknięcie łuku narożnika zewnętrznego bez rozmycia (`rpg_autotile.py`):**
+  - Naprawiono ostre poziome ucięcia brzegów na linii `y = ht-1 | ht` na górnych zakończeniach (`CAP_N`) i zakrętach (`BEND_SE`, `BEND_SW`) dla wysokich asymetrycznych łuków narożnych 3×3 (np. woda z 9 px górnym brzegiem w `terrain_summer (32×32)`), gdzie sztywne wycięcie `ht` wierszy ucinało dolną część łuku przed `y = ts - 1`, powodując nagły skok szerokości wody z `10 px` do `24 px`.
+  - Dodano `_taper_corner_v()` w `synthesize_vx_ace_from_3x3()`, które dla uciętych łuków mapuje końcowe wiersze styku za pomocą oryginalnych wierszy źródłowych aż do właściwej krawędzi kafelka (`ts - 1` / `2*ts`) bez rozmywania i interpolacji kolorów, płynnie łącząc górną krawędź z bocznymi bez wpływu na już wyrównane narożniki.
+  - Dodano test regresji `test_tall_asymmetric_top_cap_tapers_smoothly_without_horizontal_cut` w `tests/test_centered_path_sources.py`.
+
 ## [9.6.18] - 2026-12-14
 
 ### Naprawiono — Powielanie bocznych krawędzi na ścianach z belek i poziomych bali 2×2

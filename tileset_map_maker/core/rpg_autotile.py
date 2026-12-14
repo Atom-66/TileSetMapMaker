@@ -1674,6 +1674,49 @@ def synthesize_vx_ace_from_3x3(
         q_bl = src.copy(cx_l, cy_b, ht, ht)
         q_br = src.copy(cx_r, cy_b, ht, ht)
 
+        # When a tall asymmetric outer corner arch (e.g. perspective top cliff) spans more
+        # than one half-tile vertically (cy_t + ht < ts), a rigid ht-row crop cuts off the
+        # lower arch rows before they meet q_left_b / q_right_b, creating a sharp horizontal
+        # step across top end-caps and bends. Map the final seam rows using nearest-neighbor
+        # integer source rows down to (ts - 1) so the arch closes smoothly with 100% original
+        # pixels and zero blur/interpolation.
+        def _taper_corner_v(
+            corner: QImage, cx: int, cy: int, v_edge: QImage, v_row: int, from_bottom: bool
+        ) -> QImage:
+            c_row = (ht - 1) if from_bottom else 0
+            seam_err = sum(
+                is_inner(corner.pixel(x, c_row)) != is_inner(v_edge.pixel(x, v_row))
+                for x in range(ht)
+            )
+            if seam_err < 3:
+                return corner
+            gap = (ts - (cy + ht)) if from_bottom else (cy - 2 * ts)
+            if gap <= 0:
+                return corner
+            out_c = corner.copy()
+            span = max(3, min(ht // 2, 5))
+            if from_bottom:
+                start_y = ht - span
+                src_start = cy + start_y
+                src_end = ts - 1
+                for i in range(span):
+                    sy = src_start + int(round(i * (src_end - src_start) / max(1, span - 1)))
+                    for x in range(ht):
+                        out_c.setPixel(x, start_y + i, src.pixel(cx + x, sy))
+            else:
+                src_start = 2 * ts
+                src_end = cy + span - 1
+                for i in range(span):
+                    sy = src_start + int(round(i * (src_end - src_start) / max(1, span - 1)))
+                    for x in range(ht):
+                        out_c.setPixel(x, i, src.pixel(cx + x, sy))
+            return out_c
+
+        q_tl = _taper_corner_v(q_tl, cx_l, cy_t, q_left_b, 0, from_bottom=True)
+        q_tr = _taper_corner_v(q_tr, cx_r, cy_t, q_right_b, 0, from_bottom=True)
+        q_bl = _taper_corner_v(q_bl, cx_l, cy_b, q_left_t, ht - 1, from_bottom=False)
+        q_br = _taper_corner_v(q_br, cx_r, cy_b, q_right_t, ht - 1, from_bottom=False)
+
     # Check center tile: synthesize if transparent OR if flat/featureless while arm interiors are richly textured!
     center_tile = src.copy(ts, ts, ts, ts)
     c_alpha = _tile_alpha_ratio(center_tile)

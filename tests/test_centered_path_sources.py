@@ -865,3 +865,35 @@ class CenteredPathSourceTests(unittest.TestCase):
             sig2 = edge_sig(self.rendered_tile(src, m2), s2)
             diff = sum(a != b for a, b in zip(sig1, sig2))
             self.assertLessEqual(diff, 2, f"Boundary mismatch ({diff}px) on {label}: {sig1} vs {sig2}")
+
+    def test_tall_asymmetric_top_cap_tapers_smoothly_without_horizontal_cut(self):
+        """A tall asymmetric rounded 3x3 top cliff arch (spanning > ht vertically) must taper
+        smoothly into the side banks across y=ht-1|ht on CAP_N without a sharp horizontal cut."""
+        patch = QImage(96, 96, QImage.Format.Format_ARGB32)
+        grass = QColor(70, 130, 50)
+        cliff = QColor(96, 52, 41)
+        water = QColor(42, 133, 152)
+        patch.fill(grass)
+        for y in range(96):
+            for x in range(96):
+                if 32 <= x < 64 and 32 <= y < 64:
+                    patch.setPixelColor(x, y, QColor(0, 0, 0, 0))
+                    continue
+                # Tall top cliff (outer=8px + cliff=11px -> water at y=19) with rounded corners
+                dx = max(0.0, abs(x - 47.5) - 18.0)
+                dy_top = max(0.0, (47.5 - y) - 16.0)
+                dy_bot = max(0.0, (y - 47.5) - 24.0)
+                dy = dy_top if y < 48 else dy_bot
+                d_cliff = (dx * dx + dy * dy) ** 0.5
+                if d_cliff <= 22.0 and y >= 8 and y <= 82 and 14 <= x <= 81:
+                    patch.setPixelColor(x, y, cliff)
+                if d_cliff <= 13.0 and y >= 19 and y <= 78 and 18 <= x <= 77:
+                    patch.setPixelColor(x, y, water)
+
+        src, _, _ = synthesize_from_tileset_context(patch, 0, 0, 32, mode="automatic", w_tiles=3, h_tiles=3)
+        cap_n = self.rendered_tile(src, MASK_S)
+        w15 = sum(cap_n.pixelColor(x, 15) == water for x in range(32))
+        w16 = sum(cap_n.pixelColor(x, 16) == water for x in range(32))
+        # Water width across y=15|16 on CAP_N must transition smoothly (no >6px razor-sharp jump)
+        self.assertGreater(w15, 0)
+        self.assertLessEqual(abs(w16 - w15), 6, f"Sharp horizontal cliff cut on CAP_N: y=15 width={w15}, y=16 width={w16}")

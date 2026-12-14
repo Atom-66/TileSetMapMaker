@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.19] - 2026-12-14
+
+### Fixed — Horizontal Cliff Cuts on Top End-Caps & Bends in 3×3 Paths
+- **Nearest-Neighbor Outer-Corner Arch Seam Tapering (`rpg_autotile.py`):**
+  - Fixed razor-sharp horizontal cliff cuts across `y = ht-1 | ht` on top end-caps (`CAP_N`) and bends (`BEND_SE`, `BEND_SW`) for tall asymmetric 3×3 corner arches (such as `terrain_summer (32×32)` water with a 9 px top perspective cliff), where a rigid `ht`-row crop at `y = cy_t..cy_t+ht-1` truncated the lower arch rows before reaching `y = ts - 1`, causing water width to jump abruptly from `10 px` to `24 px`.
+  - Added `_taper_corner_v()` in `synthesize_vx_ace_from_3x3()` to smoothly map the final seam rows of truncated outer-corner arches down to the source corner's true boundary row (`ts - 1` / `2*ts`) using 100% original artist pixels (zero blur, zero interpolation), closing the arch naturally into the side banks without affecting already-aligned corners.
+  - Added `test_tall_asymmetric_top_cap_tapers_smoothly_without_horizontal_cut` to `tests/test_centered_path_sources.py`.
+
 ## [9.6.18] - 2026-12-14
 
 ### Fixed — Duplicated Side Edges on 2×2 Timber & Horizontal-Log Walls
