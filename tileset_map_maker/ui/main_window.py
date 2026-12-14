@@ -137,8 +137,10 @@ class MainWindow(QMainWindow):
         self._update_title()
         self._update_status_bar()
         self._apply_language(self.localization.get_language())
-        if "unittest" not in sys.modules and not shortcut_settings.value(
-            "onboarding_completed", False, type=bool
+        if (
+            "unittest" not in sys.modules
+            and "--smoke-test" not in sys.argv
+            and not shortcut_settings.value("onboarding_completed", False, type=bool)
         ):
             from PyQt6.QtCore import QTimer
             QTimer.singleShot(250, self.show_onboarding)

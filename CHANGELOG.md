@@ -4,6 +4,12 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.7.3] - 2026-12-14
+
+### Fixed — Headless `--smoke-test` CI Timeout
+- **Headless `--smoke-test` Startup (`tileset_map_maker/ui/main_window.py`):**
+  - Prevented the first-run onboarding modal dialog (`show_onboarding`) from firing during `--smoke-test` runs on clean environments, eliminating intermittent 60 s AppImage CI timeouts (exit code `124`).
+
 ## [9.7.2] - 2026-12-14
 
 ### Fixed — Linux AppImage TLS CA Bundle Resolution in Auto-Updater

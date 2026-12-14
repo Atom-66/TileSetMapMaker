@@ -4,6 +4,12 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.7.3] - 2026-12-14
+
+### Naprawiono — Zawieszanie się `--smoke-test` w CI
+- **Tryb `--smoke-test` w czystym środowisku CI (`tileset_map_maker/ui/main_window.py`):**
+  - Wyłączono planowanie modalnego okna pierwszego uruchomienia (`show_onboarding`) podczas `--smoke-test`, eliminując zawieszanie się testu AppImage w GitHub Actions po 60 s (kod wyjścia `124`).
+
 ## [9.7.2] - 2026-12-14
 
 ### Naprawiono — Wykrywanie certyfikatów CA TLS w Linux AppImage (Auto-Updater)
