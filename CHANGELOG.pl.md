@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.9] - 2026-12-14
+
+### Naprawiono — Uniwersalny generator Paths dla spójnych obszarów 2×2
+- **Spójna synteza 2×2 → 2×3 VX Ace dla wzorów kierunkowych i okresowych (`material_classifier.py`, `rpg_autotile.py`):**
+  - Rozszerzono `_axis_pattern()` o wykrywanie przybliżonej okresowości RGB SAD (dla ręcznie rysowanego pixel artu z subtelnym cieniowaniem) oraz dodano uniwersalne, oparte wyłącznie na pikselach `is_cohesive_structured_2x2()` i `synthesize_cohesive_2x2_surface()` bez dodawania nowych kategorii materiałów ani dodatkowych ustawień.
+  - Zaznaczenia 2×2 o wyraźnym kierunku lub okresowym wzorze (np. drewniane dachy, deski, dachówki, cegły, także prostokątne `32×48` i `48×48`) mapują się teraz bezpośrednio 1:1 na blok 4×4 VX Ace — bez przesunięcia fazy o pół kafelka, bez zniekształceń `_tri_wave`, bez rozmycia i bez powielania zakończeń wewnątrz powierzchni, z czystymi narożnikami wewnętrznymi.
+  - Zachowano pełną zgodność z organicznymi kompozycjami 2×2 (`synthesize_vx_ace_from_2x2`) oraz dodano testy regresji `tests/test_paths_2x2_cohesive_synthesis.py`.
+
 ## [9.6.8] - 2026-12-14
 
 ### Wydajność — Przyrostowe odświeżanie minimapy dla Undo/Redo i Edytora pikselowego

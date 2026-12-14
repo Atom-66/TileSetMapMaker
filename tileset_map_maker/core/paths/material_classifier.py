@@ -157,7 +157,7 @@ def _cell_alpha_transitions(img: QImage, x0: int, y0: int, w: int, h: int) -> fl
 
 
 def _axis_pattern(lines: List[Tuple[int, ...]]) -> Tuple[int, int, bool]:
-    """Measure exact repetition on sampled parallel scanlines. Zero means no measured repeat."""
+    """Measure exact or genuine non-flat approximate repetition on sampled parallel scanlines."""
     width = len(lines[0])
     symmetric = all(line == line[::-1] for line in lines)
     if all(len(set(line)) <= 1 for line in lines):
@@ -168,7 +168,211 @@ def _axis_pattern(lines: List[Tuple[int, ...]]) -> Tuple[int, int, bool]:
             cycle = list(zip(*(line[:period] for line in lines)))
             phase = min(range(period), key=lambda offset: cycle[offset:] + cycle[:offset])
             return period, phase, symmetric
+    # Approximate periodicity for hand-drawn pixel art with subtle shading variation:
+    # require genuine internal contrast (baseline_sad > 0.06) so flat/uniform interiors
+    # never false-positive as periodic patterns.
+    sads_by_period: Dict[int, float] = {}
+    for period in range(2, width // 2 + 1):
+        sad_sum = 0.0
+        count = 0
+        for line in lines:
+            for i in range(width - period):
+                p1 = line[i]
+                p2 = line[i + period]
+                a1 = (p1 >> 24) & 0xFF
+                a2 = (p2 >> 24) & 0xFF
+                if a1 < 25 and a2 < 25:
+                    continue
+                sad_sum += _rgb_sad(p1, p2)
+                count += 1
+        if count > 0:
+            sads_by_period[period] = sad_sum / count
+    if len(sads_by_period) >= 3:
+        max_sad = max(sads_by_period.values())
+        best_period, best_sad = min(sads_by_period.items(), key=lambda kv: kv[1])
+        if max_sad >= 0.06 and best_sad < 0.075 and best_sad <= max_sad * 0.45:
+            return best_period, 0, symmetric
     return 0, 0, symmetric
+
+
+def _rgb_sad(p1: int, p2: int) -> float:
+    return (
+        abs(((p1 >> 16) & 0xFF) - ((p2 >> 16) & 0xFF))
+        + abs(((p1 >> 8) & 0xFF) - ((p2 >> 8) & 0xFF))
+        + abs((p1 & 0xFF) - (p2 & 0xFF))
+        + abs(((p1 >> 24) & 0xFF) - ((p2 >> 24) & 0xFF))
+    ) / 1020.0
+
+
+def _measure_2x2_seam_score(vx_2x3: QImage, tw: int, th: int) -> float:
+    """Measures average boundary seam discontinuity across tiling boundaries of a 2x3 VX source."""
+    ht = max(1, tw // 2)
+    hv = max(1, th // 2)
+    total = 0.0
+    count = 0
+    for y in range(2 * hv, 4 * hv):
+        total += _rgb_sad(vx_2x3.pixel(ht, y), vx_2x3.pixel(3 * ht - 1, y))
+        count += 1
+    for x in range(ht, 3 * ht):
+        total += _rgb_sad(vx_2x3.pixel(x, 2 * hv), vx_2x3.pixel(x, 4 * hv - 1))
+        count += 1
+    return total / max(1, count)
+
+
+def is_cohesive_structured_2x2(
+    patch_2x2: QImage,
+    tw: int,
+    th: int,
+    properties: Optional[MaterialProperties] = None,
+) -> bool:
+    """
+    Universal pixel-based check (no material categories): returns True when a 2x2
+    selection represents a cohesive directional or periodic full-rect surface (e.g.
+    planks, shingles, bricks, tiled roofs, masonry) rather than a centered circular/organic
+    path island surrounded by contrasting ground or transparent margin.
+    """
+    if patch_2x2.width() < 2 * tw or patch_2x2.height() < 2 * th:
+        return False
+    if patch_2x2.format() != QImage.Format.Format_ARGB32:
+        patch_2x2 = patch_2x2.convertToFormat(QImage.Format.Format_ARGB32)
+
+    w = 2 * tw
+    h = 2 * th
+    # Non-square 2x2 always uses cohesive WxH synthesis (legacy 2x2 assumes square tiles)
+    if tw != th:
+        return True
+
+    # 1. Check rectangular opaque coverage (centered organic paths with wide transparent
+    #    margins or circular medallions should stay on synthesize_vx_ace_from_2x2).
+    opaque = 0
+    total = 0
+    step_x = max(1, w // 32)
+    step_y = max(1, h // 32)
+    for y in range(0, h, step_y):
+        for x in range(0, w, step_x):
+            total += 1
+            if ((patch_2x2.pixel(x, y) >> 24) & 0xFF) > 25:
+                opaque += 1
+    coverage = opaque / max(1, total)
+    if coverage < 0.78:
+        return False
+
+    # 2. Check directional anisotropy on the interior core (ht..3*ht, hv..3*hv)
+    ht = max(1, tw // 2)
+    hv = max(1, th // 2)
+    gx, gy = _cell_directional_energy(patch_2x2, ht, hv, tw, th)
+    max_g = max(gx, gy)
+    min_g = min(gx, gy)
+    anisotropy = max_g / max(1e-4, min_g)
+
+    # 3. Check genuine non-flat periodicity on the interior core
+    (px, _, _), (py, _, _) = _pattern_axes(patch_2x2, ht, hv, tw, th)
+    has_period = (px >= 2) or (py >= 2)
+
+    # 4. Reject centered circular/ring islands surrounded by a flat uniform outer collar
+    #    (where all 4 outer corners + inner collar pixels share a uniform flat background color)
+    c_tl = patch_2x2.pixel(2, 2)
+    c_tr = patch_2x2.pixel(w - 3, 2)
+    c_bl = patch_2x2.pixel(2, h - 3)
+    c_br = patch_2x2.pixel(w - 3, h - 3)
+    in_tl = patch_2x2.pixel(ht // 2, hv // 2)
+    in_br = patch_2x2.pixel(w - 1 - ht // 2, h - 1 - hv // 2)
+    outer_collar_uniform = (
+        all(_rgb_sad(c_tl, c) < 0.08 for c in (c_tr, c_bl, c_br))
+        and _rgb_sad(c_tl, in_tl) < 0.08
+        and _rgb_sad(c_br, in_br) < 0.08
+    )
+    if outer_collar_uniform:
+        # Check if the outer corner region is flat (zero texture) — a flat uniform collar
+        # around all 4 corners indicates a centered medallion or ring, not a full-rect surface.
+        cgx, cgy = _cell_directional_energy(patch_2x2, 0, 0, max(4, ht // 2), max(4, hv // 2))
+        if cgx + cgy < 1.5:
+            return False
+
+    # Strong directional texture (e.g. planks/roof/shingles) OR genuine repeating period
+    if anisotropy >= 1.65 and max_g >= 4.0:
+        return True
+    if has_period and max_g >= 3.0:
+        return True
+    return False
+
+
+def synthesize_cohesive_2x2_surface(
+    patch_2x2: QImage,
+    tw: int,
+    th: int,
+    analysis: Optional[MaterialProperties] = None,
+) -> QImage:
+    """
+    Universal, distortion-free 2x2 -> 2x3 RPG Maker VX Ace synthesizer for cohesive
+    directional/periodic surfaces (e.g. wooden roofs, planks, shingles, bricks, walls).
+
+    Treats the 2x2 selection as ONE cohesive 4x4 half-tile source (q00..q33):
+    - Maps q00..q33 directly onto the 4x4 VX Ace body (rows 2..5) with zero blurring,
+      zero tri-wave mirroring, zero half-tile phase corruption, and zero rotation/flipping.
+    - Preserves exact element width, texture direction, and perimeter endings.
+    - Synthesizes clean inner corners (cols 2..3, rows 0..1) from the exact interior
+      quadrants (q11..q22) with only the measured outer-corner accent at the inner vertex.
+    - Works for any square or rectangular tile size (tw x th).
+    """
+    if patch_2x2.format() != QImage.Format.Format_ARGB32:
+        patch_2x2 = patch_2x2.convertToFormat(QImage.Format.Format_ARGB32)
+
+    ht = max(1, tw // 2)
+    hv = max(1, th // 2)
+    out = QImage(2 * tw, 3 * th, QImage.Format.Format_ARGB32)
+    out.fill(QColor(0, 0, 0, 0))
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+
+    # 1. Rows 2..5 (full 2*tw x 2*th VX Ace body): direct 1:1 cohesive copy of patch_2x2!
+    #    - 2x2 painted rectangle reproduces the original 2x2 graphic pixel-for-pixel.
+    #    - Edges (q10,q20 / q13,q23 / q01,q02 / q31,q32) and interior (q11,q21,q12,q22)
+    #      retain exact native alignment, direction, and element width.
+    p.drawImage(0, th, patch_2x2, 0, 0, 2 * tw, 2 * th)
+
+    # 2. Standalone / preview icon (cols 0..1, rows 0..1): 4 outer corners (q00, q30, q03, q33)
+    p.drawImage(0, 0, patch_2x2, 0, 0, ht, hv)                         # TL
+    p.drawImage(ht, 0, patch_2x2, 2 * tw - ht, 0, ht, hv)              # TR
+    p.drawImage(0, hv, patch_2x2, 0, 2 * th - hv, ht, hv)              # BL
+    p.drawImage(ht, hv, patch_2x2, 2 * tw - ht, 2 * th - hv, ht, hv)   # BR
+
+    # 3. Inner corners (cols 2..3, rows 0..1): start from exact native-phase interior quadrants
+    #    so texture lines stay 100% aligned across concave L/T/crossroad junctions!
+    #    VX Ace inner-corner slots:
+    #      (2*ht, 0)  = inner TL (concave notch at top-left of quadrant) -> interior q11
+    #      (3*ht, 0)  = inner TR (concave notch at top-right of quadrant) -> interior q21
+    #      (2*ht, hv) = inner BL (concave notch at bottom-left of quadrant) -> interior q12
+    #      (3*ht, hv) = inner BR (concave notch at bottom-right of quadrant) -> interior q22
+    p.drawImage(2 * ht, 0, patch_2x2, ht, hv, ht, hv)
+    p.drawImage(3 * ht, 0, patch_2x2, 2 * ht, hv, ht, hv)
+    p.drawImage(2 * ht, hv, patch_2x2, ht, 2 * hv, ht, hv)
+    p.drawImage(3 * ht, hv, patch_2x2, 2 * ht, 2 * hv, ht, hv)
+    p.end()
+
+    # Measure border rim thickness (in pixels) along outer edges vs interior so inner corners
+    # get only a crisp, proportional corner accent (never duplicating full endings into interior).
+    rim_x = max(1, min(ht // 3, 4))
+    rim_y = max(1, min(hv // 3, 4))
+    # Only apply subtle corner accent if the outer border actually differs from interior
+    edge_diff = (
+        _rgb_sad(patch_2x2.pixel(0, 0), patch_2x2.pixel(ht, hv))
+        + _rgb_sad(patch_2x2.pixel(2 * tw - 1, 0), patch_2x2.pixel(2 * ht, hv))
+    ) * 0.5
+    if edge_diff > 0.12:
+        for dy in range(rim_y):
+            for dx in range(rim_x):
+                # Inner TL notch (top-left corner of (2*ht, 0)) from outer BR corner trim
+                out.setPixel(2 * ht + dx, dy, patch_2x2.pixel(dx, dy))
+                # Inner TR notch (top-right corner of (3*ht, 0))
+                out.setPixel(2 * tw - 1 - dx, dy, patch_2x2.pixel(2 * tw - 1 - dx, dy))
+                # Inner BL notch (bottom-left corner of (2*ht, hv))
+                out.setPixel(2 * ht + dx, th - 1 - dy, patch_2x2.pixel(dx, 2 * th - 1 - dy))
+                # Inner BR notch (bottom-right corner of (3*ht, hv))
+                out.setPixel(2 * tw - 1 - dx, th - 1 - dy, patch_2x2.pixel(2 * tw - 1 - dx, 2 * th - 1 - dy))
+
+    return out
 
 
 def _pattern_axes(sheet, ox, oy, tw, th):

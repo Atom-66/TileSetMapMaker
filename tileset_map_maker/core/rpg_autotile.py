@@ -2536,6 +2536,8 @@ def synthesize_from_tileset_context(
         MaterialType,
         TextureOrientation,
         analyze_material_properties,
+        is_cohesive_structured_2x2,
+        synthesize_cohesive_2x2_surface,
         synthesize_fence_structure,
         synthesize_wxh_surface,
     )
@@ -2596,8 +2598,12 @@ def synthesize_from_tileset_context(
             if style == "auto":
                 style = "organic" if properties.border_transparent and properties.orientation == TextureOrientation.AUTO else "flat"
             source = synthesize_from_single_tile(sheet.copy(col * ts, row * th, ts, th), ts, style, tile_height=th, preserve_transparency=True)
-        elif ts == th and ts % 2 == 0 and (w_t, h_t) == (2, 2):
-            source = synthesize_vx_ace_from_2x2(sheet.copy(col * ts, row * th, 2 * ts, 2 * th), ts, rim_balance=rim_balance)
+        elif (w_t, h_t) == (2, 2):
+            patch_2x2 = sheet.copy(col * ts, row * th, 2 * ts, 2 * th)
+            if ts != th or ts % 2 != 0 or is_cohesive_structured_2x2(patch_2x2, ts, th, properties):
+                source = synthesize_cohesive_2x2_surface(patch_2x2, ts, th, analysis=properties)
+            else:
+                source = synthesize_vx_ace_from_2x2(patch_2x2, ts, rim_balance=rim_balance)
         elif ts == th and ts % 2 == 0 and (w_t, h_t) == (3, 3):
             patch = sheet.copy(col * ts, row * th, 3 * ts, 3 * th)
             companion = None
@@ -2695,10 +2701,8 @@ def synthesize_from_tileset_context(
     # 1. Explicit or detected 2x2 block
     if effective_mode == "block_2x2" and (col + 2) * ts <= sheet.width() and (row + 2) * th <= sheet.height():
         patch_2x2 = sheet.copy(col * ts, row * th, 2 * ts, 2 * th)
-        if ts != th:
-            img = synthesize_wxh_surface(
-                sheet, col, row, 2, 2, ts, th, analysis=mat_analysis, orientation=req_ori
-            )
+        if ts != th or is_cohesive_structured_2x2(patch_2x2, ts, th, mat_analysis):
+            img = synthesize_cohesive_2x2_surface(patch_2x2, ts, th, analysis=mat_analysis)
             return img, AutotileFormat.VX_ACE_2X3, f"Blok 2×2 ({ts}×{th})"
         is_tight, _ = _is_closed_2x2_patch(patch_2x2, ts)
         img = synthesize_vx_ace_from_2x2(patch_2x2, ts, rim_balance=rim_balance)

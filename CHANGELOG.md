@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.9] - 2026-12-14
+
+### Fixed — Universal Paths Generator 2×2 Cohesive Directional/Periodic Synthesis
+- **Cohesive 2×2 → 2×3 VX Ace Surface Synthesis (`material_classifier.py`, `rpg_autotile.py`):**
+  - Extended `_axis_pattern()` with approximate RGB SAD periodicity detection (handling hand-drawn pixel art with subtle shading variation) and added universal pixel-based `is_cohesive_structured_2x2()` + `synthesize_cohesive_2x2_surface()` without adding any material categories or extra UI settings.
+  - Directional and periodic 2×2 selections (such as wooden roofs, planks, shingles, bricks, or rectangular `32×48` / `48×48` blocks) now map directly onto the 4×4 VX Ace body with zero half-tile phase shift, zero tri-wave mirroring distortion, zero blurring, and clean interior-aligned inner corners — reproducing the original 2×2 block pixel-for-pixel while tiling smoothly across larger surfaces and holes.
+  - Preserved organic circular 2×2 medallion synthesis (`synthesize_vx_ace_from_2x2`) without regression and added `tests/test_paths_2x2_cohesive_synthesis.py`.
+
 ## [9.6.8] - 2026-12-14
 
 ### Performance — Incremental Dirty-Region Minimap Updates for Undo/Redo & Pixel Editor
