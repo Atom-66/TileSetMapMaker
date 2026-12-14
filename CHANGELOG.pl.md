@@ -4,6 +4,24 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.10.0] - 2026-12-14
+
+### Naprawiono — Kompleksowy audyt ustawień i naprawa niedziałających opcji
+- **Jedno źródło prawdy i migracja (`config_manager.py`, `preferences_dialog.py`, `main_window.py`):**
+  - Ujednolicono preferencje aplikacji w `ConfigManager` (`CONFIG_VERSION = 2`) z deklaratywnym schematem `APP_SETTING_SCHEMA` zapewniającym walidację typów, zakresów i wartości, bezpieczną obsługę uszkodzonych wpisów oraz jednorazową migrację starszych kluczy z `QSettings`.
+  - Naprawiono wcześniej niedziałające lub niepodpięte ustawienia: **Domyślny rozmiar pędzla** (zapis, odczyt i zastosowanie w `BrushSettings` oraz na pasku narzędzi), **Krycie siatki** (odczyt przy starcie i aktualizacja na żywo), **Szachownica przezroczystości** (podpięta do `MapCanvas` i `RenderOptions`), **Siatka i HUD przy starcie** (spójne ładowanie), **Krok obrotu obiektów** i **Przyciąganie obiektów do siatki** (podpięte do `ToolContext`) oraz **Interwał automatycznego zapisu** (stosowany już przy uruchomieniu).
+
+### Dodano — Rozbudowane ustawienia, wyszukiwarka kategorii i bezpieczny reset
+- **Panel kategorii z wyszukiwarką i pełnym paskiem akcji (`preferences_dialog.py`, `localization.py`):**
+  - Uporządkowano Ustawienia w 9 przewijanych kategoriach (*Siatka i płótno*, *Wygląd*, *Narzędzia*, *Import tilesetów*, *Skróty klawiszowe*, *Aktualizacje*, *Ogólne*, *Ścieżki i eksport*, *Przestrzeń robocza i wydajność*) z unikalnymi ikonami, wyszukiwarką działającą we wszystkich kategoriach, przyciskiem **Zastosuj** (bez zamykania), **Przywróć kategorię**, **Przywróć wszystkie...** (z potwierdzeniem, bez usuwania projektów, tilesetów, ścieżek i stempli), przywracaniem pojedynczego i wszystkich skrótów oraz **Eksportem / Importem ustawień (JSON)**.
+- **Nowe, działające preferencje (`main_window.py`, `map_canvas.py`, `render_engine.py`, `history.py`, `export_selected_tiles_dialog.py`, `update_toast.py`):**
+  - **Ogólne i uruchamianie:** zachowanie przy starcie (*Nowa pusta mapa* / *Otwórz ostatni projekt*), domyślny katalog projektów, limit historii ostatnich projektów.
+  - **Mapy i projekty:** domyślna szerokość/wysokość mapy, domyślna liczba warstw, domyślny kolor i przezroczystość tła, domyślne przybliżenie mapy, rotowane kopie zapasowe `.bak` z limitem liczby kopii.
+  - **Tilesety i podgląd:** domyślny katalog importu tilesetów, widoczność siatki i domyślne przybliżenie Podglądu tilesetu (niezależnie od rozmiaru kafelków mapy).
+  - **Narzędzia i edycja:** domyślny rozmiar gumki, widoczność i krycie podglądu pędzla oraz obrysu gumki, konfigurowalne działanie prawego przycisku myszy (*Szybka gumka* / *Kroplomierz* / *Przesuwanie mapy*), tryb kółka myszy (*Przybliżanie* / *Przewijanie*), szybkość zoomowania, limit historii Cofnij/Ponów.
+  - **Ścieżki i eksport:** domyślny tryb/szerokość/siatka generatora Ścieżek, domyślny katalog eksportu, tryb eksportu (*Oddzielne kafelki* / *Jeden obraz*), pomijanie pustych kafelków i prefiks nazw plików.
+  - **Przestrzeń robocza, wydajność i powiadomienia:** zapamiętywanie układu paneli, wskaźnik diagnostyki na pasku stanu, limit pamięci cache kafelków (`MiB`), wstrzymywanie animacji przy nieaktywnym oknie, informacja o aktywnym backendzie (`Rust Core` / `Python Fallback`), przycisk *Przywróć domyślny układ przestrzeni roboczej* oraz przełącznik powiadomień aktualizacji (bez ukrywania błędów).
+
 ## [9.9.0] - 2026-12-14
 
 ### Dodano — Konfigurowalny domyślny rozmiar kafelków mapy

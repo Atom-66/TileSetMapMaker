@@ -575,7 +575,7 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
         dlg.close()
 
         prefs = PreferencesDialog(config_manager=self.config)
-        self.assertEqual(prefs.tab_widget.count(), 6)
+        self.assertEqual(prefs.tab_widget.count(), 9)
         self.assertEqual(prefs.tab_widget.tabText(5), tr("tab.updates"))
         idx = prefs.combo_update_mode.findData(MODE_AUTO_DOWNLOAD_ASK)
         self.assertGreaterEqual(idx, 0)

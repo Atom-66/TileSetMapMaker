@@ -137,6 +137,12 @@ class RenderEngine:
         """Enables or pauses all application animations without deleting definitions."""
         self.animation_scheduler.enabled = bool(enabled)
 
+    def set_tile_cache_limit_mb(self, limit_mb: int) -> None:
+        """Updates the tile pixmap cache memory cap in MiB and evicts excess entries."""
+        clamped = max(32, min(1024, int(limit_mb)))
+        self._tile_cache_limit_bytes = clamped * 1024 * 1024
+        self._evict_tile_cache()
+
     def get_map_dimensions_px(self, project: Project) -> Tuple[int, int]:
         tw = getattr(project, "tile_width", project.tile_size)
         th = getattr(project, "tile_height", project.tile_size)

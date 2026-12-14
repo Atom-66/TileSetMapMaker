@@ -218,7 +218,15 @@ class UpdateToastWidget(QFrame):
         self.btn_row_widget.setVisible(True)
         self._show_toast()
 
+    def _notifications_enabled(self) -> bool:
+        try:
+            return bool(self.update_manager.config_manager.get_app_setting("update_show_notifications", True))
+        except Exception:
+            return True
+
     def _on_download_started(self, release: UpdateRelease, artifact: UpdateArtifact) -> None:
+        if not self._notifications_enabled():
+            return
         self._user_closed_during_download = False
         self._mode_state = "downloading"
         self._set_header_icon("download", green_badge=False)
@@ -245,7 +253,7 @@ class UpdateToastWidget(QFrame):
     def _on_download_progress(
         self, downloaded: int, total: int, speed_bps: float, eta_sec: float
     ) -> None:
-        if self._user_closed_during_download:
+        if self._user_closed_during_download or not self._notifications_enabled():
             return
         rel = self.update_manager.latest_release
         ver = rel.version if rel else ""
@@ -277,7 +285,7 @@ class UpdateToastWidget(QFrame):
             self.reposition()
 
     def _on_state_changed(self, state: str) -> None:
-        if state == "verifying" and not self._user_closed_during_download:
+        if state == "verifying" and not self._user_closed_during_download and self._notifications_enabled():
             rel = self.update_manager.latest_release
             ver = rel.version if rel else ""
             self._mode_state = "verifying"

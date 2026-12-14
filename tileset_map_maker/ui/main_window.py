@@ -103,6 +103,7 @@ class MainWindow(QMainWindow):
         self.diagnostics = DiagnosticService()
         self.config_manager = config_manager or ConfigManager()
         self.localization = init_localization(self.config_manager)
+        self.config_manager.migrate_from_qsettings(self._app_settings)
         self.localization.languageChanged.connect(self._apply_language)
         self.setWindowTitle(tr("app.title"))
         self.resize(1400, 880)
@@ -110,20 +111,7 @@ class MainWindow(QMainWindow):
         # Core systems
         self.asset_manager = AssetManager()
         self.asset_manager.set_import_defaults_provider(self.config_manager)
-        def_tw, def_th = self.config_manager.get_default_map_tile_size()
-        self.project = Project(
-            map_width=30,
-            map_height=20,
-            tile_size=def_tw,
-            tile_width=def_tw,
-            tile_height=def_th,
-        )
-        if self.localization.get_language() == "en":
-            active_m = self.project.get_active_map()
-            if active_m and active_m.name == "Główna Mapa":
-                active_m.name = "Main Map"
-            if active_m and active_m.layers and active_m.layers[0].name == "Warstwa 1":
-                active_m.layers[0].name = "Layer 1"
+        self.project = self._build_default_project()
         self.map_histories: Dict[str, HistoryManager] = {}
         self.history_manager = self.get_map_history(self.project.active_map_id)
         self.set_manager = SetManager()
@@ -142,16 +130,20 @@ class MainWindow(QMainWindow):
         self._init_shortcuts()
         self._connect_events()
         self._restore_settings()
+        self.apply_app_preferences(initial=True)
         self._update_title()
         self._update_status_bar()
         self._apply_language(self.localization.get_language())
         if (
             "unittest" not in sys.modules
             and "--smoke-test" not in sys.argv
-            and not shortcut_settings.value("onboarding_completed", False, type=bool)
         ):
-            from PyQt6.QtCore import QTimer
-            QTimer.singleShot(250, self.show_onboarding)
+            if self.config_manager.get_app_setting("startup_behavior", "new_map") == "restore_last":
+                last_path = self.config_manager.get_last_project_path()
+                if last_path and os.path.isfile(last_path):
+                    QTimer.singleShot(150, lambda p=last_path: self.open_project(p))
+            if not shortcut_settings.value("onboarding_completed", False, type=bool):
+                QTimer.singleShot(250, self.show_onboarding)
 
     def _init_ui(self) -> None:
         central_container = QWidget()
@@ -168,9 +160,7 @@ class MainWindow(QMainWindow):
             asset_manager=self.asset_manager,
             history_manager=self.history_manager,
         )
-        self.canvas.show_hud = QSettings("TileSetMapMaker", "TileSetMapMaker").value(
-            "show_hud", False, type=bool
-        )
+        self.canvas.show_hud = bool(self.config_manager.get_app_setting("show_hud", False))
         self.canvas.tool_context.autotile_engine = self.autotile_engine
         self.canvas.tool_context.stamp_manager = self.stamp_manager
         self.canvas.tool_context.set_manager = self.set_manager
@@ -1534,8 +1524,116 @@ class MainWindow(QMainWindow):
 
     def get_map_history(self, map_id: str) -> HistoryManager:
         if map_id not in self.map_histories:
-            self.map_histories[map_id] = HistoryManager()
+            limit = int(self.config_manager.get_app_setting("undo_history_limit", 100))
+            self.map_histories[map_id] = HistoryManager(max_history=limit)
         return self.map_histories[map_id]
+
+    def _build_default_project(self, name: Optional[str] = None) -> Project:
+        """Creates a new Project initialized from all persisted map/project defaults."""
+        def_tw, def_th = self.config_manager.get_default_map_tile_size()
+        def_w = int(self.config_manager.get_app_setting("default_map_width", 30))
+        def_h = int(self.config_manager.get_app_setting("default_map_height", 20))
+        def_bg = str(self.config_manager.get_app_setting("default_map_bg_color", "#22242a"))
+        def_trans = bool(self.config_manager.get_app_setting("default_map_bg_transparent", False))
+        def_layers = int(self.config_manager.get_app_setting("default_layer_count", 1))
+        proj = Project(
+            name=name or tr("dialog.project.new_name"),
+            map_width=def_w,
+            map_height=def_h,
+            tile_size=def_tw,
+            tile_width=def_tw,
+            tile_height=def_th,
+            background_color=def_bg,
+            is_bg_transparent=def_trans,
+        )
+        active_m = proj.get_active_map()
+        is_en = self.localization.get_language() == "en"
+        if is_en and active_m:
+            if active_m.name == "Główna Mapa":
+                active_m.name = "Main Map"
+            if active_m.layers and active_m.layers[0].name == "Warstwa 1":
+                active_m.layers[0].name = "Layer 1"
+        if active_m and def_layers > 1:
+            base_prefix = "Layer" if is_en else "Warstwa"
+            for idx in range(2, def_layers + 1):
+                active_m.add_layer(f"{base_prefix} {idx}")
+            active_m.active_layer_id = active_m.layers[0].id
+            active_m.is_modified = False
+        proj.is_modified = False
+        return proj
+
+    def apply_app_preferences(self, initial: bool = False) -> None:
+        """Applies all ConfigManager user preferences live to every app subsystem."""
+        cfg = self.config_manager
+
+        # Canvas & Grid
+        show_grid = bool(cfg.get_app_setting("show_grid", True))
+        show_hud = bool(cfg.get_app_setting("show_hud", False))
+        show_checkerboard = bool(cfg.get_app_setting("checkerboard", True))
+        grid_op = int(cfg.get_app_setting("grid_opacity", 35))
+        self.canvas.show_grid = show_grid
+        self.canvas.show_hud = show_hud
+        self.canvas.show_checkerboard = show_checkerboard
+        self.canvas.grid_color = QColor(255, 255, 255, int(grid_op * 255 / 100))
+        if hasattr(self, "act_grid") and self.act_grid is not None:
+            self.act_grid.setChecked(show_grid)
+        if hasattr(self, "act_hud") and self.act_hud is not None:
+            self.act_hud.setChecked(show_hud)
+
+        if initial:
+            def_zoom_pct = int(cfg.get_app_setting("default_canvas_zoom", 100))
+            self.canvas.set_zoom(max(0.25, min(4.0, def_zoom_pct / 100.0)))
+
+        # Autosave
+        autosave_min = int(cfg.get_app_setting("autosave_interval", 3))
+        self.autosave_manager.set_interval(autosave_min)
+
+        # Tools & Editing
+        brush_sz = int(cfg.get_app_setting("brush_size", 1))
+        eraser_sz = int(cfg.get_app_setting("eraser_size", 1))
+        self.canvas.tool_context.brush_settings.brush_size = brush_sz
+        if hasattr(self.canvas.tool_context.brush_settings, "eraser_size"):
+            self.canvas.tool_context.brush_settings.eraser_size = eraser_sz
+        if hasattr(self, "spin_brush_size") and self.spin_brush_size is not None:
+            self.spin_brush_size.blockSignals(True)
+            self.spin_brush_size.setValue(brush_sz)
+            self.spin_brush_size.blockSignals(False)
+
+        self.canvas.show_brush_preview = bool(cfg.get_app_setting("show_brush_preview", True))
+        self.canvas.show_eraser_preview = bool(cfg.get_app_setting("show_eraser_preview", True))
+        self.canvas.brush_preview_opacity = max(0.15, min(1.0, int(cfg.get_app_setting("brush_preview_opacity", 60)) / 100.0))
+        self.canvas.right_click_action = str(cfg.get_app_setting("right_click_action", "erase"))
+        self.canvas.mouse_wheel_mode = str(cfg.get_app_setting("mouse_wheel_mode", "zoom"))
+        self.canvas.zoom_speed = int(cfg.get_app_setting("zoom_speed", 15))
+        self.canvas.tool_context.rotation_step = int(cfg.get_app_setting("rotation_step", 90))
+        self.canvas.tool_context.snap_to_grid = bool(cfg.get_app_setting("snap_default", False))
+
+        # Undo/Redo history cap across all open map histories
+        undo_limit = int(cfg.get_app_setting("undo_history_limit", 100))
+        for hist in self.map_histories.values():
+            hist.set_max_history(undo_limit)
+
+        # Tileset Preview
+        if hasattr(self, "tileset_palette") and self.tileset_palette is not None:
+            ts_grid = bool(cfg.get_app_setting("tileset_preview_show_grid", True))
+            if hasattr(self.tileset_palette, "canvas") and hasattr(self.tileset_palette.canvas, "show_grid"):
+                self.tileset_palette.canvas.show_grid = ts_grid
+                if initial:
+                    ts_zoom = int(cfg.get_app_setting("tileset_preview_default_zoom", 100))
+                    if hasattr(self.tileset_palette.canvas, "zoom"):
+                        self.tileset_palette.canvas.zoom = max(0.5, min(4.0, ts_zoom / 100.0))
+                self.tileset_palette.canvas.update()
+
+        # Performance & Diagnostics
+        cache_mb = int(cfg.get_app_setting("tile_cache_limit_mb", 128))
+        self.render_engine.set_tile_cache_limit_mb(cache_mb)
+        show_diag = bool(cfg.get_app_setting("show_diagnostics_status", False))
+        if hasattr(self, "lbl_status_perf") and self.lbl_status_perf is not None:
+            self.lbl_status_perf.setVisible(show_diag)
+        if hasattr(self, "act_show_diagnostics") and self.act_show_diagnostics is not None:
+            self.act_show_diagnostics.setChecked(show_diag)
+
+        self.canvas.update()
 
     def _set_active_history_manager(self, history_mgr: HistoryManager) -> None:
         if hasattr(self, "history_manager") and self.history_manager:
@@ -1739,10 +1837,13 @@ class MainWindow(QMainWindow):
 
     def _on_new_map_requested(self) -> None:
         def_tw, def_th = self.config_manager.get_default_map_tile_size()
+        def_w = int(self.config_manager.get_app_setting("default_map_width", 30))
+        def_h = int(self.config_manager.get_app_setting("default_map_height", 20))
+        def_layers = int(self.config_manager.get_app_setting("default_layer_count", 1))
         dialog = NewMapDialog(
             default_name=tr("map.default_name", index=len(self.project.maps) + 1),
-            default_width=30,
-            default_height=20,
+            default_width=def_w,
+            default_height=def_h,
             default_tile_width=def_tw,
             default_tile_height=def_th,
             parent=self,
@@ -1758,6 +1859,11 @@ class MainWindow(QMainWindow):
                     tile_width=tw,
                     tile_height=th,
                 )
+                if def_layers > 1:
+                    base_prefix = "Layer" if self.localization.get_language() == "en" else "Warstwa"
+                    for idx in range(2, def_layers + 1):
+                        new_m.add_layer(f"{base_prefix} {idx}")
+                    new_m.active_layer_id = new_m.layers[0].id
                 self._on_map_switched(new_m.id)
 
     def _on_map_closed(self, map_id: str) -> None:
@@ -2223,19 +2329,13 @@ class MainWindow(QMainWindow):
     def new_project(self) -> None:
         if not self._confirm_unsaved_changes():
             return
-        def_tw, def_th = self.config_manager.get_default_map_tile_size()
-        self.project = Project(
-            name=tr("dialog.project.new_name"),
-            map_width=30,
-            map_height=20,
-            tile_size=def_tw,
-            tile_width=def_tw,
-            tile_height=def_th,
-        )
+        self.project = self._build_default_project(name=tr("dialog.project.new_name"))
         self.map_histories.clear()
         self._set_active_history_manager(self.get_map_history(self.project.active_map_id))
         self.autosave_manager.set_project(self.project)
         self.canvas.set_project(self.project)
+        def_zoom_pct = int(self.config_manager.get_app_setting("default_canvas_zoom", 100))
+        self.canvas.set_zoom(max(0.25, min(4.0, def_zoom_pct / 100.0)))
         self.stamp_manager.bind_project(self.project)
         self.layer_panel.set_project(self.project)
         self.map_tab_bar.set_project(self.project)
@@ -2252,10 +2352,14 @@ class MainWindow(QMainWindow):
         if not path and not self._confirm_unsaved_changes():
             return
         if not path:
+            start_dir = (
+                self.config_manager.get_last_project_path()
+                or str(self.config_manager.get_app_setting("default_projects_dir", "") or "")
+            )
             path, _ = QFileDialog.getOpenFileName(
                 self,
                 tr("dialog.project.open_title"),
-                self.config_manager.get_last_project_path(),
+                start_dir,
                 tr("dialog.project.open_filter"),
             )
         if not path:
@@ -2485,15 +2589,26 @@ class MainWindow(QMainWindow):
                     return
 
         if not self.project.file_path:
+            default_dir = str(self.config_manager.get_app_setting("default_projects_dir", "") or "")
+            default_name = f"{self.project.name.replace(' ', '_')}.tmmap"
+            initial_path = os.path.join(default_dir, default_name) if default_dir and os.path.isdir(default_dir) else default_name
             path, _ = QFileDialog.getSaveFileName(
                 self,
                 tr("dialog.project.save_title"),
-                f"{self.project.name.replace(' ', '_')}.tmmap",
+                initial_path,
                 tr("dialog.project.file_filter").split(";;")[0],
             )
             if not path:
                 return
             self.project.file_path = path
+
+        # Optional rotating project backups before overwriting existing .tmmap
+        if (
+            self.project.file_path
+            and os.path.isfile(self.project.file_path)
+            and bool(self.config_manager.get_app_setting("project_backup_enabled", False))
+        ):
+            self._create_project_backup(self.project.file_path)
 
         ok = ProjectIO.save_project(
             self.project,
@@ -2504,7 +2619,7 @@ class MainWindow(QMainWindow):
         )
         if ok:
             self.autosave_manager.cleanup_autosave(self.project.file_path)
-            self.config_manager.set_last_project_path(self.project.file_path)
+            self.config_manager.add_recent_project(self.project.file_path)
             self._update_title()
             self.statusBar().showMessage(tr("dialog.project.saved"), 3000)
             self.notification_banner.show_message(
@@ -2656,24 +2771,38 @@ class MainWindow(QMainWindow):
         dlg = ShortcutsDialog(self)
         dlg.exec()
 
+    def _create_project_backup(self, project_path: str) -> None:
+        """Creates a rotating .bak copy of project_path up to project_backup_max_count."""
+        import shutil
+        max_backups = max(1, int(self.config_manager.get_app_setting("project_backup_max_count", 5)))
+        try:
+            for idx in range(max_backups - 1, 0, -1):
+                src = f"{project_path}.bak.{idx}"
+                dst = f"{project_path}.bak.{idx + 1}"
+                if os.path.exists(src):
+                    os.replace(src, dst)
+            shutil.copy2(project_path, f"{project_path}.bak.1")
+        except OSError as exc:
+            self.diagnostics.logger.warning("Failed to create project backup: %s", exc)
+
     def open_preferences_dialog(self) -> None:
-        dlg = PreferencesDialog(self)
+        dlg = PreferencesDialog(self, config_manager=self.config_manager, update_manager=getattr(self, "update_manager", None))
+        if hasattr(dlg, "preferences_applied"):
+            dlg.preferences_applied.connect(self._on_preferences_applied)
+        if hasattr(dlg, "restore_layout_requested"):
+            dlg.restore_layout_requested.connect(self._reset_dock_layout)
         if dlg.exec():
-            settings = dlg.settings
-            saved = settings.value("keyboard_shortcuts", {}, type=dict)
+            self._on_preferences_applied(dlg)
+
+    def _on_preferences_applied(self, dlg: Optional[PreferencesDialog] = None) -> None:
+        if dlg is not None:
+            saved = dlg.settings.value("keyboard_shortcuts", {}, type=dict)
             if isinstance(saved, dict):
-                self.shortcut_manager.set_shortcuts(saved)
-            show_hud = settings.value("show_hud", True, type=bool)
-            show_grid = settings.value("show_grid", True, type=bool)
-            op = settings.value("grid_opacity", 35, type=int)
-            self.canvas.show_hud = show_hud
-            self.canvas.show_grid = show_grid
-            self.canvas.grid_color = QColor(255, 255, 255, int(op * 255 / 100))
-            as_idx = settings.value("autosave_interval_idx", 1, type=int)
-            intervals = [1, 3, 5, 10, 0]
-            if as_idx < len(intervals):
-                self.autosave_manager.set_interval(intervals[as_idx])
-            self.canvas.update()
+                try:
+                    self.shortcut_manager.set_shortcuts(saved)
+                except ValueError:
+                    pass
+        self.apply_app_preferences(initial=False)
 
     def open_command_search(self) -> None:
         """Live-filtering Command Palette (Ctrl+K) reusing all registered QActions."""
@@ -3219,6 +3348,10 @@ class MainWindow(QMainWindow):
             self.menu_delete_layout.addAction(act_del)
 
     def _restore_settings(self) -> None:
+        if not bool(self.config_manager.get_app_setting("remember_workspace_layout", True)):
+            self._reset_dock_layout()
+            QTimer.singleShot(0, self._snap_tool_dock_compact_size)
+            return
         settings = self._app_settings
         geom = settings.value("geometry")
         if geom:
@@ -3452,6 +3585,13 @@ class MainWindow(QMainWindow):
             self._update_quick_restore_style()
         self._polish_dock_tab_bars()
 
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        from PyQt6.QtCore import QEvent
+        if event.type() == QEvent.Type.ActivationChange:
+            if bool(self.config_manager.get_app_setting("pause_animations_when_inactive", True)):
+                self.render_engine.set_animation_preview_enabled(self.isActiveWindow())
+
     def closeEvent(self, event) -> None:
         if self.project.is_modified and self.isVisible():
             answer = QMessageBox.question(
@@ -3474,18 +3614,20 @@ class MainWindow(QMainWindow):
                     event.ignore()
                     return
         self.drag_safety.cancel_all("window closing")
-        settings = self._app_settings
-        geom = self.saveGeometry()
-        state = self.saveState(LAYOUT_VERSION)
-        settings.setValue("geometry", geom)
-        settings.setValue("windowState", state)
-        settings.setValue("windowStateVersion", LAYOUT_VERSION)
-        if hasattr(self, "dock_manager"):
-            settings.setValue("main_window_metadata", self.dock_manager.export_main_window_metadata())
-            settings.setValue("dock_floating_metadata", self.dock_manager.export_metadata())
-            settings.setValue("last_shutdown_workspace_snapshot", self.dock_manager.build_shutdown_snapshot())
+        if bool(self.config_manager.get_app_setting("remember_workspace_layout", True)):
+            settings = self._app_settings
+            geom = self.saveGeometry()
+            state = self.saveState(LAYOUT_VERSION)
+            settings.setValue("geometry", geom)
+            settings.setValue("windowState", state)
+            settings.setValue("windowStateVersion", LAYOUT_VERSION)
+            if hasattr(self, "dock_manager"):
+                settings.setValue("main_window_metadata", self.dock_manager.export_main_window_metadata())
+                settings.setValue("dock_floating_metadata", self.dock_manager.export_metadata())
+                settings.setValue("last_shutdown_workspace_snapshot", self.dock_manager.build_shutdown_snapshot())
+            if hasattr(self, "tileset_palette"):
+                self.tileset_palette.save_splitter_state()
         if hasattr(self, "tileset_palette"):
-            self.tileset_palette.save_splitter_state()
             self.tileset_palette._auto_save_library()
 
         # Save autotile rules to ConfigManager

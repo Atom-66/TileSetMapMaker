@@ -95,8 +95,16 @@ class MapCanvas(QWidget):
         # Canvas options
         self.show_grid = True
         self.grid_color = QColor(255, 255, 255, 35)
-        self.show_hud = True
+        self.show_hud = False
         self.show_perf_hud = False
+        self.show_checkerboard = True
+        self.show_brush_preview = True
+        self.show_eraser_preview = True
+        self.brush_preview_opacity: float = 0.60
+        self.right_click_action: str = "erase"
+        self.mouse_wheel_mode: str = "zoom"
+        self.zoom_speed: int = 15
+        self._is_right_panning = False
         self.cursor_tile_col: int = 0
         self.cursor_tile_row: int = 0
         self.cursor_px_x: float = 0.0
@@ -378,11 +386,13 @@ class MapCanvas(QWidget):
             round(self.zoom, 6),
             theme_index,
             self.show_grid,
+            self.show_checkerboard,
             grid_color.rgba() if self.show_grid else 0,
             proj.active_map_id,
             proj.map_width,
             proj.map_height,
-            proj.tile_size,
+            proj.tile_width,
+            proj.tile_height,
             proj.background_color,
             proj.is_bg_transparent,
             proj.isolated_layer_id,
@@ -427,7 +437,7 @@ class MapCanvas(QWidget):
         selection_tool = (
             self._selection_tool() if isinstance(effective_tool, (SelectTool, WandTool)) else None
         )
-        if effective_tool and self.underMouse() and not self.is_right_erasing:
+        if effective_tool and self.underMouse() and not self.is_right_erasing and self.show_brush_preview:
             previews = effective_tool.get_preview_items(self.tool_context)
 
         sel_rect = selection_tool.selection_rect if selection_tool else getattr(effective_tool, "selection_rect", None)
@@ -452,6 +462,7 @@ class MapCanvas(QWidget):
             selection_region=sel_region,
             selected_object_ids=self.tool_context.selected_object_ids,
             preview_items=previews,
+            preview_opacity=self.brush_preview_opacity,
             render_checkerboard=False,
         )
 
@@ -478,7 +489,7 @@ class MapCanvas(QWidget):
                     grid_color=grid_qcolor,
                     show_selection=False,
                     preview_items=[],
-                    render_checkerboard=True,
+                    render_checkerboard=self.show_checkerboard,
                 )
                 if (
                     self._viewport_cache is not None
@@ -573,7 +584,8 @@ class MapCanvas(QWidget):
                 selection_region=sel_region,
                 selected_object_ids=self.tool_context.selected_object_ids,
                 preview_items=previews,
-                render_checkerboard=True,
+                preview_opacity=self.brush_preview_opacity,
+                render_checkerboard=self.show_checkerboard,
             )
             self.render_engine.render(painter, self.project, full_options, clip_rect=clip_rect)
             self._has_visible_animation = self.render_engine.rendered_animation
@@ -602,7 +614,7 @@ class MapCanvas(QWidget):
             painter.drawRect(rect_px)
 
         # Draw dynamic eraser footprint preview (exact match with EraserTool._erase_at)
-        if isinstance(effective_tool, EraserTool) and self.underMouse():
+        if isinstance(effective_tool, EraserTool) and self.underMouse() and self.show_eraser_preview:
             self.tool_context.active_layer = self.project.get_active_layer()
             eraser_cells = effective_tool.get_footprint_cells(
                 self.tool_context.cursor_col,
@@ -739,11 +751,33 @@ class MapCanvas(QWidget):
         return color
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        delta = event.angleDelta().y()
-        if delta == 0:
+        delta_y = event.angleDelta().y()
+        delta_x = event.angleDelta().x()
+        if delta_y == 0 and delta_x == 0:
             return
 
-        factor = 1.15 if delta > 0 else (1.0 / 1.15)
+        modifiers = event.modifiers()
+        wants_scroll = (
+            self.mouse_wheel_mode == "scroll"
+            and not (modifiers & Qt.KeyboardModifier.ControlModifier)
+        )
+        if wants_scroll:
+            step = 48.0
+            if modifiers & Qt.KeyboardModifier.ShiftModifier:
+                dx = (delta_y / 120.0) * step
+                dy = 0.0
+            else:
+                dx = (delta_x / 120.0) * step
+                dy = (delta_y / 120.0) * step
+            self.pan_offset += QPointF(dx, dy)
+            self.viewport_changed.emit()
+            self.update()
+            event.accept()
+            return
+
+        delta = delta_y if delta_y != 0 else delta_x
+        step_factor = 1.0 + max(5, min(50, int(self.zoom_speed))) / 100.0
+        factor = step_factor if delta > 0 else (1.0 / step_factor)
         old_zoom = self.zoom
         new_zoom = max(0.1, min(self.zoom * factor, 32.0))
         if new_zoom == old_zoom:
@@ -797,12 +831,24 @@ class MapCanvas(QWidget):
         self.tool_context.cursor_pixel_x = world.x() - (layer.offset_x if layer else 0)
         self.tool_context.cursor_pixel_y = world.y() - (layer.offset_y if layer else 0)
 
-        # Right Click: Temporarily activate Eraser!
+        # Right Click: Configurable action (erase / eyedropper / pan)
         if event.button() == Qt.MouseButton.RightButton:
             if isinstance(self.active_tool, (SelectTool, WandTool)):
                 selection = self._selection_tool()
                 if selection and selection._region().contains(QPoint(col, row)):
                     self._selection_context_menu(event.globalPosition().toPoint())
+                event.accept()
+                return
+            if self.right_click_action == "pan":
+                self.is_panning = True
+                self._is_right_panning = True
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                event.accept()
+                return
+            if self.right_click_action == "eyedropper":
+                from ..core.tools import EyedropperTool
+                eyedropper = EyedropperTool()
+                eyedropper.on_press(tool_col, tool_row, self.tool_context)
                 event.accept()
                 return
             if not layer or layer.locked or not self.project.get_effective_visible(layer):
@@ -953,8 +999,9 @@ class MapCanvas(QWidget):
         self.tool_context.cursor_pixel_x = world.x() - (layer.offset_x if layer else 0)
         self.tool_context.cursor_pixel_y = world.y() - (layer.offset_y if layer else 0)
 
-        if event.button() in [Qt.MouseButton.MiddleButton, Qt.MouseButton.LeftButton] and self.is_panning:
+        if event.button() in [Qt.MouseButton.MiddleButton, Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton] and self.is_panning:
             self.is_panning = False
+            self._is_right_panning = False
             self.setCursor(Qt.CursorShape.OpenHandCursor if self.space_pressed else Qt.CursorShape.ArrowCursor)
             event.accept()
             return

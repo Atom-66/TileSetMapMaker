@@ -340,6 +340,13 @@ class HistoryManager(QObject):
         self.undo_stack: List[Command] = []
         self.redo_stack: List[Command] = []
 
+    def set_max_history(self, limit: int) -> None:
+        """Updates the maximum number of undo steps retained."""
+        self.max_history = max(10, min(500, int(limit)))
+        if len(self.undo_stack) > self.max_history:
+            del self.undo_stack[: len(self.undo_stack) - self.max_history]
+            self._notify()
+
     def push(self, command: Command) -> None:
         """Pushes and executes a command (or if already executed, registers it)."""
         self.undo_stack.append(command)

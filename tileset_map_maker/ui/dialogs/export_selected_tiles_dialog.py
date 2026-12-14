@@ -418,12 +418,26 @@ class ExportSelectedTilesDialog(QDialog):
         root.addLayout(btn_row)
 
     def _restore_last_export_mode(self) -> None:
+        from ...core.config_manager import ConfigManager
+        cfg = ConfigManager()
+        default_mode = str(cfg.get_app_setting("export_default_mode", "individual") or "individual")
+        fallback_mode = EXPORT_MODE_SINGLE_IMAGE if default_mode == "single" else EXPORT_MODE_INDIVIDUAL
         settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
-        saved = str(settings.value(self._SETTINGS_MODE_KEY, EXPORT_MODE_INDIVIDUAL) or EXPORT_MODE_INDIVIDUAL)
+        saved = str(settings.value(self._SETTINGS_MODE_KEY, fallback_mode) or fallback_mode)
         if saved == EXPORT_MODE_SINGLE_IMAGE:
             self.radio_single_image.setChecked(True)
         else:
             self.radio_individual.setChecked(True)
+        if hasattr(self, "chk_skip_empty"):
+            self.chk_skip_empty.setChecked(bool(cfg.get_app_setting("export_skip_empty_tiles", True)))
+        if hasattr(self, "edit_prefix"):
+            pref = str(cfg.get_app_setting("export_default_prefix", "tile") or "tile").strip()
+            if pref:
+                self.edit_prefix.setText(pref)
+        if hasattr(self, "edit_output_dir") and not self.edit_output_dir.text().strip():
+            def_dir = str(cfg.get_app_setting("export_default_dir", "") or "").strip()
+            if def_dir:
+                self.edit_output_dir.setText(def_dir)
 
     def _save_export_mode(self) -> None:
         mode = EXPORT_MODE_SINGLE_IMAGE if self._is_single_image_mode() else EXPORT_MODE_INDIVIDUAL

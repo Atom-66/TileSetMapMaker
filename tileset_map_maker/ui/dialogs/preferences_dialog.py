@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Atom-66
 import sys
 from typing import Optional, Dict
-from PyQt6.QtCore import Qt, QSettings, QSize
-from PyQt6.QtGui import QIcon
+from PyQt6.QtCore import Qt, QSettings, QSize, pyqtSignal
+from PyQt6.QtGui import QColor, QIcon
 from PyQt6.QtWidgets import (
     QDialog,
     QTabWidget,
@@ -110,40 +110,59 @@ class _ThemeGalleryListWidget(QListWidget):
 
 class PreferencesDialog(QDialog):
     """
-    Central application preferences dialog (TASK-1301).
-    Tabs: Appearance, Canvas & Grid, Tools, Keyboard Shortcuts.
-    Persists configuration in QSettings.
+    Central application preferences dialog.
+    Organized into searchable categories backed by ConfigManager as the single source of truth.
     """
 
-    def __init__(self, parent: Optional[QWidget] = None, config_manager: Optional[ConfigManager] = None):
+    preferences_applied = pyqtSignal(object)
+    restore_layout_requested = pyqtSignal()
+
+    _TAB_CATEGORIES = (
+        ("maps_projects", "grid", "tab.canvas"),
+        ("appearance", "palette", "tab.appearance"),
+        ("tools", "brush", "tab.tools"),
+        ("tilesets", "download", "tab.import"),
+        ("shortcuts", "shortcuts", "tab.shortcuts"),
+        ("updates", "update", "tab.updates"),
+        ("general", "settings", "tab.general"),
+        ("paths_export", "export", "tab.paths_export"),
+        ("workspace_perf", "layout", "tab.workspace_perf"),
+    )
+
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        config_manager: Optional[ConfigManager] = None,
+        update_manager=None,
+    ):
         super().__init__(parent)
         self.setWindowTitle(tr("settings.title"))
         from ..dock_manager import configure_resizable_dialog
         configure_resizable_dialog(self)
-        default_h = 680
+        default_h = 700
         screen = QApplication.primaryScreen()
         if screen is not None:
             avail_h = screen.availableGeometry().height()
             if avail_h > 0:
-                default_h = max(560, min(680, avail_h - 60))
-        self.resize(680, default_h)
+                default_h = max(580, min(720, avail_h - 60))
+        self.resize(840, default_h)
         self.settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
         self.config_manager = config_manager or getattr(parent, "config_manager", None) or ConfigManager()
-        self.update_manager = getattr(parent, "update_manager", None)
+        self.update_manager = update_manager if update_manager is not None else getattr(parent, "update_manager", None)
         self.theme_manager = get_theme_manager()
         self._initial_appearance_state = self.theme_manager.snapshot_state()
+        self._default_map_bg_color = "#22242a"
         self._init_ui()
         self._load_preferences()
         get_localization().languageChanged.connect(self._apply_language)
 
     def _apply_language(self, language: str) -> None:
         self.setWindowTitle(tr("settings.title"))
-        self.tab_widget.setTabText(0, tr("tab.canvas"))
-        self.tab_widget.setTabText(1, tr("tab.appearance"))
-        self.tab_widget.setTabText(2, tr("tab.tools"))
-        self.tab_widget.setTabText(3, tr("tab.import"))
-        self.tab_widget.setTabText(4, tr("tab.shortcuts"))
-        self.tab_widget.setTabText(5, tr("tab.updates"))
+        for idx, (_cat, _icon, label_key) in enumerate(self._TAB_CATEGORIES):
+            if idx < self.tab_widget.count():
+                self.tab_widget.setTabText(idx, tr(label_key))
+            if hasattr(self, "category_list") and idx < self.category_list.count():
+                self.category_list.item(idx).setText(tr(label_key))
         self.combo_language.blockSignals(True)
         self.combo_language.setItemText(0, tr("language.english"))
         self.combo_language.setItemText(1, tr("language.polish"))
@@ -160,15 +179,16 @@ class PreferencesDialog(QDialog):
                 item.setText(tr(f"dialog.shortcuts.{action_key}"))
 
     def _retranslate_controls(self) -> None:
-        self.combo_tile_size.setItemText(0, "16x16")
+        self.combo_tile_size.setItemText(0, "16×16")
         self.lbl_grid_op.setText(f"{self.slider_grid_opacity.value()}%")
         self.setWindowTitle(tr("settings.title"))
-        self.tab_widget.setTabText(0, tr("tab.canvas"))
-        self.tab_widget.setTabText(1, tr("tab.appearance"))
-        self.tab_widget.setTabText(2, tr("tab.tools"))
-        self.tab_widget.setTabText(3, tr("tab.import"))
-        self.tab_widget.setTabText(4, tr("tab.shortcuts"))
-        self.tab_widget.setTabText(5, tr("tab.updates"))
+        for idx, (_cat, _icon, label_key) in enumerate(self._TAB_CATEGORIES):
+            if idx < self.tab_widget.count():
+                self.tab_widget.setTabText(idx, tr(label_key))
+            if hasattr(self, "category_list") and idx < self.category_list.count():
+                self.category_list.item(idx).setText(tr(label_key))
+        if hasattr(self, "edit_settings_search"):
+            self.edit_settings_search.setPlaceholderText(tr("settings.search_placeholder"))
         self.chk_show_grid.setText(tr("settings.show_grid"))
         self.chk_show_hud.setText(tr("settings.show_hud"))
         self.chk_checkerboard.setText(tr("settings.checkerboard"))
@@ -201,21 +221,71 @@ class PreferencesDialog(QDialog):
         self.combo_autosave.setItemText(4, tr("autosave.off"))
         self._retranslate_updates_tab()
 
+    def _wrap_scroll(self, inner: QWidget) -> QWidget:
+        wrapper = QWidget()
+        v = QVBoxLayout(wrapper)
+        v.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(wrapper)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidget(inner)
+        v.addWidget(scroll)
+        return wrapper
+
+    def _browse_dir_into(self, line_edit: QLineEdit) -> None:
+        current = line_edit.text().strip()
+        chosen = QFileDialog.getExistingDirectory(self, tr("settings.browse"), current)
+        if chosen:
+            line_edit.setText(chosen)
+
+    def _choose_default_map_bg(self) -> None:
+        color = QColorDialog.getColor(QColor(self._default_map_bg_color), self, tr("dialog.map.choose_bg"))
+        if color.isValid():
+            self._default_map_bg_color = color.name().lower()
+            self._sync_default_map_bg_btn()
+
+    def _sync_default_map_bg_btn(self) -> None:
+        if hasattr(self, "btn_default_map_bg"):
+            self.btn_default_map_bg.setText(f" {self._default_map_bg_color}")
+            self.btn_default_map_bg.setStyleSheet(
+                f"background-color: {self._default_map_bg_color}; color: #ffffff; padding: 3px 10px; border-radius: 4px;"
+            )
+
     def _init_ui(self) -> None:
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(12, 12, 12, 12)
         main_layout.setSpacing(10)
 
-        self.tab_widget = QTabWidget(self)
+        # Top cross-category search bar
+        self.edit_settings_search = QLineEdit(self)
+        self.edit_settings_search.setPlaceholderText(tr("settings.search_placeholder"))
+        self.edit_settings_search.setClearButtonEnabled(True)
+        self.edit_settings_search.textChanged.connect(self._filter_settings_search)
+        main_layout.addWidget(self.edit_settings_search)
 
-        # Tab 1: Siatka i Płótno
-        self.tab_canvas = QWidget()
-        c_layout = QFormLayout(self.tab_canvas)
+        body_layout = QHBoxLayout()
+        body_layout.setSpacing(10)
+
+        # Left category sidebar
+        self.category_list = QListWidget(self)
+        self.category_list.setFixedWidth(205)
+        self.category_list.setIconSize(QSize(16, 16))
+        self.category_list.setSpacing(2)
+        body_layout.addWidget(self.category_list)
+
+        self.tab_widget = QTabWidget(self)
+        self.tab_widget.tabBar().setVisible(False)
+        body_layout.addWidget(self.tab_widget, 1)
+        main_layout.addLayout(body_layout, 1)
+
+        # Tab 0: Canvas & Grid (Maps & Projects)
+        canvas_inner = QWidget()
+        c_layout = QFormLayout(canvas_inner)
         c_layout.setContentsMargins(12, 12, 12, 12)
         c_layout.setSpacing(10)
 
         self.lbl_default_map_tile_size = QLabel(tr("settings.default_map_tile_size"))
-        tile_size_container = QWidget(self.tab_canvas)
+        tile_size_container = QWidget(canvas_inner)
         tile_size_v = QVBoxLayout(tile_size_container)
         tile_size_v.setContentsMargins(0, 0, 0, 0)
         tile_size_v.setSpacing(6)
@@ -249,8 +319,40 @@ class PreferencesDialog(QDialog):
         custom_ts_row.addStretch()
         self.custom_tile_size_widget.setVisible(False)
         tile_size_v.addWidget(self.custom_tile_size_widget)
-
         c_layout.addRow(self.lbl_default_map_tile_size, tile_size_container)
+
+        self.spin_default_map_width = QSpinBox(canvas_inner)
+        self.spin_default_map_width.setRange(1, 4096)
+        self.spin_default_map_width.setValue(30)
+        c_layout.addRow(tr("settings.default_map_width"), self.spin_default_map_width)
+
+        self.spin_default_map_height = QSpinBox(canvas_inner)
+        self.spin_default_map_height.setRange(1, 4096)
+        self.spin_default_map_height.setValue(20)
+        c_layout.addRow(tr("settings.default_map_height"), self.spin_default_map_height)
+
+        self.spin_default_layer_count = QSpinBox(canvas_inner)
+        self.spin_default_layer_count.setRange(1, 10)
+        self.spin_default_layer_count.setValue(1)
+        c_layout.addRow(tr("settings.default_layer_count"), self.spin_default_layer_count)
+
+        self.btn_default_map_bg = QPushButton(canvas_inner)
+        self.btn_default_map_bg.setIcon(IconFactory.get_icon("palette", 14))
+        self.btn_default_map_bg.clicked.connect(self._choose_default_map_bg)
+        self._sync_default_map_bg_btn()
+        c_layout.addRow(tr("settings.default_map_bg"), self.btn_default_map_bg)
+
+        self.chk_default_map_bg_transparent = SwitchToggle(
+            tr("settings.default_map_bg_transparent"), checked=False
+        )
+        c_layout.addRow(self.chk_default_map_bg_transparent)
+
+        self.spin_default_canvas_zoom = QSpinBox(canvas_inner)
+        self.spin_default_canvas_zoom.setRange(25, 400)
+        self.spin_default_canvas_zoom.setSingleStep(25)
+        self.spin_default_canvas_zoom.setSuffix("%")
+        self.spin_default_canvas_zoom.setValue(100)
+        c_layout.addRow(tr("settings.default_canvas_zoom"), self.spin_default_canvas_zoom)
 
         self.slider_grid_opacity = QSlider(Qt.Orientation.Horizontal)
         self.slider_grid_opacity.setRange(5, 100)
@@ -265,12 +367,30 @@ class PreferencesDialog(QDialog):
         self.chk_show_grid = SwitchToggle(tr("settings.show_grid"), checked=True)
         c_layout.addRow(self.chk_show_grid)
 
-        self.chk_show_hud = SwitchToggle(tr("settings.show_hud"), checked=True)
+        self.chk_show_hud = SwitchToggle(tr("settings.show_hud"), checked=False)
         c_layout.addRow(self.chk_show_hud)
 
         self.chk_checkerboard = SwitchToggle(tr("settings.checkerboard"), checked=True)
         c_layout.addRow(self.chk_checkerboard)
 
+        self.combo_autosave = QComboBox()
+        self.combo_autosave.addItem(tr("autosave.minute"), 1)
+        self.combo_autosave.addItem(tr("autosave.three"), 3)
+        self.combo_autosave.addItem(tr("autosave.five"), 5)
+        self.combo_autosave.addItem(tr("autosave.ten"), 10)
+        self.combo_autosave.addItem(tr("autosave.off"), 0)
+        self.combo_autosave.setCurrentIndex(1)
+        c_layout.addRow(tr("settings.autosave"), self.combo_autosave)
+
+        self.chk_project_backup = SwitchToggle(tr("settings.project_backup_enabled"), checked=False)
+        c_layout.addRow(self.chk_project_backup)
+
+        self.spin_project_backup_max = QSpinBox(canvas_inner)
+        self.spin_project_backup_max.setRange(1, 20)
+        self.spin_project_backup_max.setValue(5)
+        c_layout.addRow(tr("settings.project_backup_max_count"), self.spin_project_backup_max)
+
+        self.tab_canvas = self._wrap_scroll(canvas_inner)
         self.tab_widget.addTab(self.tab_canvas, IconFactory.get_icon("grid", 16), tr("tab.canvas"))
 
         # Tab 2: Appearance (Theme, Accent Color, Typography, Language)
@@ -475,37 +595,76 @@ class PreferencesDialog(QDialog):
 
         self.tab_widget.addTab(self.tab_appearance, IconFactory.get_icon("palette", 16), tr("tab.appearance"))
 
-        # Tab 3: Narzędzia
-        self.tab_tools = QWidget()
-        t_layout = QFormLayout(self.tab_tools)
+        # Tab 2: Tools & Editing
+        tools_inner = QWidget()
+        t_layout = QFormLayout(tools_inner)
         t_layout.setContentsMargins(12, 12, 12, 12)
         t_layout.setSpacing(10)
 
-        self.spin_brush_size = QSpinBox()
+        self.spin_brush_size = QSpinBox(tools_inner)
         self.spin_brush_size.setRange(1, 10)
         self.spin_brush_size.setValue(1)
         t_layout.addRow(tr("settings.brush_size"), self.spin_brush_size)
 
-        self.combo_rot_step = QComboBox()
-        self.combo_rot_step.addItems(["90°", "45°", "15°"])
+        self.spin_eraser_size = QSpinBox(tools_inner)
+        self.spin_eraser_size.setRange(1, 10)
+        self.spin_eraser_size.setValue(1)
+        t_layout.addRow(tr("settings.eraser_size"), self.spin_eraser_size)
+
+        self.chk_show_brush_preview = SwitchToggle(tr("settings.show_brush_preview"), checked=True)
+        t_layout.addRow(self.chk_show_brush_preview)
+
+        self.chk_show_eraser_preview = SwitchToggle(tr("settings.show_eraser_preview"), checked=True)
+        t_layout.addRow(self.chk_show_eraser_preview)
+
+        self.slider_brush_preview_op = QSlider(Qt.Orientation.Horizontal, tools_inner)
+        self.slider_brush_preview_op.setRange(15, 100)
+        self.slider_brush_preview_op.setValue(60)
+        self.lbl_brush_preview_op = QLabel("60%")
+        self.slider_brush_preview_op.valueChanged.connect(lambda v: self.lbl_brush_preview_op.setText(f"{v}%"))
+        bp_box = QHBoxLayout()
+        bp_box.addWidget(self.slider_brush_preview_op)
+        bp_box.addWidget(self.lbl_brush_preview_op)
+        t_layout.addRow(tr("settings.brush_preview_opacity"), bp_box)
+
+        self.combo_rmb_action = QComboBox(tools_inner)
+        self.combo_rmb_action.addItem(tr("settings.rmb_erase"), "erase")
+        self.combo_rmb_action.addItem(tr("settings.rmb_eyedropper"), "eyedropper")
+        self.combo_rmb_action.addItem(tr("settings.rmb_pan"), "pan")
+        t_layout.addRow(tr("settings.right_click_action"), self.combo_rmb_action)
+
+        self.combo_wheel_mode = QComboBox(tools_inner)
+        self.combo_wheel_mode.addItem(tr("settings.wheel_zoom"), "zoom")
+        self.combo_wheel_mode.addItem(tr("settings.wheel_scroll"), "scroll")
+        t_layout.addRow(tr("settings.mouse_wheel_mode"), self.combo_wheel_mode)
+
+        self.spin_zoom_speed = QSpinBox(tools_inner)
+        self.spin_zoom_speed.setRange(5, 50)
+        self.spin_zoom_speed.setSuffix("%")
+        self.spin_zoom_speed.setValue(15)
+        t_layout.addRow(tr("settings.zoom_speed"), self.spin_zoom_speed)
+
+        self.combo_rot_step = QComboBox(tools_inner)
+        self.combo_rot_step.addItem("90°", 90)
+        self.combo_rot_step.addItem("45°", 45)
+        self.combo_rot_step.addItem("15°", 15)
         t_layout.addRow(tr("settings.rotation"), self.combo_rot_step)
 
         self.chk_snap_default = SwitchToggle(tr("settings.snap"), checked=False)
         t_layout.addRow(self.chk_snap_default)
 
-        self.combo_autosave = QComboBox()
-        self.combo_autosave.addItems([
-            tr("autosave.minute"), tr("autosave.three"), tr("autosave.five"),
-            tr("autosave.ten"), tr("autosave.off"),
-        ])
-        self.combo_autosave.setCurrentIndex(1)
-        t_layout.addRow(tr("settings.autosave"), self.combo_autosave)
+        self.spin_undo_limit = QSpinBox(tools_inner)
+        self.spin_undo_limit.setRange(10, 500)
+        self.spin_undo_limit.setSingleStep(10)
+        self.spin_undo_limit.setValue(100)
+        t_layout.addRow(tr("settings.undo_history_limit"), self.spin_undo_limit)
 
+        self.tab_tools = self._wrap_scroll(tools_inner)
         self.tab_widget.addTab(self.tab_tools, IconFactory.get_icon("brush", 16), tr("tab.tools"))
 
-        # Tab 4: Domyślne parametry importu tilesetów
-        self.tab_import = QWidget()
-        i_layout = QFormLayout(self.tab_import)
+        # Tab 3: Tileset Import & Preview
+        import_inner = QWidget()
+        i_layout = QFormLayout(import_inner)
         i_layout.setContentsMargins(12, 12, 12, 12)
         i_layout.setSpacing(10)
 
@@ -551,9 +710,28 @@ class PreferencesDialog(QDialog):
         self.chk_imp_skip_single = SwitchToggle(tr("settings.skip_import"), checked=False)
         i_layout.addRow(self.chk_imp_skip_single)
 
+        self.edit_tileset_import_dir = QLineEdit(import_inner)
+        btn_browse_ts_dir = QPushButton(tr("settings.browse"), import_inner)
+        btn_browse_ts_dir.clicked.connect(lambda: self._browse_dir_into(self.edit_tileset_import_dir))
+        ts_dir_row = QHBoxLayout()
+        ts_dir_row.addWidget(self.edit_tileset_import_dir, 1)
+        ts_dir_row.addWidget(btn_browse_ts_dir)
+        i_layout.addRow(tr("settings.default_tileset_import_dir"), ts_dir_row)
+
+        self.chk_tileset_preview_grid = SwitchToggle(tr("settings.tileset_preview_show_grid"), checked=True)
+        i_layout.addRow(self.chk_tileset_preview_grid)
+
+        self.spin_tileset_preview_zoom = QSpinBox(import_inner)
+        self.spin_tileset_preview_zoom.setRange(50, 400)
+        self.spin_tileset_preview_zoom.setSingleStep(25)
+        self.spin_tileset_preview_zoom.setSuffix("%")
+        self.spin_tileset_preview_zoom.setValue(100)
+        i_layout.addRow(tr("settings.tileset_preview_default_zoom"), self.spin_tileset_preview_zoom)
+
+        self.tab_import = self._wrap_scroll(import_inner)
         self.tab_widget.addTab(self.tab_import, IconFactory.get_icon("download", 16), tr("tab.import"))
 
-        # Tab 5: Skróty klawiszowe
+        # Tab 4: Keyboard Shortcuts
         self.tab_shortcuts = QWidget()
         s_layout = QVBoxLayout(self.tab_shortcuts)
         s_layout.setContentsMargins(8, 8, 8, 8)
@@ -573,19 +751,175 @@ class PreferencesDialog(QDialog):
         self.table_shortcuts.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         s_layout.addWidget(self.table_shortcuts)
 
+        sc_btn_row = QHBoxLayout()
+        self.btn_reset_selected_shortcut = QPushButton(tr("settings.btn_reset_shortcut"))
+        self.btn_reset_selected_shortcut.clicked.connect(self._reset_selected_shortcut)
+        self.btn_reset_all_shortcuts = QPushButton(tr("settings.btn_reset_all_shortcuts"))
+        self.btn_reset_all_shortcuts.clicked.connect(self._reset_all_shortcuts)
+        sc_btn_row.addWidget(self.btn_reset_selected_shortcut)
+        sc_btn_row.addWidget(self.btn_reset_all_shortcuts)
+        sc_btn_row.addStretch()
+        s_layout.addLayout(sc_btn_row)
+
         self._populate_shortcuts_table()
         self.tab_widget.addTab(
             self.tab_shortcuts, IconFactory.get_icon("shortcuts", 16), tr("tab.shortcuts")
         )
 
-        # Tab 6: Automatic Updates
+        # Tab 5: Automatic Updates
         self._build_updates_tab()
 
-        main_layout.addWidget(self.tab_widget)
+        # Tab 6: General / Startup
+        gen_inner = QWidget()
+        g_layout = QFormLayout(gen_inner)
+        g_layout.setContentsMargins(12, 12, 12, 12)
+        g_layout.setSpacing(10)
 
-        # Bottom Action Buttons
+        self.combo_startup_behavior = QComboBox(gen_inner)
+        self.combo_startup_behavior.addItem(tr("settings.startup_new_map"), "new_map")
+        self.combo_startup_behavior.addItem(tr("settings.startup_restore_last"), "restore_last")
+        g_layout.addRow(tr("settings.startup_behavior"), self.combo_startup_behavior)
+
+        self.edit_default_projects_dir = QLineEdit(gen_inner)
+        btn_browse_proj_dir = QPushButton(tr("settings.browse"), gen_inner)
+        btn_browse_proj_dir.clicked.connect(lambda: self._browse_dir_into(self.edit_default_projects_dir))
+        proj_dir_row = QHBoxLayout()
+        proj_dir_row.addWidget(self.edit_default_projects_dir, 1)
+        proj_dir_row.addWidget(btn_browse_proj_dir)
+        g_layout.addRow(tr("settings.default_projects_dir"), proj_dir_row)
+
+        self.spin_recent_projects_limit = QSpinBox(gen_inner)
+        self.spin_recent_projects_limit.setRange(3, 30)
+        self.spin_recent_projects_limit.setValue(10)
+        g_layout.addRow(tr("settings.recent_projects_limit"), self.spin_recent_projects_limit)
+
+        self.tab_general = self._wrap_scroll(gen_inner)
+        self.tab_widget.addTab(self.tab_general, IconFactory.get_icon("settings", 16), tr("tab.general"))
+
+        # Tab 7: Paths & Export
+        pe_inner = QWidget()
+        pe_layout = QFormLayout(pe_inner)
+        pe_layout.setContentsMargins(12, 12, 12, 12)
+        pe_layout.setSpacing(10)
+
+        self.combo_paths_default_mode = QComboBox(pe_inner)
+        self.combo_paths_default_mode.addItem(tr("settings.paths_mode_auto"), "auto")
+        self.combo_paths_default_mode.addItem(tr("settings.paths_mode_prebuilt"), "prebuilt")
+        self.combo_paths_default_mode.addItem(tr("settings.paths_mode_synthesis"), "synthesis")
+        pe_layout.addRow(tr("settings.paths_default_mode"), self.combo_paths_default_mode)
+
+        self.spin_paths_default_width = QSpinBox(pe_inner)
+        self.spin_paths_default_width.setRange(1, 5)
+        self.spin_paths_default_width.setValue(1)
+        pe_layout.addRow(tr("settings.paths_default_width"), self.spin_paths_default_width)
+
+        self.chk_paths_show_grid = SwitchToggle(tr("settings.paths_show_grid"), checked=True)
+        pe_layout.addRow(self.chk_paths_show_grid)
+
+        self.edit_export_default_dir = QLineEdit(pe_inner)
+        btn_browse_exp_dir = QPushButton(tr("settings.browse"), pe_inner)
+        btn_browse_exp_dir.clicked.connect(lambda: self._browse_dir_into(self.edit_export_default_dir))
+        exp_dir_row = QHBoxLayout()
+        exp_dir_row.addWidget(self.edit_export_default_dir, 1)
+        exp_dir_row.addWidget(btn_browse_exp_dir)
+        pe_layout.addRow(tr("settings.export_default_dir"), exp_dir_row)
+
+        self.combo_export_default_mode = QComboBox(pe_inner)
+        self.combo_export_default_mode.addItem(tr("settings.export_mode_individual"), "individual")
+        self.combo_export_default_mode.addItem(tr("settings.export_mode_single"), "single")
+        pe_layout.addRow(tr("settings.export_default_mode"), self.combo_export_default_mode)
+
+        self.chk_export_skip_empty = SwitchToggle(tr("settings.export_skip_empty"), checked=True)
+        pe_layout.addRow(self.chk_export_skip_empty)
+
+        self.edit_export_prefix = QLineEdit(pe_inner)
+        self.edit_export_prefix.setText("tile")
+        pe_layout.addRow(tr("settings.export_default_prefix"), self.edit_export_prefix)
+
+        self.tab_paths_export = self._wrap_scroll(pe_inner)
+        self.tab_widget.addTab(self.tab_paths_export, IconFactory.get_icon("export", 16), tr("tab.paths_export"))
+
+        # Tab 8: Workspace & Performance
+        wp_inner = QWidget()
+        wp_layout = QFormLayout(wp_inner)
+        wp_layout.setContentsMargins(12, 12, 12, 12)
+        wp_layout.setSpacing(10)
+
+        self.chk_remember_workspace = SwitchToggle(tr("settings.remember_workspace_layout"), checked=True)
+        wp_layout.addRow(self.chk_remember_workspace)
+
+        self.chk_show_diagnostics = SwitchToggle(tr("settings.show_diagnostics_status"), checked=False)
+        wp_layout.addRow(self.chk_show_diagnostics)
+
+        self.spin_tile_cache_mb = QSpinBox(wp_inner)
+        self.spin_tile_cache_mb.setRange(32, 1024)
+        self.spin_tile_cache_mb.setSingleStep(32)
+        self.spin_tile_cache_mb.setSuffix(" MiB")
+        self.spin_tile_cache_mb.setValue(128)
+        wp_layout.addRow(tr("settings.tile_cache_limit_mb"), self.spin_tile_cache_mb)
+
+        self.chk_pause_anim_inactive = SwitchToggle(tr("settings.pause_animations_inactive"), checked=True)
+        wp_layout.addRow(self.chk_pause_anim_inactive)
+
+        from ...core.native_bridge import get_native_status
+        native_info = get_native_status()
+        backend_label = (
+            f"Rust Core (tmm_native v{native_info.get('version', '?')})"
+            if native_info.get("available")
+            else "Python Fallback"
+        )
+        self.lbl_active_backend_val = QLabel(backend_label, wp_inner)
+        self.lbl_active_backend_val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        wp_layout.addRow(tr("settings.active_backend_label"), self.lbl_active_backend_val)
+
+        self.btn_restore_layout = QPushButton(tr("settings.restore_default_layout_btn"), wp_inner)
+        self.btn_restore_layout.setIcon(IconFactory.get_icon("layout", 14))
+        self.btn_restore_layout.clicked.connect(self.restore_layout_requested.emit)
+        wp_layout.addRow("", self.btn_restore_layout)
+
+        cfg_io_row = QHBoxLayout()
+        self.btn_export_config = QPushButton(tr("settings.btn_export_config"), wp_inner)
+        self.btn_export_config.clicked.connect(self._on_export_config)
+        self.btn_import_config = QPushButton(tr("settings.btn_import_config"), wp_inner)
+        self.btn_import_config.clicked.connect(self._on_import_config)
+        cfg_io_row.addWidget(self.btn_export_config)
+        cfg_io_row.addWidget(self.btn_import_config)
+        cfg_io_row.addStretch()
+        wp_layout.addRow("", cfg_io_row)
+
+        self.tab_workspace_perf = self._wrap_scroll(wp_inner)
+        self.tab_widget.addTab(
+            self.tab_workspace_perf, IconFactory.get_icon("layout", 16), tr("tab.workspace_perf")
+        )
+
+        # Populate left sidebar synchronized with tab_widget
+        for idx, (_cat, icon_name, label_key) in enumerate(self._TAB_CATEGORIES):
+            item = QListWidgetItem(IconFactory.get_icon(icon_name, 16), tr(label_key))
+            item.setData(Qt.ItemDataRole.UserRole, idx)
+            self.category_list.addItem(item)
+        self.category_list.setCurrentRow(0)
+        self.category_list.currentRowChanged.connect(self._on_category_row_changed)
+
+        # Bottom Action Buttons (Reset Category, Reset All | Cancel, Apply, Save)
         btn_layout = QHBoxLayout()
+        self.btn_reset_category = QPushButton(tr("settings.btn_reset_category"))
+        self.btn_reset_category.clicked.connect(self._on_reset_current_category)
+        btn_layout.addWidget(self.btn_reset_category)
+
+        self.btn_reset_all = QPushButton(tr("settings.btn_reset_all"))
+        self.btn_reset_all.clicked.connect(self._on_reset_all_settings)
+        btn_layout.addWidget(self.btn_reset_all)
+
         btn_layout.addStretch()
+
+        btn_cancel = QPushButton(f" {tr('button.cancel')}")
+        btn_cancel.setIcon(IconFactory.get_icon("close", 14))
+        btn_cancel.clicked.connect(self.reject)
+        btn_layout.addWidget(btn_cancel)
+
+        self.btn_apply = QPushButton(tr("settings.btn_apply"))
+        self.btn_apply.clicked.connect(self._apply_without_closing)
+        btn_layout.addWidget(self.btn_apply)
 
         btn_save = QPushButton(f" {tr('dialog.shortcuts.save_apply')}")
         btn_save.setIcon(IconFactory.get_icon("save", 16))
@@ -604,12 +938,126 @@ class PreferencesDialog(QDialog):
         btn_save.clicked.connect(self._save_and_accept)
         btn_layout.addWidget(btn_save)
 
-        btn_cancel = QPushButton(f" {tr('button.cancel')}")
-        btn_cancel.setIcon(IconFactory.get_icon("close", 14))
-        btn_cancel.clicked.connect(self.reject)
-        btn_layout.addWidget(btn_cancel)
-
         main_layout.addLayout(btn_layout)
+
+    def _on_category_row_changed(self, row: int) -> None:
+        if 0 <= row < self.tab_widget.count():
+            self.tab_widget.setCurrentIndex(row)
+
+    def _filter_settings_search(self, query: str) -> None:
+        q = query.strip().casefold()
+        first_visible = -1
+        for idx in range(self.category_list.count()):
+            item = self.category_list.item(idx)
+            if not q:
+                item.setHidden(False)
+                continue
+            tab_w = self.tab_widget.widget(idx)
+            haystack = [item.text().casefold()]
+            if tab_w is not None:
+                for lbl in tab_w.findChildren(QLabel):
+                    t = lbl.text()
+                    if t:
+                        haystack.append(t.casefold())
+                for btn in tab_w.findChildren(QPushButton):
+                    t = btn.text()
+                    if t:
+                        haystack.append(t.casefold())
+                for sw in tab_w.findChildren(SwitchToggle):
+                    t = sw.text()
+                    if t:
+                        haystack.append(t.casefold())
+                for grp in tab_w.findChildren(QGroupBox):
+                    t = grp.title()
+                    if t:
+                        haystack.append(t.casefold())
+            matched = any(q in chunk for chunk in haystack)
+            item.setHidden(not matched)
+            if matched and first_visible < 0:
+                first_visible = idx
+        if q and first_visible >= 0:
+            self.category_list.setCurrentRow(first_visible)
+
+    def _reset_selected_shortcut(self) -> None:
+        row = self.table_shortcuts.currentRow()
+        if row < 0:
+            return
+        act_item = self.table_shortcuts.item(row, 0)
+        key_item = self.table_shortcuts.item(row, 1)
+        if act_item is not None and key_item is not None:
+            action_key = act_item.data(Qt.ItemDataRole.UserRole)
+            if action_key in DEFAULT_SHORTCUTS:
+                key_item.setText(DEFAULT_SHORTCUTS[action_key])
+
+    def _reset_all_shortcuts(self) -> None:
+        for r in range(self.table_shortcuts.rowCount()):
+            act_item = self.table_shortcuts.item(r, 0)
+            key_item = self.table_shortcuts.item(r, 1)
+            if act_item is not None and key_item is not None:
+                action_key = act_item.data(Qt.ItemDataRole.UserRole)
+                if action_key in DEFAULT_SHORTCUTS:
+                    key_item.setText(DEFAULT_SHORTCUTS[action_key])
+
+    def _on_reset_current_category(self) -> None:
+        idx = self.tab_widget.currentIndex()
+        if not (0 <= idx < len(self._TAB_CATEGORIES)):
+            return
+        category = self._TAB_CATEGORIES[idx][0]
+        if category == "shortcuts":
+            self._reset_all_shortcuts()
+            return
+        if category == "appearance":
+            self.theme_manager.set_system_follow(False, persist=False)
+            self.theme_manager.set_accent_override("theme", persist=False)
+            self.theme_manager.set_ui_font_size(12, persist=False)
+            self.theme_manager.set_active_theme("dark", persist=False)
+        self.config_manager.reset_category(category)
+        self._load_preferences()
+
+    def _on_reset_all_settings(self) -> None:
+        ans = QMessageBox.question(
+            self,
+            tr("settings.reset_all_confirm_title"),
+            tr("settings.reset_all_confirm_body"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self.config_manager.reset_all_app_settings()
+        self._reset_all_shortcuts()
+        self.theme_manager.set_system_follow(False, persist=False)
+        self.theme_manager.set_accent_override("theme", persist=False)
+        self.theme_manager.set_ui_font_size(12, persist=False)
+        self.theme_manager.set_active_theme("dark", persist=False)
+        self._load_preferences()
+
+    def _on_export_config(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("settings.btn_export_config"),
+            "tileset_map_maker_settings.json",
+            tr("settings.config_file_filter"),
+        )
+        if not path:
+            return
+        if self.config_manager.export_preferences(path):
+            QMessageBox.information(self, tr("settings.title"), tr("settings.export_success"))
+
+    def _on_import_config(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("settings.btn_import_config"),
+            "",
+            tr("settings.config_file_filter"),
+        )
+        if not path:
+            return
+        if self.config_manager.import_preferences(path):
+            self._load_preferences()
+            QMessageBox.information(self, tr("settings.title"), tr("settings.import_success"))
+        else:
+            QMessageBox.warning(self, tr("settings.title"), tr("settings.import_error"))
 
     def _populate_shortcuts_table(self) -> None:
         saved = self.settings.value("keyboard_shortcuts", {}, type=dict)
@@ -670,7 +1118,10 @@ class PreferencesDialog(QDialog):
         )
 
     def _load_preferences(self) -> None:
-        def_tw, def_th = self.config_manager.get_default_map_tile_size()
+        cfg = self.config_manager
+
+        # Maps & Projects / Canvas & Grid
+        def_tw, def_th = cfg.get_default_map_tile_size()
         self.spin_default_map_tile_w.setValue(def_tw)
         self.spin_default_map_tile_h.setValue(def_th)
         preset_idx = self.combo_tile_size.findData(f"{def_tw}x{def_th}")
@@ -682,13 +1133,32 @@ class PreferencesDialog(QDialog):
             self.combo_tile_size.setCurrentIndex(custom_idx if custom_idx >= 0 else 0)
             self.custom_tile_size_widget.setVisible(True)
 
-        op = self.settings.value("grid_opacity", 35, type=int)
+        self.spin_default_map_width.setValue(int(cfg.get_app_setting("default_map_width", 30)))
+        self.spin_default_map_height.setValue(int(cfg.get_app_setting("default_map_height", 20)))
+        self.spin_default_layer_count.setValue(int(cfg.get_app_setting("default_layer_count", 1)))
+        self._default_map_bg_color = str(cfg.get_app_setting("default_map_bg_color", "#22242a"))
+        self._sync_default_map_bg_btn()
+        self.chk_default_map_bg_transparent.setChecked(
+            bool(cfg.get_app_setting("default_map_bg_transparent", False))
+        )
+        self.spin_default_canvas_zoom.setValue(int(cfg.get_app_setting("default_canvas_zoom", 100)))
+
+        op = int(cfg.get_app_setting("grid_opacity", 35))
         self.slider_grid_opacity.setValue(op)
+        self.lbl_grid_op.setText(f"{op}%")
 
-        self.chk_show_grid.setChecked(self.settings.value("show_grid", True, type=bool))
-        self.chk_show_hud.setChecked(self.settings.value("show_hud", True, type=bool))
-        self.chk_checkerboard.setChecked(self.settings.value("render_checkerboard", True, type=bool))
+        self.chk_show_grid.setChecked(bool(cfg.get_app_setting("show_grid", True)))
+        self.chk_show_hud.setChecked(bool(cfg.get_app_setting("show_hud", False)))
+        self.chk_checkerboard.setChecked(bool(cfg.get_app_setting("checkerboard", True)))
 
+        as_min = int(cfg.get_app_setting("autosave_interval", 3))
+        as_idx = self.combo_autosave.findData(as_min)
+        self.combo_autosave.setCurrentIndex(as_idx if as_idx >= 0 else 1)
+
+        self.chk_project_backup.setChecked(bool(cfg.get_app_setting("project_backup_enabled", False)))
+        self.spin_project_backup_max.setValue(int(cfg.get_app_setting("project_backup_max_count", 5)))
+
+        # Appearance
         th_idx = self.settings.value("theme_idx", self.theme_manager.get_active_builtin_index(), type=int)
         self.combo_theme.blockSignals(True)
         self.combo_theme.setCurrentIndex(th_idx if 0 <= th_idx < 4 else 0)
@@ -698,7 +1168,6 @@ class PreferencesDialog(QDialog):
         self.chk_system_theme.blockSignals(False)
         self._refresh_theme_gallery()
 
-        # Load Accent Color state
         acc_mode = self.theme_manager.get_accent_mode()
         self.radio_accent_theme.blockSignals(True)
         self.radio_accent_custom.blockSignals(True)
@@ -708,23 +1177,33 @@ class PreferencesDialog(QDialog):
         self.radio_accent_custom.blockSignals(False)
         self._sync_accent_controls_ui()
 
-        # Load Typography state
         pt = self.theme_manager.get_ui_font_size()
         self.spin_font_size.blockSignals(True)
         self.spin_font_size.setValue(pt)
         self.spin_font_size.blockSignals(False)
         self._update_font_preview(pt)
 
-        rot_idx = self.settings.value("rot_step_idx", 0, type=int)
-        self.combo_rot_step.setCurrentIndex(rot_idx)
+        # Tools & Editing
+        self.spin_brush_size.setValue(int(cfg.get_app_setting("brush_size", 1)))
+        self.spin_eraser_size.setValue(int(cfg.get_app_setting("eraser_size", 1)))
+        self.chk_show_brush_preview.setChecked(bool(cfg.get_app_setting("show_brush_preview", True)))
+        self.chk_show_eraser_preview.setChecked(bool(cfg.get_app_setting("show_eraser_preview", True)))
+        bp_op = int(cfg.get_app_setting("brush_preview_opacity", 60))
+        self.slider_brush_preview_op.setValue(bp_op)
+        self.lbl_brush_preview_op.setText(f"{bp_op}%")
+        rmb_idx = self.combo_rmb_action.findData(str(cfg.get_app_setting("right_click_action", "erase")))
+        self.combo_rmb_action.setCurrentIndex(rmb_idx if rmb_idx >= 0 else 0)
+        wheel_idx = self.combo_wheel_mode.findData(str(cfg.get_app_setting("mouse_wheel_mode", "zoom")))
+        self.combo_wheel_mode.setCurrentIndex(wheel_idx if wheel_idx >= 0 else 0)
+        self.spin_zoom_speed.setValue(int(cfg.get_app_setting("zoom_speed", 15)))
+        rot_val = int(cfg.get_app_setting("rotation_step", 90))
+        rot_idx = self.combo_rot_step.findData(rot_val)
+        self.combo_rot_step.setCurrentIndex(rot_idx if rot_idx >= 0 else 0)
+        self.chk_snap_default.setChecked(bool(cfg.get_app_setting("snap_default", False)))
+        self.spin_undo_limit.setValue(int(cfg.get_app_setting("undo_history_limit", 100)))
 
-        self.chk_snap_default.setChecked(self.settings.value("snap_default", False, type=bool))
-
-        as_idx = self.settings.value("autosave_interval_idx", 1, type=int)
-        self.combo_autosave.setCurrentIndex(as_idx)
-
-        # Load Global Import Settings
-        imp_cfg = self.config_manager.get_import_settings()
+        # Tileset Import & Preview
+        imp_cfg = cfg.get_import_settings()
         self.spin_imp_width.setValue(imp_cfg.get("default_tile_width", 32))
         self.spin_imp_height.setValue(imp_cfg.get("default_tile_height", 32))
         self.spin_imp_margin_x.setValue(imp_cfg.get("default_margin_x", 0))
@@ -732,17 +1211,52 @@ class PreferencesDialog(QDialog):
         self.spin_imp_spacing_x.setValue(imp_cfg.get("default_spacing_x", 0))
         self.spin_imp_spacing_y.setValue(imp_cfg.get("default_spacing_y", 0))
         self.chk_imp_skip_single.setChecked(imp_cfg.get("skip_dialog_on_single", False))
+        self.edit_tileset_import_dir.setText(str(cfg.get_app_setting("default_tileset_import_dir", "") or ""))
+        self.chk_tileset_preview_grid.setChecked(bool(cfg.get_app_setting("tileset_preview_show_grid", True)))
+        self.spin_tileset_preview_zoom.setValue(int(cfg.get_app_setting("tileset_preview_default_zoom", 100)))
 
-        # Load Update Settings
-        upd_mode = str(self.config_manager.get_app_setting("update_mode", MODE_AUTO_NEXT_LAUNCH))
+        # General / Startup
+        sb_idx = self.combo_startup_behavior.findData(str(cfg.get_app_setting("startup_behavior", "new_map")))
+        self.combo_startup_behavior.setCurrentIndex(sb_idx if sb_idx >= 0 else 0)
+        self.edit_default_projects_dir.setText(str(cfg.get_app_setting("default_projects_dir", "") or ""))
+        self.spin_recent_projects_limit.setValue(int(cfg.get_app_setting("recent_projects_limit", 10)))
+
+        # Paths & Export
+        pm_idx = self.combo_paths_default_mode.findData(str(cfg.get_app_setting("paths_default_mode", "auto")))
+        self.combo_paths_default_mode.setCurrentIndex(pm_idx if pm_idx >= 0 else 0)
+        self.spin_paths_default_width.setValue(int(cfg.get_app_setting("paths_default_width", 1)))
+        self.chk_paths_show_grid.setChecked(bool(cfg.get_app_setting("paths_show_grid", True)))
+        self.edit_export_default_dir.setText(str(cfg.get_app_setting("export_default_dir", "") or ""))
+        em_idx = self.combo_export_default_mode.findData(str(cfg.get_app_setting("export_default_mode", "individual")))
+        self.combo_export_default_mode.setCurrentIndex(em_idx if em_idx >= 0 else 0)
+        self.chk_export_skip_empty.setChecked(bool(cfg.get_app_setting("export_skip_empty_tiles", True)))
+        self.edit_export_prefix.setText(str(cfg.get_app_setting("export_default_prefix", "tile") or "tile"))
+
+        # Workspace & Performance
+        self.chk_remember_workspace.setChecked(bool(cfg.get_app_setting("remember_workspace_layout", True)))
+        self.chk_show_diagnostics.setChecked(bool(cfg.get_app_setting("show_diagnostics_status", False)))
+        self.spin_tile_cache_mb.setValue(int(cfg.get_app_setting("tile_cache_limit_mb", 128)))
+        self.chk_pause_anim_inactive.setChecked(bool(cfg.get_app_setting("pause_animations_when_inactive", True)))
+
+        # Updates
+        upd_mode = str(cfg.get_app_setting("update_mode", MODE_AUTO_NEXT_LAUNCH))
         mode_idx = self.combo_update_mode.findData(upd_mode)
         self.combo_update_mode.setCurrentIndex(mode_idx if mode_idx >= 0 else 0)
         self.chk_update_prereleases.setChecked(
-            bool(self.config_manager.get_app_setting("update_include_prereleases", False))
+            bool(cfg.get_app_setting("update_include_prereleases", False))
+        )
+        self.chk_update_show_notifications.setChecked(
+            bool(cfg.get_app_setting("update_show_notifications", True))
         )
         self._refresh_updates_tab_status()
 
+    def _apply_without_closing(self) -> None:
+        self._persist_preferences(close_dialog=False)
+
     def _save_and_accept(self) -> None:
+        self._persist_preferences(close_dialog=True)
+
+    def _persist_preferences(self, close_dialog: bool = True) -> bool:
         # Detect shortcut duplicates
         used_shortcuts: Dict[str, str] = {}
         for r in range(self.table_shortcuts.rowCount()):
@@ -759,7 +1273,7 @@ class PreferencesDialog(QDialog):
                         second=act,
                     ),
                 )
-                return
+                return False
             if key:
                 used_shortcuts[key] = act
         shortcut_data = {}
@@ -771,15 +1285,80 @@ class PreferencesDialog(QDialog):
         self.settings.setValue("keyboard_shortcuts", shortcut_data)
 
         def_tw, def_th = self.get_selected_default_map_tile_size()
-        self.config_manager.set_default_map_tile_size(def_tw, def_th)
+        upd_mode = self.combo_update_mode.currentData() or MODE_AUTO_NEXT_LAUNCH
+        upd_pre = self.chk_update_prereleases.isChecked()
+        autosave_min = self.combo_autosave.currentData()
+        if autosave_min is None:
+            autosave_min = 3
+        rot_step = self.combo_rot_step.currentData()
+        if rot_step is None:
+            rot_step = 90
+
+        # Persist all app preferences atomically in ConfigManager (single source of truth)
+        self.config_manager.update_app_settings({
+            "default_map_tile_width": def_tw,
+            "default_map_tile_height": def_th,
+            "tile_size": f"{def_tw}x{def_th}",
+            "default_map_width": self.spin_default_map_width.value(),
+            "default_map_height": self.spin_default_map_height.value(),
+            "default_layer_count": self.spin_default_layer_count.value(),
+            "default_map_bg_color": self._default_map_bg_color,
+            "default_map_bg_transparent": self.chk_default_map_bg_transparent.isChecked(),
+            "default_canvas_zoom": self.spin_default_canvas_zoom.value(),
+            "grid_opacity": self.slider_grid_opacity.value(),
+            "show_grid": self.chk_show_grid.isChecked(),
+            "show_hud": self.chk_show_hud.isChecked(),
+            "checkerboard": self.chk_checkerboard.isChecked(),
+            "autosave_interval": int(autosave_min),
+            "project_backup_enabled": self.chk_project_backup.isChecked(),
+            "project_backup_max_count": self.spin_project_backup_max.value(),
+            "startup_behavior": str(self.combo_startup_behavior.currentData() or "new_map"),
+            "default_projects_dir": self.edit_default_projects_dir.text().strip(),
+            "recent_projects_limit": self.spin_recent_projects_limit.value(),
+            "brush_size": self.spin_brush_size.value(),
+            "eraser_size": self.spin_eraser_size.value(),
+            "show_brush_preview": self.chk_show_brush_preview.isChecked(),
+            "show_eraser_preview": self.chk_show_eraser_preview.isChecked(),
+            "brush_preview_opacity": self.slider_brush_preview_op.value(),
+            "right_click_action": str(self.combo_rmb_action.currentData() or "erase"),
+            "mouse_wheel_mode": str(self.combo_wheel_mode.currentData() or "zoom"),
+            "zoom_speed": self.spin_zoom_speed.value(),
+            "rotation_step": int(rot_step),
+            "snap_default": self.chk_snap_default.isChecked(),
+            "undo_history_limit": self.spin_undo_limit.value(),
+            "default_tileset_import_dir": self.edit_tileset_import_dir.text().strip(),
+            "tileset_preview_show_grid": self.chk_tileset_preview_grid.isChecked(),
+            "tileset_preview_default_zoom": self.spin_tileset_preview_zoom.value(),
+            "paths_default_mode": str(self.combo_paths_default_mode.currentData() or "auto"),
+            "paths_default_width": self.spin_paths_default_width.value(),
+            "paths_show_grid": self.chk_paths_show_grid.isChecked(),
+            "export_default_dir": self.edit_export_default_dir.text().strip(),
+            "export_default_mode": str(self.combo_export_default_mode.currentData() or "individual"),
+            "export_skip_empty_tiles": self.chk_export_skip_empty.isChecked(),
+            "export_default_prefix": self.edit_export_prefix.text().strip() or "tile",
+            "remember_workspace_layout": self.chk_remember_workspace.isChecked(),
+            "show_diagnostics_status": self.chk_show_diagnostics.isChecked(),
+            "tile_cache_limit_mb": self.spin_tile_cache_mb.value(),
+            "pause_animations_when_inactive": self.chk_pause_anim_inactive.isChecked(),
+            "update_mode": upd_mode,
+            "update_include_prereleases": upd_pre,
+            "update_show_notifications": self.chk_update_show_notifications.isChecked(),
+        })
+
+        # Keep legacy QSettings keys synchronized for backward compatibility
         self.settings.setValue("default_tile_size_idx", self.combo_tile_size.currentIndex())
         self.settings.setValue("grid_opacity", self.slider_grid_opacity.value())
         self.settings.setValue("show_grid", self.chk_show_grid.isChecked())
         self.settings.setValue("show_hud", self.chk_show_hud.isChecked())
         self.settings.setValue("render_checkerboard", self.chk_checkerboard.isChecked())
         self.settings.setValue("theme_idx", self.combo_theme.currentIndex())
+        self.settings.setValue("rot_step_idx", self.combo_rot_step.currentIndex())
+        self.settings.setValue("snap_default", self.chk_snap_default.isChecked())
+        self.settings.setValue("autosave_interval_idx", self.combo_autosave.currentIndex())
+        self.settings.setValue("status/show_diagnostics", self.chk_show_diagnostics.isChecked())
         if self.chk_linux_xwayland is not None:
             self.settings.setValue("workspace/linux_prefer_xwayland", self.chk_linux_xwayland.isChecked())
+
         light_id = self.combo_sys_light.currentData() or "light"
         dark_id = self.combo_sys_dark.currentData() or "dark"
         self.theme_manager.set_system_follow(
@@ -804,15 +1383,12 @@ class PreferencesDialog(QDialog):
             if app is not None:
                 self.theme_manager._apply_to_app(self.theme_manager.get_active_theme())
         self._initial_appearance_state = self.theme_manager.snapshot_state()
-        self.settings.setValue("rot_step_idx", self.combo_rot_step.currentIndex())
-        self.settings.setValue("snap_default", self.chk_snap_default.isChecked())
-        self.settings.setValue("autosave_interval_idx", self.combo_autosave.currentIndex())
 
         language = self.combo_language.currentData()
         if language in ("en", "pl"):
             get_localization().set_language(language)
 
-        # Save Global Import Settings
+        # Save Global Import Settings (strictly separate from Default Map Tile Size)
         self.config_manager.set_import_settings(
             tile_width=self.spin_imp_width.value(),
             tile_height=self.spin_imp_height.value(),
@@ -823,16 +1399,14 @@ class PreferencesDialog(QDialog):
             skip_dialog_on_single=self.chk_imp_skip_single.isChecked(),
         )
 
-        # Save Update Settings
-        upd_mode = self.combo_update_mode.currentData() or MODE_AUTO_NEXT_LAUNCH
-        upd_pre = self.chk_update_prereleases.isChecked()
-        self.config_manager.set_app_setting("update_mode", upd_mode)
-        self.config_manager.set_app_setting("update_include_prereleases", upd_pre)
         if self.update_manager is not None:
             self.update_manager.set_update_mode(upd_mode)
             self.update_manager.set_include_prereleases(upd_pre)
 
-        self.accept()
+        self.preferences_applied.emit(self)
+        if close_dialog:
+            self.accept()
+        return True
 
     # ------------------------------------------------------------------
     # Theme Manager Integration
@@ -1089,6 +1663,11 @@ class PreferencesDialog(QDialog):
             tr("updater.settings.include_prereleases"), checked=False
         )
         pref_form.addRow(self.chk_update_prereleases)
+
+        self.chk_update_show_notifications = SwitchToggle(
+            tr("settings.update_show_notifications"), checked=True
+        )
+        pref_form.addRow(self.chk_update_show_notifications)
         u_layout.addWidget(self.grp_update_prefs)
 
         self.grp_update_status = QGroupBox(tr("updater.settings.section_status"))

@@ -4,6 +4,24 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.10.0] - 2026-12-14
+
+### Fixed — Comprehensive Settings Audit & Broken/Unwired Preferences
+- **Single Source of Truth & Migration (`config_manager.py`, `preferences_dialog.py`, `main_window.py`):**
+  - Unified application preferences under `ConfigManager` (`CONFIG_VERSION = 2`) with a declarative `APP_SETTING_SCHEMA` for type coercion, range/choice validation, corrupt-value sanitization, and automatic one-time migration from legacy `QSettings` keys.
+  - Fixed previously non-functional or unwired settings: **Default Brush Size** (now saved, loaded, and applied to `BrushSettings` and toolbar), **Grid Opacity** (now loaded on startup and applied live), **Render Checkerboard** (now wired to `MapCanvas` & `RenderOptions`), **Show Grid / Show HUD** (now loaded consistently on startup), **Object Rotation Step** & **Snap Objects to Grid** (now wired to `ToolContext`), and **Autosave Interval** (now applied on startup).
+
+### Added — Expanded Preferences, Searchable Categories & Safe Reset/Backup
+- **Searchable Category Sidebar & Full Action Bar (`preferences_dialog.py`, `localization.py`):**
+  - Reorganized Settings into 9 scrollable categories (*Canvas & Grid*, *Appearance*, *Tools*, *Tileset Import*, *Keyboard Shortcuts*, *Updates*, *General*, *Paths & Export*, *Workspace & Performance*) with unique icons, live cross-category search, **Apply** (without closing), **Reset Category**, **Reset All Settings** (with confirmation; preserves projects, tilesets, Paths, and stamps), per-shortcut / all-shortcut reset, and portable JSON **Export / Import Settings**.
+- **New Wired Preferences (`main_window.py`, `map_canvas.py`, `render_engine.py`, `history.py`, `export_selected_tiles_dialog.py`, `update_toast.py`):**
+  - **General & Startup:** startup behavior (*Create new empty map* / *Reopen last project*), default projects directory, recent projects history limit.
+  - **Maps & Projects:** default map width/height, default layer count, default map background color & transparency, default canvas zoom, rotating `.bak` project backups with configurable max backup count.
+  - **Tilesets & Preview:** default tileset import directory, Tileset Preview grid visibility and default zoom (strictly independent from map tile size).
+  - **Tools & Editing:** default eraser size, live brush/eraser preview toggles and opacity, configurable right-click action (*Quick Erase* / *Eyedropper* / *Pan*), mouse wheel mode (*Zoom* / *Scroll*), zoom speed, configurable Undo/Redo history limit.
+  - **Paths & Export:** default Paths mode/width/grid, default export folder, export mode (*Individual Tiles* / *Single Image*), skip empty tiles, and filename prefix.
+  - **Workspace, Performance & Notifications:** remember workspace layout toggle, status bar diagnostics toggle, tile pixmap cache limit (`MiB`), pause animations when window is inactive, read-only active engine backend info (`Rust Core` / `Python Fallback`), quick *Restore Default Workspace Layout* button, and update notification toggle (never suppresses error alerts).
+
 ## [9.9.0] - 2026-12-14
 
 ### Added — Configurable Default Map Tile Size

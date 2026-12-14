@@ -47,6 +47,8 @@ class ToolContext:
         self.selection_tool: Optional[Any] = None
         self.selected_object_ids: List[str] = []
         self.selected_cells: Set[Tuple[int, int]] = set()
+        self.rotation_step: int = 90
+        self.snap_to_grid: bool = False
 
 
 class BaseTool(ABC):
