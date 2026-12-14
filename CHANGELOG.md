@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.6] - 2026-12-14
+
+### Fixed — Paths Neighbor Dirty-Tracking & Incremental ChunkCache Refresh
+- **Missing `layer.bump_revision()` on In-Place Path Neighbor Updates (`paths/renderer.py`, `autotile_engine.py`, `object_tool.py`):**
+  - Fixed a regression where `PathMapRenderer.commit_placements()`, `AutoTileEngine.update_rpg_tile_at()`, and `AutoTileEngine.apply_rpg_autotile_stroke()` mutated existing neighboring Path tiles in-place (`source_x`/`source_y`/`asset_id`) without calling `layer.bump_revision(col, row)`, leaving stale disconnected variants in `ChunkCache` (especially across 16×16 chunk boundaries) until a later full rebuild.
+  - Also bumped `layer._revision` in `ObjectTransformCommand` and `MultiObjectTransformCommand` so `MapCanvas._viewport_cache` refreshes immediately on object Undo/Redo.
+  - Added pixel-exact incremental-vs-reference regression tests in `tests/test_paths_incremental_render_regression.py` covering cross-chunk Path painting, T-junctions/crossroads, erasing, Undo/Redo, zoom cycles (`100%→50%→25%→100%`), `32×32`/`48×48` tilesets, portable `.tmmap` round-trip, and Rust Core vs Python Fallback parity.
+
 ## [9.6.5] - 2026-12-14
 
 ### Performance & Stability — Nearest-Neighbor LOD ChunkCache, Memory & Leak Verification

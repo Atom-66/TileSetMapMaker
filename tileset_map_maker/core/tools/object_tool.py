@@ -41,6 +41,7 @@ class ObjectTransformCommand(Command):
             obj.flip_y = state.get("flip_y", obj.flip_y)
             obj.anchor_x = state.get("anchor_x", obj.anchor_x)
             obj.anchor_y = state.get("anchor_y", obj.anchor_y)
+            self.layer._revision += 1
 
     def execute(self) -> None:
         self._apply_state(self.after_state)
@@ -79,6 +80,7 @@ class MultiObjectTransformCommand(Command):
                 obj.scale_y = state.get("scale_y", obj.scale_y)
                 obj.flip_x = state.get("flip_x", obj.flip_x)
                 obj.flip_y = state.get("flip_y", obj.flip_y)
+        self.layer._revision += 1
 
     def execute(self) -> None:
         self._apply(self.states_after)

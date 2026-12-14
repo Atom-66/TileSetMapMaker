@@ -85,4 +85,10 @@ class PathMapRenderer:
                     tile.properties.pop("composition_origin", None)
                     tile.properties.pop("composition_size", None)
 
+                # Always mark modified existing neighbor/painted cells dirty so
+                # ChunkCache in-place patching, LOD chunks, ViewportCache, and Minimap
+                # all refresh every affected tile (including across chunk boundaries).
+                if existing is not None:
+                    layer.bump_revision(fc, fr)
+
                 changes[(fc, fr)] = (initial_states.get((fc, fr)), tile.clone())

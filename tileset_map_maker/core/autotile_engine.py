@@ -286,6 +286,7 @@ class AutoTileEngine:
             curr.properties["autotile_id"] = autotile.id
             curr.properties.pop("variant_origin", None)
             curr.properties.pop("variant_size", None)
+        layer.bump_revision(col, row)
         return curr
 
     def _expand_affected_for_variants(
@@ -486,6 +487,7 @@ class AutoTileEngine:
                 tile.dest_h = dest_ts
                 if isinstance(tile.properties, dict):
                     tile.properties["autotile_id"] = autotile.id
+                layer.bump_revision(c, r)
 
             affected.add((c, r))
             for dx, dy, _ in self.NEIGHBORS:

@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.6] - 2026-12-14
+
+### Naprawiono — Odświeżanie sąsiedztwa Paths w przyrostowym ChunkCache
+- **Brak `layer.bump_revision()` przy aktualizacji istniejących sąsiadów Paths (`paths/renderer.py`, `autotile_engine.py`, `object_tool.py`):**
+  - Naprawiono regresję, w której `PathMapRenderer.commit_placements()`, `AutoTileEngine.update_rpg_tile_at()` oraz `AutoTileEngine.apply_rpg_autotile_stroke()` modyfikowały istniejące sąsiednie kafelki ścieżek w miejscu (`source_x`/`source_y`/`asset_id`) bez wywołania `layer.bump_revision(col, row)` — powodowało to pozostawanie nieaktualnych, rozłączonych wariantów w `ChunkCache` (szczególnie na granicach chunków 16×16) aż do późniejszej przebudowy.
+  - Dodano inkrementację `layer._revision` w `ObjectTransformCommand` i `MultiObjectTransformCommand`, aby `MapCanvas._viewport_cache` natychmiast odświeżał się przy Undo/Redo obiektów.
+  - Dodano testy regresji `tests/test_paths_incremental_render_regression.py` weryfikujące zgodność pikseli 1:1 między renderowaniem przyrostowym a pełnym referencyjnym na granicach chunków 16×16, podczas malowania, usuwania, Undo/Redo, zoomowania, dla `32×32`/`48×48`, `.tmmap` oraz Rust Core i Python Fallback.
+
 ## [9.6.5] - 2026-12-14
 
 ### Wydajność i stabilność — LOD ChunkCache (nearest-neighbor), weryfikacja pamięci i wycieków
