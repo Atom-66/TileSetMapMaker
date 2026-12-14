@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.18] - 2026-12-14
+
+### Naprawiono — Powielanie bocznych krawędzi na ścianach z belek i poziomych bali 2×2
+- **Usunięcie aliasingu próbkowania w `is_cohesive_structured_2x2()` (`material_classifier.py`):**
+  - Naprawiono błąd podpróbkowania w `is_cohesive_structured_2x2()`, gdzie `_cell_directional_energy()` z krokiem `step_x = w // 16` (`3 px` dla `48×48`) potrafiło przeskoczyć cienkie pionowe/poziome belki `1–6 px` na gładkim tynku (`gx = 0,00, gy = 0,00`), kierując pełne ściany 2×2 do awaryjnego `synthesize_vx_ace_from_2x2()` → `synthesize_vx_ace_from_3x3()` i powielając boczne belki/zakończenia bali w narożnikach wewnętrznych przy otworach.
+  - Zastąpiono próbkowanie z krokiem dokładnym pomiarem gradientu co `1 px` w rdzeniu `2×2` oraz obniżono próg dla pełnych struktur 2D niebędących medalionami (`max_g >= 1,5`), dzięki czemu ściany z belek i poziomych bali korzystają z bezstratnej syntezy 1:1 `synthesize_cohesive_2x2_surface()` bez powielania bocznych krawędzi.
+  - Dodano test regresji `test_2x2_timber_and_horizontal_log_walls_never_duplicate_side_edges` w `tests/test_paths_2x2_cohesive_synthesis.py`.
+
 ## [9.6.17] - 2026-12-14
 
 ### Naprawiono — Wspólny układ współrzędnych zakończeń/narożników oraz ciągłość brzegów na zakrętach w Paths 3×3

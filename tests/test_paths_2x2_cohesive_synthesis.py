@@ -339,6 +339,51 @@ class TestPaths2x2CohesiveSynthesis(unittest.TestCase):
         # Rows 2..5 must reproduce the 2x2 source pixel-for-pixel (zero shifted outer-corner blocks!)
         self.assertEqual(vx_src.copy(0, tw, w, h), img)
 
+    def test_2x2_timber_and_horizontal_log_walls_never_duplicate_side_edges(self):
+        """Regression test: 2x2 timber-framed plaster walls (thin beams + flat plaster) and
+        horizontal-log walls with round side log-ends must be recognized by is_cohesive_structured_2x2
+        at 1px gradient resolution (no subsampling aliasing) so side edges are NEVER duplicated into
+        interior quadrants or inner corners around holes."""
+        tw = 48
+        w = h = 2 * tw
+
+        # Case 1: Timber-framed plaster wall (flat beige panels + 6px vertical/horizontal beams)
+        wall_timber = QImage(w, h, QImage.Format.Format_ARGB32)
+        wall_timber.fill(QColor(186, 174, 152))
+        for y in range(h):
+            for x in range(w):
+                if x < 6 or 45 <= x < 51 or x >= 90 or y < 3 or 42 <= y < 48 or y >= 84:
+                    wall_timber.setPixelColor(x, y, QColor(92, 68, 48))
+
+        self.assertTrue(is_cohesive_structured_2x2(wall_timber, tw, tw))
+        vx_timber, _, _ = synthesize_from_tileset_context(
+            wall_timber, 0, 0, tile_size=tw, tile_height=tw, mode="automatic", w_tiles=2, h_tiles=2
+        )
+        self.assertEqual(vx_timber.copy(0, tw, w, h), wall_timber)
+
+        # Case 2: Horizontal-log wall with distinct round side log-end marker color on x<12 and x>=84
+        wall_logs = QImage(w, h, QImage.Format.Format_ARGB32)
+        end_cap_color = QColor(168, 122, 74)
+        for y in range(h):
+            for x in range(w):
+                if x < 12 or x >= 84:
+                    c = end_cap_color if ((y % 16) in range(4, 12)) else QColor(68, 46, 28)
+                else:
+                    ly = y % 16
+                    shade = 128 - abs(ly - 8) * 5
+                    c = QColor(shade, int(shade * 0.72), int(shade * 0.48))
+                wall_logs.setPixelColor(x, y, c)
+
+        self.assertTrue(is_cohesive_structured_2x2(wall_logs, tw, tw))
+        vx_logs, _, _ = synthesize_from_tileset_context(
+            wall_logs, 0, 0, tile_size=tw, tile_height=tw, mode="automatic", w_tiles=2, h_tiles=2
+        )
+        self.assertEqual(vx_logs.copy(0, tw, w, h), wall_logs)
+        # Inner corners (x=tw..2*tw, y=0..tw) must contain ZERO side log-end pixels
+        for iy in range(tw):
+            for ix in range(tw, 2 * tw):
+                self.assertNotEqual(vx_logs.pixelColor(ix, iy), end_cap_color)
+
 
 if __name__ == "__main__":
     unittest.main()

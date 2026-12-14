@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.18] - 2026-12-14
+
+### Fixed — Duplicated Side Edges on 2×2 Timber & Horizontal-Log Walls
+- **Eliminated Subsampling Aliasing in `is_cohesive_structured_2x2()` (`material_classifier.py`):**
+  - Fixed a subsampling aliasing bug where `is_cohesive_structured_2x2()` called `_cell_directional_energy()` with `step_x = w // 16` (`3 px` on `48×48`), which stepped cleanly over thin 1–6 px vertical/horizontal architectural beams on plaster walls (`gx = 0.00, gy = 0.00`), causing full-rect 2×2 walls to fall back to `synthesize_vx_ace_from_2x2()` → `synthesize_vx_ace_from_3x3()` and duplicate side beams/log-ends into inner corners and edges around holes.
+  - Replaced the subsampled check with exact 1 px core gradient measurement and lowered the non-medallion full-rect threshold (`max_g >= 1.5`), ensuring timber-framed plaster walls and horizontal-log walls stay on distortion-free 1:1 `synthesize_cohesive_2x2_surface()` with zero side-edge duplication.
+  - Added `test_2x2_timber_and_horizontal_log_walls_never_duplicate_side_edges` to `tests/test_paths_2x2_cohesive_synthesis.py`.
+
 ## [9.6.17] - 2026-12-14
 
 ### Fixed — Shared End-Cap / Outer-Corner Frame & Unbroken Inner-Corner Banks in 3×3 Paths

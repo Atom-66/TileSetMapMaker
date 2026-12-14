@@ -257,10 +257,37 @@ def is_cohesive_structured_2x2(
     if coverage < 0.78:
         return False
 
-    # 2. Check directional anisotropy on the interior core (ht..3*ht, hv..3*hv)
+    # 2. Check directional energy on the interior core at 1px resolution (no subsampling
+    #    aliasing that could skip over crisp 1..6px architectural beams or mortar lines).
     ht = max(1, tw // 2)
     hv = max(1, th // 2)
-    gx, gy = _cell_directional_energy(patch_2x2, ht, hv, tw, th)
+    gx_sum = 0.0
+    gy_sum = 0.0
+    g_samples = 0
+    for y in range(hv + 1, hv + th - 1):
+        for x in range(ht + 1, ht + tw - 1):
+            p0 = patch_2x2.pixel(x, y)
+            if ((p0 >> 24) & 0xFF) < 128:
+                continue
+            pl = patch_2x2.pixel(x - 1, y)
+            pr = patch_2x2.pixel(x + 1, y)
+            pt = patch_2x2.pixel(x, y - 1)
+            pb = patch_2x2.pixel(x, y + 1)
+            if (
+                ((pl >> 24) & 0xFF) >= 128
+                and ((pr >> 24) & 0xFF) >= 128
+                and ((pt >> 24) & 0xFF) >= 128
+                and ((pb >> 24) & 0xFF) >= 128
+            ):
+                ll = 0.299 * ((pl >> 16) & 0xFF) + 0.587 * ((pl >> 8) & 0xFF) + 0.114 * (pl & 0xFF)
+                lr = 0.299 * ((pr >> 16) & 0xFF) + 0.587 * ((pr >> 8) & 0xFF) + 0.114 * (pr & 0xFF)
+                lt = 0.299 * ((pt >> 16) & 0xFF) + 0.587 * ((pt >> 8) & 0xFF) + 0.114 * (pt & 0xFF)
+                lb = 0.299 * ((pb >> 16) & 0xFF) + 0.587 * ((pb >> 8) & 0xFF) + 0.114 * (pb & 0xFF)
+                gx_sum += abs(lr - ll)
+                gy_sum += abs(lb - lt)
+                g_samples += 1
+    gx = gx_sum / max(1, g_samples)
+    gy = gy_sum / max(1, g_samples)
     max_g = max(gx, gy)
     min_g = min(gx, gy)
     anisotropy = max_g / max(1e-4, min_g)
@@ -294,11 +321,10 @@ def is_cohesive_structured_2x2(
         return True
     if has_period and max_g >= 3.0:
         return True
-    # Bi-directional 2D structured full-rect 2x2 surfaces (e.g. tiled roofs with vertical
-    # ridges + horizontal tiles, timber-framed walls, brick/stone masonry) where both gx
-    # and gy are strong so anisotropy is near 1.0, provided it is NOT a closed circular/ring
-    # medallion in a uniform outer collar.
-    if min_g >= 3.5 and max_g >= 4.5 and not outer_collar_uniform:
+    # Full-rect 2D structured 2x2 surfaces (e.g. tiled roofs with vertical ridges +
+    # horizontal courses, timber-framed plaster walls, log-end walls, brick/stone masonry)
+    # that are NOT a closed circular/ring medallion in a uniform outer collar.
+    if max_g >= 1.5 and not outer_collar_uniform:
         from tileset_map_maker.core.rpg_autotile import _is_closed_2x2_patch
 
         if not _is_closed_2x2_patch(patch_2x2, tw)[0]:
