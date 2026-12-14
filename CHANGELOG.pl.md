@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.11.5] - 2026-12-14
+
+### Naprawiono — Zachowywanie własnego koloru akcentu podczas personalizacji toolbaru i dynamicznego tworzenia kontrolek
+- **Style przycisków toolbaru oparte na palecie Qt (`toolbar_manager.py`):**
+  - Zastąpiono wpisane na sztywno niebieskie kolory akcentu (`#2563eb`, `#1d4ed8`, `#60a5fa`, `#93c5fd`, `#bfdbfe`, `#3b82f6`) w `TOOLBAR_BUTTON_STYLE` i `CustomizableToolBar.set_edit_mode()` rolami palety Qt (`palette(highlight)`, `palette(link)`, `palette(link-visited)`, `palette(bright-text)`, `palette(highlighted-text)`), dzięki czemu nowo tworzone przyciski toolbaru od razu korzystają z aktywnego koloru akcentu bez ponownego uruchamiania aplikacji.
+  - Dodano lokalne `sync_widget_theme(target_root, recursive=True)` po `ToolbarManager.build_toolbar()`, dzięki czemu nowo utworzone kategorie i przyciski toolbaru dopasowują się do wszystkich 4 wbudowanych motywów i motywów własnych bez przebudowy motywu całej aplikacji ani unieważniania cache płótna, tilesetów czy minimapy.
+- **Filtr motywów dla dynamicznie tworzonych widgetów potomnych (`styles.py`):**
+  - Naprawiono pomijanie w `_ThemeStyleFilter.eventFilter()` nowo utworzonych lub wcześniej ukrytych widgetów potomnych z lokalnym inline QSS lub metodą `_apply_application_theme`, gdy ich okno główne miało już zapisaną sygnaturę `_tmm_widget_theme_sig`, zachowując jednocześnie szybką ścieżkę dla zwykłych kontrolek i całą wydajność z wersji 9.11.2 (mediana zmiany akcentu: 36,4 ms).
+
 ## [9.11.4] - 2026-12-14
 
 ### Naprawiono — Automatyczne aktualizacje Windows Setup i Windows Portable

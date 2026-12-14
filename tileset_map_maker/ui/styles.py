@@ -355,6 +355,12 @@ def _apply_theme_to_widget(
                 button.setIcon(IconFactory.get_icon(icon_name, 16))
                 button.setIconSize(QSize(14, 14))
 
+    app = QApplication.instance()
+    if app is not None:
+        applied_sig = getattr(app, "_tmm_applied_theme_sig", None)
+        if applied_sig is not None:
+            widget.setProperty("_tmm_widget_theme_sig", applied_sig)
+
     if recursive:
         for child in widget.findChildren(
             QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly
@@ -368,6 +374,26 @@ def _apply_theme_to_widget(
                 font_size_pt=font_size_pt,
                 update_dock_icons=update_dock_icons,
             )
+
+
+def sync_widget_theme(widget: QWidget, *, recursive: bool = True) -> None:
+    """Apply the currently active theme/accent to a dynamically created or rebuilt widget subtree.
+
+    Does not touch unrelated windows, global QSS, or canvas/tileset/minimap caches.
+    """
+    if widget is None:
+        return
+    app = QApplication.instance()
+    if app is None:
+        return
+    mgr = get_theme_manager()
+    active = mgr.get_active_theme()
+    _apply_theme_to_widget(
+        widget,
+        active,
+        recursive=recursive,
+        update_dock_icons=isinstance(widget, QDockWidget),
+    )
 
 
 class _ThemeStyleFilter(QObject):
@@ -385,11 +411,24 @@ class _ThemeStyleFilter(QObject):
             if app is not None:
                 applied_sig = getattr(app, "_tmm_applied_theme_sig", None)
                 if applied_sig is not None and watched.property("_tmm_widget_theme_sig") != applied_sig:
-                    # If the widget's top-level window is already styled for this sig, skip redundant child work
+                    # Skip redundant work for plain child widgets (no local inline stylesheet or
+                    # custom theme hook) when their top-level window is already styled for this sig.
+                    # Dynamically created or previously hidden widgets WITH an inline stylesheet
+                    # or custom theme hook MUST still be re-themed so custom accents are never lost.
                     win = watched.window()
-                    if win is not None and win is not watched and win.property("_tmm_widget_theme_sig") == applied_sig:
-                        watched.setProperty("_tmm_widget_theme_sig", applied_sig)
-                        return False
+                    if (
+                        win is not None
+                        and win is not watched
+                        and win.property("_tmm_widget_theme_sig") == applied_sig
+                    ):
+                        has_inline = bool(
+                            watched.styleSheet()
+                            or watched.property("_tmm_original_theme_stylesheet")
+                        )
+                        has_hook = callable(getattr(watched, "_apply_application_theme", None))
+                        if not has_inline and not has_hook:
+                            watched.setProperty("_tmm_widget_theme_sig", applied_sig)
+                            return False
                     self._in_filter = True
                     try:
                         watched.setProperty("_tmm_widget_theme_sig", applied_sig)

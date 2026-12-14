@@ -109,20 +109,22 @@ TOOLBAR_BUTTON_STYLE = """
     QToolButton:hover {
         background: #3f3f46;
         color: #ffffff;
-        border-color: #60a5fa;
+        border-color: palette(link);
     }
     QToolButton:pressed {
-        background: #1d4ed8;
-        border-color: #2563eb;
+        background: palette(link-visited);
+        color: palette(highlighted-text);
+        border-color: palette(highlight);
     }
     QToolButton:checked {
-        background: #2563eb;
-        color: #ffffff;
-        border: 1px solid #93c5fd;
+        background: palette(highlight);
+        color: palette(highlighted-text);
+        border: 1px solid palette(bright-text);
     }
     QToolButton:checked:hover {
-        background: #1d4ed8;
-        border-color: #bfdbfe;
+        background: palette(link-visited);
+        color: palette(highlighted-text);
+        border-color: palette(bright-text);
     }
     QToolButton:disabled {
         background: #18181b;
@@ -790,7 +792,7 @@ class CustomizableToolBar(QToolBar):
             self.setStyleSheet("""
                 QToolBar {
                     background-color: #1a1b22;
-                    border: 1px dashed #3b82f6;
+                    border: 1px dashed palette(highlight);
                     border-radius: 4px;
                     padding: 2px;
                 }
@@ -3382,6 +3384,9 @@ class ToolbarManager(QObject):
             if cat.visible
         ]
         self._populate_single_toolbar(self.toolbar, all_categories)
+        from .styles import sync_widget_theme
+        target_root = getattr(self.toolbar, "container", self.toolbar)
+        sync_widget_theme(target_root, recursive=True)
         self.layout_changed.emit()
 
     def _populate_single_toolbar(self, target_toolbar: QToolBar, categories: List[ToolbarCategoryDef]) -> None:

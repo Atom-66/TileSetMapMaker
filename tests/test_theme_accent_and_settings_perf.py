@@ -231,6 +231,136 @@ class TestThemeAccentAndSettingsPerformance(unittest.TestCase):
         dlg.reject()
         dlg.deleteLater()
 
+    def test_toolbar_customization_preserves_custom_accent_and_rendering(self) -> None:
+        """Custom accent colors must survive toolbar reordering, hide/show, reset, all themes,
+        dynamic child widget creation, and repeated rebuilds without leaking widgets."""
+        from PyQt6.QtGui import QColor
+        from PyQt6.QtWidgets import QPushButton, QToolButton
+        from tileset_map_maker.ui import styles
+        from tileset_map_maker.ui.main_window import MainWindow
+        from tileset_map_maker.ui.toolbar_manager import ToolbarCategoryWidget
+
+        win = MainWindow(config_manager=self.cfg)
+        win.resize(1280, 760)
+        win.show()
+        QCoreApplication.processEvents()
+
+        def _sample_checked_toolbar_bg() -> QColor:
+            win.act_grid.setChecked(True)
+            QCoreApplication.processEvents()
+            btn = win.toolbar_manager.items["grid"].button
+            self.assertIsNotNone(btn)
+            self.assertTrue(btn.isChecked())
+            img = btn.grab().toImage()
+            # Sample interior background near corner (avoids 1px border & centered icon strokes)
+            return img.pixelColor(3, 3)
+
+        def _assert_close_to_color(actual: QColor, expected_hex: str, label: str) -> None:
+            exp = QColor(expected_hex)
+            dr = abs(actual.red() - exp.red())
+            dg = abs(actual.green() - exp.green())
+            db = abs(actual.blue() - exp.blue())
+            self.assertLessEqual(
+                max(dr, dg, db),
+                45,
+                f"{label}: rendered {actual.name()} does not match expected accent {expected_hex}",
+            )
+
+        try:
+            # 1. Green custom accent + reorder toolbar buttons without restarting
+            self.theme_mgr.set_active_theme("dark", persist=False)
+            self.theme_mgr.set_accent_override("custom", "#22c55e", persist=False)
+            QCoreApplication.processEvents()
+            _assert_close_to_color(_sample_checked_toolbar_bg(), "#22c55e", "initial green")
+
+            with patch.object(styles, "apply_theme_definition", wraps=styles.apply_theme_definition) as mock_full:
+                view_cat = win.toolbar_manager.categories["view"]
+                original_order = list(view_cat.item_ids)
+                if len(original_order) >= 2:
+                    view_cat.item_ids = list(reversed(original_order))
+                win.toolbar_manager.build_toolbar()
+                QCoreApplication.processEvents()
+                # Must NOT trigger a full application theme rebuild!
+                self.assertEqual(mock_full.call_count, 0)
+            _assert_close_to_color(_sample_checked_toolbar_bg(), "#22c55e", "after reorder")
+
+            # 2. Hide and re-show button
+            win.toolbar_manager.set_item_visible("grid", False)
+            QCoreApplication.processEvents()
+            win.toolbar_manager.set_item_visible("grid", True)
+            QCoreApplication.processEvents()
+            _assert_close_to_color(_sample_checked_toolbar_bg(), "#22c55e", "after hide/show")
+
+            # 3. Reset toolbar to default layout
+            win.toolbar_manager.reset_to_default()
+            QCoreApplication.processEvents()
+            _assert_close_to_color(_sample_checked_toolbar_bg(), "#22c55e", "after reset_to_default")
+
+            # 4. Change accent to red, purple, and arbitrary HEX, then customize toolbar each time
+            for hex_color in ("#ef4444", "#a855f7", "#eab308"):
+                self.theme_mgr.set_accent_override("custom", hex_color, persist=False)
+                QCoreApplication.processEvents()
+                win.toolbar_manager.build_toolbar()
+                QCoreApplication.processEvents()
+                _assert_close_to_color(_sample_checked_toolbar_bg(), hex_color, f"after rebuild ({hex_color})")
+
+            # 5. All 4 built-in themes + custom theme after toolbar rebuild
+            self.theme_mgr.set_accent_override("custom", "#10b981", persist=False)
+            for theme_id in ("dark", "light", "high_contrast", "forest_adventure"):
+                self.theme_mgr.set_active_theme(theme_id, persist=False)
+                QCoreApplication.processEvents()
+                win.toolbar_manager.build_toolbar()
+                QCoreApplication.processEvents()
+                eff_accent = self.theme_mgr.get_active_theme().tokens["accent"]
+                _assert_close_to_color(_sample_checked_toolbar_bg(), eff_accent, f"theme={theme_id}")
+
+            # Custom user theme with green accent
+            custom_theme = self.theme_mgr.get_theme("dark").copy(
+                new_id="", new_name="Toolbar Custom Green", builtin=False
+            )
+            custom_theme.tokens["accent"] = "#16a34a"
+            custom_theme.tokens["active_tool_bg"] = "#16a34a"
+            saved_custom = self.theme_mgr.save_custom_theme(custom_theme)
+            try:
+                self.theme_mgr.set_accent_override("theme", persist=False)
+                self.theme_mgr.set_active_theme(saved_custom.id, persist=False)
+                QCoreApplication.processEvents()
+                win.toolbar_manager.build_toolbar()
+                QCoreApplication.processEvents()
+                _assert_close_to_color(_sample_checked_toolbar_bg(), "#16a34a", "custom theme after rebuild")
+            finally:
+                self.theme_mgr.delete_custom_theme(saved_custom.id)
+
+            # 6. Dynamically created child widget with legacy blue inline QSS gets re-themed on Show
+            self.theme_mgr.set_active_theme("dark", persist=False)
+            self.theme_mgr.set_accent_override("custom", "#22c55e", persist=False)
+            QCoreApplication.processEvents()
+            dyn_btn = QPushButton("Dynamic", win)
+            dyn_btn.setStyleSheet("QPushButton { background: #2563eb; color: #ffffff; }")
+            dyn_btn.show()
+            QCoreApplication.processEvents()
+            self.assertNotIn("#2563eb", dyn_btn.styleSheet().lower())
+            dyn_btn.deleteLater()
+
+            # 7. Repeated toolbar rebuilds (30x) do not accumulate QToolButton or category widgets
+            QCoreApplication.processEvents()
+            btn_count_before = len(win.toolbar.container.findChildren(QToolButton))
+            cat_count_before = len(win.toolbar.container.findChildren(ToolbarCategoryWidget))
+            for _ in range(30):
+                win.toolbar_manager.build_toolbar()
+                QCoreApplication.processEvents()
+            btn_count_after = len(win.toolbar.container.findChildren(QToolButton))
+            cat_count_after = len(win.toolbar.container.findChildren(ToolbarCategoryWidget))
+            self.assertEqual(btn_count_before, btn_count_after)
+            self.assertEqual(cat_count_before, cat_count_after)
+            _assert_close_to_color(_sample_checked_toolbar_bg(), "#22c55e", "after 30 rebuilds")
+        finally:
+            self.theme_mgr.set_accent_override("theme", persist=False)
+            self.theme_mgr.set_active_theme("dark", persist=False)
+            win.project.is_modified = False
+            win.close()
+            QCoreApplication.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

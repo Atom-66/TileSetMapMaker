@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.11.5] - 2026-12-14
+
+### Fixed — Preserve Custom Accent Colors During Toolbar Customization & Dynamic Widget Creation
+- **Palette-Backed Toolbar Button Styles (`toolbar_manager.py`):**
+  - Replaced hardcoded blue accent hex literals (`#2563eb`, `#1d4ed8`, `#60a5fa`, `#93c5fd`, `#bfdbfe`, `#3b82f6`) in `TOOLBAR_BUTTON_STYLE` and `CustomizableToolBar.set_edit_mode()` with Qt palette accent roles (`palette(highlight)`, `palette(link)`, `palette(link-visited)`, `palette(bright-text)`, `palette(highlighted-text)`), ensuring recreated toolbar buttons immediately inherit the active custom accent color without restarting.
+  - Added scoped `sync_widget_theme(target_root, recursive=True)` after `ToolbarManager.build_toolbar()` so newly created toolbar categories and buttons match all 4 built-in themes and custom themes without rebuilding the global application theme or invalidating canvas/tileset/minimap caches.
+- **Dynamic Child Widget Theme Filter (`styles.py`):**
+  - Fixed `_ThemeStyleFilter.eventFilter()` skipping dynamically created or previously hidden child widgets that carry an inline stylesheet or custom `_apply_application_theme` hook when their parent top-level window already matched `_tmm_widget_theme_sig`, while preserving the fast-path skip for plain widgets and all v9.11.2 theme/settings performance gains (accent change median: 36.4 ms).
+
 ## [9.11.4] - 2026-12-14
 
 ### Fixed — Windows Setup & Windows Portable Automatic Updates
