@@ -212,11 +212,9 @@ jobs:
             return $p.ExitCode
           }
 
-          # 1. Run cross-platform & Windows-specific updater unit tests natively on Windows
-          Write-Host ">>> [1/5] Running cross-platform & Windows updater unit tests..."
-          & python -m unittest `
-            tests.test_auto_updater.TestAutoUpdaterCore `
-            tests.test_auto_updater.TestAutoUpdaterEndToEnd.test_windows_setup_and_portable_update_hardening -v
+          # 1. Run pure-Python cross-platform & Windows updater core unit tests (no QApplication teardown in unittest)
+          Write-Host ">>> [1/5] Running cross-platform & Windows updater core unit tests..."
+          & python -m unittest tests.test_auto_updater.TestAutoUpdaterCore -v
           if ($LASTEXITCODE -ne 0) {
             throw "Updater unit tests failed with exit code $LASTEXITCODE"
           }
