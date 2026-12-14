@@ -63,6 +63,16 @@ def _ensure_qapp() -> QApplication:
     return app
 
 
+def tearDownModule() -> None:
+    global _QAPP_REF
+    app = QApplication.instance()
+    if app is not None:
+        app.processEvents()
+        app.quit()
+        app.processEvents()
+    _QAPP_REF = None
+
+
 def _pump_until(predicate, timeout_ms: int = 8000) -> bool:
     deadline = time.monotonic() + (timeout_ms / 1000.0)
     while time.monotonic() < deadline:
