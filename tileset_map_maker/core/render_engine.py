@@ -475,11 +475,21 @@ class RenderEngine:
         has_pop_dirty = hasattr(layer, "pop_dirty_cells")
         local_pm_cache: dict = {}
 
-        # Guard against LRU cache thrashing when zoomed far out on huge multi-layer maps:
-        # if visible chunks across all visible layers would exceed the cache budget,
-        # draw visible tiles directly without allocating/evicting throwaway QPixmaps.
+        # Choose nearest-neighbor LOD factor when zoomed out so large multi-layer
+        # viewports (e.g. 25%-50% zoom on 32px/48px maps) fit easily in ChunkCache
+        # without ever thrashing or falling back to slow per-tile loops.
+        view_scale = abs(painter.transform().m11())
+        if view_scale <= 0.28 and chunk_px >= 128:
+            lod = 4
+        elif view_scale <= 0.55 and chunk_px >= 64:
+            lod = 2
+        else:
+            lod = 1
+        lod_px = max(1, chunk_px // lod)
+
+        # Guard against LRU cache thrashing when zoomed extremely far out on huge maps:
         visible_chunks = (max_cx - min_cx + 1) * (max_cy - min_cy + 1)
-        chunk_bytes = chunk_px * chunk_px * 4
+        chunk_bytes = lod_px * lod_px * 4
         layer_mul = max(1, getattr(self, "_active_visible_layer_count", 1))
         if visible_chunks * chunk_bytes * layer_mul > self._chunk_cache_limit_bytes:
             for r in range(min_row, max_row + 1):
@@ -498,7 +508,8 @@ class RenderEngine:
                 c1 = c0 + cs
                 x_px = c0 * ts
                 rev = layer.get_chunk_revision(cx, cy) if has_get_rev else (0, 0)
-                slot_key = (self._chunk_generation, asset_gen, layer.id, cx, cy, ts)
+                base_key = (self._chunk_generation, asset_gen, layer.id, cx, cy, ts)
+                slot_key = base_key if lod == 1 else (self._chunk_generation, asset_gen, layer.id, cx, cy, ts, lod)
 
                 cached = self._chunk_cache.get(slot_key)
                 if cached is not None:
@@ -507,16 +518,24 @@ class RenderEngine:
                         self._chunk_hits += 1
                         self._chunk_cache.move_to_end(slot_key)
                         if pm is not None:
-                            painter.drawPixmap(x_px, y_px, pm)
+                            if lod == 1:
+                                painter.drawPixmap(x_px, y_px, pm)
+                            else:
+                                painter.drawPixmap(
+                                    QRectF(x_px, y_px, chunk_px, chunk_px),
+                                    pm,
+                                    QRectF(0, 0, pm.width(), pm.height()),
+                                )
                         if dyn_items:
                             for ditem in dyn_items:
                                 self.draw_item(painter, ditem, ts)
                         continue
 
-                    # Fast-path in-place partial patch when <= 24 cells changed in this chunk
-                    dirty_cells = layer.pop_dirty_cells(cx, cy) if has_pop_dirty else None
+                    # Fast-path in-place partial patch when <= 24 cells changed in this chunk (full-res LOD=1)
+                    dirty_cells = layer.pop_dirty_cells(cx, cy) if (has_pop_dirty and lod == 1) else None
                     if (
-                        pm is not None
+                        lod == 1
+                        and pm is not None
                         and c_rev[0] == rev[0]
                         and dirty_cells
                         and len(dirty_cells) <= 24
@@ -553,8 +572,41 @@ class RenderEngine:
                     self._chunk_cache.pop(slot_key, None)
                     self._chunk_cache_bytes = max(0, self._chunk_cache_bytes - byte_size)
                 else:
-                    if has_pop_dirty:
+                    if has_pop_dirty and lod == 1:
                         layer.pop_dirty_cells(cx, cy)
+
+                # Fast LOD derivation: if full-res LOD=1 chunk is already cached & current,
+                # downsample it via nearest-neighbor instead of re-iterating 256 tiles.
+                if lod > 1:
+                    full_cached = self._chunk_cache.get(base_key)
+                    if full_cached is not None:
+                        fpm, _, f_rev, f_tcount, f_dyn = full_cached
+                        if f_rev == rev and f_tcount == tile_count:
+                            self._chunk_hits += 1
+                            if fpm is not None:
+                                pm_lod = fpm.scaled(
+                                    lod_px,
+                                    lod_px,
+                                    Qt.AspectRatioMode.IgnoreAspectRatio,
+                                    Qt.TransformationMode.FastTransformation,
+                                )
+                                byte_size = lod_px * lod_px * 4
+                            else:
+                                pm_lod = None
+                                byte_size = 0
+                            self._chunk_cache[slot_key] = (pm_lod, byte_size, rev, tile_count, f_dyn)
+                            self._chunk_cache_bytes += byte_size
+                            self._evict_chunk_cache()
+                            if pm_lod is not None:
+                                painter.drawPixmap(
+                                    QRectF(x_px, y_px, chunk_px, chunk_px),
+                                    pm_lod,
+                                    QRectF(0, 0, pm_lod.width(), pm_lod.height()),
+                                )
+                            if f_dyn:
+                                for ditem in f_dyn:
+                                    self.draw_item(painter, ditem, ts)
+                            continue
 
                 self._chunk_misses += 1
                 static_items: List[MapItem] = []
@@ -576,21 +628,31 @@ class RenderEngine:
                 pm_out: Optional[QPixmap] = None
                 byte_size = 0
                 if static_items:
-                    pm_out = QPixmap(chunk_px, chunk_px)
+                    pm_out = QPixmap(lod_px, lod_px)
                     pm_out.fill(Qt.GlobalColor.transparent)
                     cp = QPainter(pm_out)
                     cp.setRenderHint(QPainter.RenderHint.Antialiasing, False)
                     cp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+                    if lod > 1:
+                        inv = 1.0 / lod
+                        cp.scale(inv, inv)
                     for item in static_items:
                         self._draw_static_item_fast(cp, item, ts, x_px, y_px, local_pm_cache)
                     cp.end()
-                    byte_size = chunk_px * chunk_px * 4
+                    byte_size = lod_px * lod_px * 4
 
                 self._chunk_cache[slot_key] = (pm_out, byte_size, rev, tile_count, dynamic_items)
                 self._chunk_cache_bytes += byte_size
                 self._evict_chunk_cache()
                 if pm_out is not None:
-                    painter.drawPixmap(x_px, y_px, pm_out)
+                    if lod == 1:
+                        painter.drawPixmap(x_px, y_px, pm_out)
+                    else:
+                        painter.drawPixmap(
+                            QRectF(x_px, y_px, chunk_px, chunk_px),
+                            pm_out,
+                            QRectF(0, 0, pm_out.width(), pm_out.height()),
+                        )
                 if dynamic_items:
                     for ditem in dynamic_items:
                         self.draw_item(painter, ditem, ts)

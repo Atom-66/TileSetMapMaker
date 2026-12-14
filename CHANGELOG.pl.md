@@ -4,6 +4,18 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.5] - 2026-12-14
+
+### Wydajność i stabilność — LOD ChunkCache (nearest-neighbor), weryfikacja pamięci i wycieków
+- **Wielopoziomowy LOD `ChunkCache` (`RenderEngine`):**
+  - Dodano automatyczne chunki LOD `2×` (`zoom ≤ 0.55`) i `4×` (`zoom ≤ 0.28`) z ostrym skalowaniem nearest-neighbor (`FastTransformation`), wyprowadzane z gotowych chunków 1× — wyeliminowano przycięcia podczas oddalania i przesuwania dla wszystkich rozmiarów kafelków (`16×16`–`64×64`):
+    - `Zoom 25–200%` (256×256 5L): `p95` spadło ze `130,30 ms` do **`4,61 ms`** (`p99 = 4,66 ms`, **28× szybciej**).
+    - `Pan 50%` (256×256 5L, 32 px): `p95 = 3,46 ms`, `p99 = 3,47 ms` (**4,2× szybciej** vs `14,55 ms`).
+    - `Pan 50%` (128×128 5L, 48 px): `p95 = 3,73 ms`, `p99 = 3,78 ms` (**5,4× szybciej** vs `20,36 ms`).
+- **Zwalnianie bufora widoku i audyt pamięci/wycieków:**
+  - Dodano natychmiastowe zwalnianie `MapCanvas._viewport_cache` w `set_project()`.
+  - Zweryfikowano brak wycieków pamięci w 30 kolejnych cyklach otwierania/zamykania projektu (`119,10 → 119,57 MB` RSS otwarty; `30,46 → 29,38 MB` USS po zamknięciu) oraz potwierdzono koszt izolowanej mapy `512×512` (2L) na poziomie **`283,59 MB` RSS / `256,74 MB` PSS / `254,64 MB` USS** (`-64%` względem `v9.4.0`).
+
 ## [9.6.4] - 2026-12-14
 
 ### Wydajność — Płynność głównego obszaru edycji (Map Canvas) i eliminacja thrashingu ChunkCache

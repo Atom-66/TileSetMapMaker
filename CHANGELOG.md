@@ -4,6 +4,18 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.5] - 2026-12-14
+
+### Performance & Stability — Nearest-Neighbor LOD ChunkCache, Memory & Leak Verification
+- **Nearest-Neighbor LOD `ChunkCache` (`RenderEngine`):**
+  - Added automatic `2×` (`zoom ≤ 0.55`) and `4×` (`zoom ≤ 0.28`) nearest-neighbor LOD chunks derived directly from cached full-res chunks (`FastTransformation`) — eliminating zoomed-out cache thrashing and per-tile fallback stalls across all tile sizes (`16×16`–`64×64`):
+    - `Zoom 25–200%` (256×256 5L): `p95` dropped from `130.30 ms` to **`4.61 ms`** (`p99 = 4.66 ms`, **28× faster**).
+    - `Pan 50%` (256×256 5L, 32 px): `p95 = 3.46 ms`, `p99 = 3.47 ms` (**4.2× faster** vs `14.55 ms`).
+    - `Pan 50%` (128×128 5L, 48 px): `p95 = 3.73 ms`, `p99 = 3.78 ms` (**5.4× faster** vs `20.36 ms`).
+- **Viewport Cache Cleanup & Isolated Memory/Leak Verification:**
+  - Cleared `MapCanvas._viewport_cache` on `set_project()` to release previous project backing pixmaps immediately.
+  - Verified zero memory leaks over 30 consecutive open→render→close cycles (`119.10 → 119.57 MB` RSS open; `30.46 → 29.38 MB` USS after close) and confirmed `512×512` (2L) isolated footprint at **`283.59 MB` RSS / `256.74 MB` PSS / `254.64 MB` USS** (`-64%` vs `v9.4.0`).
+
 ## [9.6.4] - 2026-12-14
 
 ### Performance — Smooth Interactive Map Canvas & Zero-Thrash ChunkCache

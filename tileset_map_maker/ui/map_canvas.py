@@ -120,6 +120,9 @@ class MapCanvas(QWidget):
         self.project = project
         self.tool_context.project = project
         self.tool_context.active_layer = project.get_active_layer()
+        self._viewport_cache = None
+        self._viewport_cache_key = None
+        self._has_visible_animation = False
         self.fit_to_view()
         self.update()
 
