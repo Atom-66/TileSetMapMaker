@@ -4,6 +4,19 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.9.0] - 2026-12-14
+
+### Dodano — Konfigurowalny domyślny rozmiar kafelków mapy
+- **Ustawienie domyślnego rozmiaru kafelków mapy (`preferences_dialog.py`, `config_manager.py`, `localization.py`):**
+  - Rozbudowano zakładkę `Płótno i Siatka` w Ustawieniach o opcję **Domyślny rozmiar kafelków mapy** (`PL`) / **Default Map Tile Size** (`EN`) z gotowymi rozmiarami `16×16`, `24×24`, `32×32` (domyślny fabryczny), `32×48`, `48×48`, `64×64`, `96×96`, `128×128` oraz trybem **Własny** z niezależnymi polami szerokości i wysokości (`8–512 px`).
+  - Zapisywanie ustawienia w `ConfigManager` (`default_map_tile_width`, `default_map_tile_height`) w pełni niezależnie od domyślnego rozmiaru kafelków tilesetu w zakładce Import tilesetów.
+- **Obsługa przy uruchomieniu, nowym projekcie i nowej mapie (`main_window.py`, `map_settings_dialog.py`):**
+  - Usunięto sztywno zakodowane wartości `32×32` w `MainWindow.__init__` oraz `MainWindow.new_project()`, zastępując je odczytem zapisanego domyślnego rozmiaru kafelków mapy.
+  - Dodano okno `NewMapDialog` wstępnie wypełnione globalnym domyślnym rozmiarem kafelków, pozwalające ręcznie zmienić rozmiar dla konkretnej mapy bez nadpisywania ustawienia globalnego.
+  - Zmiana ustawienia globalnego nigdy nie modyfikuje już otwartych map ani zapisanych projektów `.tmmap`; wczytywanie istniejących projektów zawsze zachowuje zapisany w nich rozmiar kafelków.
+- **Zgodność z prostokątnymi kafelkami siatki (`map_model.py`, `project.py`, `render_engine.py`, `map_canvas.py`, `external_formats.py`):**
+  - Dodano wstecznie kompatybilną obsługę `tile_width` i `tile_height` w `MapModel` i `Project` (z zachowaniem zgodności `tile_size` dla map kwadratowych i starszych plików `.tmmap`) w renderowaniu siatki, przeliczaniu współrzędnych, pasku stanu i eksporcie TMX.
+
 ## [9.8.0] - 2026-12-14
 
 ### Naprawiono — Responsywność okna Software Update i cykl automatycznego pobierania

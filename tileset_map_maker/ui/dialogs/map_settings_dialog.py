@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
-from typing import Optional
+from typing import Optional, Tuple
 from PyQt6.QtWidgets import (
     QDialog,
     QVBoxLayout,
     QHBoxLayout,
     QFormLayout,
+    QLabel,
+    QLineEdit,
     QSpinBox,
     QComboBox,
     QPushButton,
@@ -18,6 +20,11 @@ from ...models.project import Project
 from ..widgets.switch_toggle import SwitchToggle
 from ..icons import IconFactory
 from ...core.localization import tr
+from ...core.config_manager import (
+    DEFAULT_MAP_TILE_PRESETS,
+    DEFAULT_MAP_TILE_SIZE_MAX,
+    DEFAULT_MAP_TILE_SIZE_MIN,
+)
 
 
 class MapSettingsDialog(QDialog):
@@ -49,13 +56,50 @@ class MapSettingsDialog(QDialog):
         self.spin_height.setValue(self.project.map_height)
         form.addRow(tr("dialog.map.height"), self.spin_height)
 
-        # Tile Size (px)
-        self.combo_tile_size = QComboBox()
-        self.combo_tile_size.setEditable(True)
-        common_sizes = ["16", "24", "32", "48", "64", "128"]
-        self.combo_tile_size.addItems(common_sizes)
-        self.combo_tile_size.setCurrentText(str(self.project.tile_size))
-        form.addRow(tr("dialog.map.tile_size"), self.combo_tile_size)
+        # Tile Size (px) — presets + Custom W×H (local to this map only)
+        tile_size_container = QWidget(self)
+        tile_size_v = QVBoxLayout(tile_size_container)
+        tile_size_v.setContentsMargins(0, 0, 0, 0)
+        tile_size_v.setSpacing(6)
+
+        self.combo_tile_size = QComboBox(tile_size_container)
+        for pw, ph in DEFAULT_MAP_TILE_PRESETS:
+            self.combo_tile_size.addItem(f"{pw}×{ph}", f"{pw}x{ph}")
+        self.combo_tile_size.addItem(tr("settings.tile_size_custom"), "custom")
+        self.combo_tile_size.currentIndexChanged.connect(self._on_tile_size_combo_changed)
+        tile_size_v.addWidget(self.combo_tile_size)
+
+        self.custom_tile_widget = QWidget(tile_size_container)
+        custom_row = QHBoxLayout(self.custom_tile_widget)
+        custom_row.setContentsMargins(0, 0, 0, 0)
+        custom_row.setSpacing(6)
+        self.spin_tile_w = QSpinBox(self.custom_tile_widget)
+        self.spin_tile_w.setRange(DEFAULT_MAP_TILE_SIZE_MIN, DEFAULT_MAP_TILE_SIZE_MAX)
+        self.spin_tile_w.setSuffix(" px")
+        self.spin_tile_h = QSpinBox(self.custom_tile_widget)
+        self.spin_tile_h.setRange(DEFAULT_MAP_TILE_SIZE_MIN, DEFAULT_MAP_TILE_SIZE_MAX)
+        self.spin_tile_h.setSuffix(" px")
+        custom_row.addWidget(QLabel(tr("settings.tile_size_width"), self.custom_tile_widget))
+        custom_row.addWidget(self.spin_tile_w)
+        custom_row.addWidget(QLabel(tr("settings.tile_size_height"), self.custom_tile_widget))
+        custom_row.addWidget(self.spin_tile_h)
+        custom_row.addStretch()
+        tile_size_v.addWidget(self.custom_tile_widget)
+
+        cur_tw = int(getattr(self.project, "tile_width", self.project.tile_size))
+        cur_th = int(getattr(self.project, "tile_height", self.project.tile_size))
+        self.spin_tile_w.setValue(cur_tw)
+        self.spin_tile_h.setValue(cur_th)
+        preset_idx = self.combo_tile_size.findData(f"{cur_tw}x{cur_th}")
+        if preset_idx >= 0:
+            self.combo_tile_size.setCurrentIndex(preset_idx)
+            self.custom_tile_widget.setVisible(False)
+        else:
+            custom_idx = self.combo_tile_size.findData("custom")
+            self.combo_tile_size.setCurrentIndex(custom_idx if custom_idx >= 0 else 0)
+            self.custom_tile_widget.setVisible(True)
+
+        form.addRow(tr("dialog.map.tile_size"), tile_size_container)
 
         # Anchor for resizing
         self.combo_anchor = QComboBox()
@@ -106,19 +150,156 @@ class MapSettingsDialog(QDialog):
     def _update_color_btn(self) -> None:
         self.btn_color.setStyleSheet(f"background-color: {self.current_bg}; color: #ffffff;")
 
+    def _on_tile_size_combo_changed(self, _index: int) -> None:
+        data = self.combo_tile_size.currentData()
+        is_custom = data == "custom"
+        self.custom_tile_widget.setVisible(is_custom)
+        if isinstance(data, str) and "x" in data:
+            pw_s, ph_s = data.split("x", 1)
+            self.spin_tile_w.setValue(int(pw_s))
+            self.spin_tile_h.setValue(int(ph_s))
+
+    def _selected_tile_dimensions(self) -> Tuple[int, int]:
+        data = self.combo_tile_size.currentData()
+        if isinstance(data, str) and "x" in data:
+            pw_s, ph_s = data.split("x", 1)
+            return (int(pw_s), int(ph_s))
+        return (self.spin_tile_w.value(), self.spin_tile_h.value())
+
     def _save_settings(self) -> None:
         new_w = self.spin_width.value()
         new_h = self.spin_height.value()
-        try:
-            new_ts = int(self.combo_tile_size.currentText())
-        except ValueError:
-            new_ts = 32
+        new_tw, new_th = self._selected_tile_dimensions()
 
         anchors = ["top_left", "center", "bottom_right"]
         anchor_val = anchors[self.combo_anchor.currentIndex()]
 
         self.project.resize_map(new_w, new_h, anchor=anchor_val)
-        self.project.tile_size = new_ts
+        self.project.tile_width = new_tw
+        self.project.tile_height = new_th
         self.project.background_color = self.current_bg
         self.project.is_bg_transparent = self.chk_transparent.isChecked()
         self.accept()
+
+
+class NewMapDialog(QDialog):
+    """Dialog for creating a new map pre-filled with the global default map tile size.
+
+    Manual overrides apply only to the newly created map and never mutate the
+    global default tile size stored in ConfigManager.
+    """
+
+    def __init__(
+        self,
+        default_name: str,
+        default_width: int = 30,
+        default_height: int = 20,
+        default_tile_width: int = 32,
+        default_tile_height: int = 32,
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(tr("map.new_title"))
+        self.resize(380, 260)
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.edit_name = QLineEdit(default_name, self)
+        form.addRow(tr("dialog.new_map.name"), self.edit_name)
+
+        self.spin_width = QSpinBox(self)
+        self.spin_width.setRange(1, 2_147_483_647)
+        self.spin_width.setValue(max(1, int(default_width)))
+        form.addRow(tr("dialog.map.width"), self.spin_width)
+
+        self.spin_height = QSpinBox(self)
+        self.spin_height.setRange(1, 2_147_483_647)
+        self.spin_height.setValue(max(1, int(default_height)))
+        form.addRow(tr("dialog.map.height"), self.spin_height)
+
+        tile_size_container = QWidget(self)
+        tile_size_v = QVBoxLayout(tile_size_container)
+        tile_size_v.setContentsMargins(0, 0, 0, 0)
+        tile_size_v.setSpacing(6)
+
+        self.combo_tile_size = QComboBox(tile_size_container)
+        for pw, ph in DEFAULT_MAP_TILE_PRESETS:
+            self.combo_tile_size.addItem(f"{pw}×{ph}", f"{pw}x{ph}")
+        self.combo_tile_size.addItem(tr("settings.tile_size_custom"), "custom")
+        self.combo_tile_size.currentIndexChanged.connect(self._on_tile_size_combo_changed)
+        tile_size_v.addWidget(self.combo_tile_size)
+
+        self.custom_tile_widget = QWidget(tile_size_container)
+        custom_row = QHBoxLayout(self.custom_tile_widget)
+        custom_row.setContentsMargins(0, 0, 0, 0)
+        custom_row.setSpacing(6)
+        self.spin_tile_w = QSpinBox(self.custom_tile_widget)
+        self.spin_tile_w.setRange(DEFAULT_MAP_TILE_SIZE_MIN, DEFAULT_MAP_TILE_SIZE_MAX)
+        self.spin_tile_w.setSuffix(" px")
+        self.spin_tile_h = QSpinBox(self.custom_tile_widget)
+        self.spin_tile_h.setRange(DEFAULT_MAP_TILE_SIZE_MIN, DEFAULT_MAP_TILE_SIZE_MAX)
+        self.spin_tile_h.setSuffix(" px")
+        custom_row.addWidget(QLabel(tr("settings.tile_size_width"), self.custom_tile_widget))
+        custom_row.addWidget(self.spin_tile_w)
+        custom_row.addWidget(QLabel(tr("settings.tile_size_height"), self.custom_tile_widget))
+        custom_row.addWidget(self.spin_tile_h)
+        custom_row.addStretch()
+        tile_size_v.addWidget(self.custom_tile_widget)
+
+        tw = max(DEFAULT_MAP_TILE_SIZE_MIN, min(DEFAULT_MAP_TILE_SIZE_MAX, int(default_tile_width)))
+        th = max(DEFAULT_MAP_TILE_SIZE_MIN, min(DEFAULT_MAP_TILE_SIZE_MAX, int(default_tile_height)))
+        self.spin_tile_w.setValue(tw)
+        self.spin_tile_h.setValue(th)
+        preset_idx = self.combo_tile_size.findData(f"{tw}x{th}")
+        if preset_idx >= 0:
+            self.combo_tile_size.setCurrentIndex(preset_idx)
+            self.custom_tile_widget.setVisible(False)
+        else:
+            custom_idx = self.combo_tile_size.findData("custom")
+            self.combo_tile_size.setCurrentIndex(custom_idx if custom_idx >= 0 else 0)
+            self.custom_tile_widget.setVisible(True)
+
+        form.addRow(tr("dialog.map.tile_size"), tile_size_container)
+
+        layout.addLayout(form)
+        layout.addStretch()
+
+        btn_layout = QHBoxLayout()
+        btn_cancel = QPushButton(f" {tr('dialog.map.cancel')}")
+        btn_cancel.setIcon(IconFactory.get_icon("close", 14))
+        btn_cancel.clicked.connect(self.reject)
+
+        btn_create = QPushButton(f" {tr('dialog.new_map.create')}")
+        btn_create.setIcon(IconFactory.get_icon("add", 16))
+        btn_create.setProperty("class", "primary")
+        btn_create.clicked.connect(self.accept)
+
+        btn_layout.addWidget(btn_cancel)
+        btn_layout.addWidget(btn_create)
+        layout.addLayout(btn_layout)
+
+    def _on_tile_size_combo_changed(self, _index: int) -> None:
+        data = self.combo_tile_size.currentData()
+        is_custom = data == "custom"
+        self.custom_tile_widget.setVisible(is_custom)
+        if isinstance(data, str) and "x" in data:
+            pw_s, ph_s = data.split("x", 1)
+            self.spin_tile_w.setValue(int(pw_s))
+            self.spin_tile_h.setValue(int(ph_s))
+
+    def get_values(self) -> Tuple[str, int, int, int, int]:
+        """Returns (name, map_width, map_height, tile_width, tile_height)."""
+        data = self.combo_tile_size.currentData()
+        if isinstance(data, str) and "x" in data:
+            pw_s, ph_s = data.split("x", 1)
+            tw, th = int(pw_s), int(ph_s)
+        else:
+            tw, th = self.spin_tile_w.value(), self.spin_tile_h.value()
+        return (
+            self.edit_name.text().strip(),
+            self.spin_width.value(),
+            self.spin_height.value(),
+            tw,
+            th,
+        )

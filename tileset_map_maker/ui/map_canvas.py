@@ -270,9 +270,10 @@ class MapCanvas(QWidget):
 
     def pan_to_tile(self, col: int, row: int) -> None:
         """Centers the camera viewport on the given tile coordinates."""
-        ts = self.project.tile_size
-        px = col * ts + ts / 2
-        py = row * ts + ts / 2
+        tw = self.project.tile_width
+        th = self.project.tile_height
+        px = col * tw + tw / 2
+        py = row * th + th / 2
         self.pan_offset = QPointF(self.width() / 2 - px * self.zoom, self.height() / 2 - py * self.zoom)
         self.viewport_changed.emit()
         self.update()
@@ -288,9 +289,10 @@ class MapCanvas(QWidget):
 
     def screen_to_tile(self, screen_pos: QPointF) -> Tuple[int, int]:
         world = self.screen_to_world(screen_pos)
-        ts = self.project.tile_size
-        col = int(world.x() // ts)
-        row = int(world.y() // ts)
+        tw = self.project.tile_width
+        th = self.project.tile_height
+        col = int(world.x() // tw)
+        row = int(world.y() // th)
         return col, row
 
     def _screen_to_layer_tile(
@@ -299,8 +301,9 @@ class MapCanvas(QWidget):
         world = self.screen_to_world(screen_pos)
         if layer is not None:
             world = world - QPointF(layer.offset_x, layer.offset_y)
-        ts = self.project.tile_size
-        return int(world.x() // ts), int(world.y() // ts)
+        tw = self.project.tile_width
+        th = self.project.tile_height
+        return int(world.x() // tw), int(world.y() // th)
 
     def _world_rect_to_screen_rect(self, world_rect: QRectF, pad: int = 4) -> QRect:
         x0 = int(math.floor(self.pan_offset.x() + world_rect.left() * self.zoom)) - pad
@@ -583,8 +586,9 @@ class MapCanvas(QWidget):
             and effective_tool.last_preview_rect is not None
         ):
             r = effective_tool.last_preview_rect
-            ts = self.project.tile_size
-            rect_px = QRectF(r.left() * ts, r.top() * ts, r.width() * ts, r.height() * ts)
+            tw = self.project.tile_width
+            th = self.project.tile_height
+            rect_px = QRectF(r.left() * tw, r.top() * th, r.width() * tw, r.height() * th)
             if effective_tool.last_validation_ok:
                 pen_color = QColor("#38bdf8")
                 fill_color = QColor(56, 189, 248, 22)

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
-from .map_settings_dialog import MapSettingsDialog
+from .map_settings_dialog import MapSettingsDialog, NewMapDialog
 from .export_dialog import ExportDialog
 from .shortcuts_dialog import ShortcutsDialog
 from .tileset_import_dialog import TilesetImportDialog
@@ -10,6 +10,7 @@ from .update_dialog import UpdateDialog
 
 __all__ = [
     "MapSettingsDialog",
+    "NewMapDialog",
     "ExportDialog",
     "ShortcutsDialog",
     "TilesetImportDialog",

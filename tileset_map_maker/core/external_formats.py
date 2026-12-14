@@ -316,8 +316,8 @@ class TiledTMX:
             renderorder="right-down",
             width=str(map_model.map_width),
             height=str(map_model.map_height),
-            tilewidth=str(map_model.tile_size),
-            tileheight=str(map_model.tile_size),
+            tilewidth=str(getattr(map_model, "tile_width", map_model.tile_size)),
+            tileheight=str(getattr(map_model, "tile_height", map_model.tile_size)),
             infinite="0",
         )
         if not map_model.is_bg_transparent:

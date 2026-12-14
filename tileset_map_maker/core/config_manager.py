@@ -12,6 +12,52 @@ logger = logging.getLogger("ConfigManager")
 
 CONFIG_VERSION = 1
 
+DEFAULT_MAP_TILE_SIZE_MIN = 8
+DEFAULT_MAP_TILE_SIZE_MAX = 512
+DEFAULT_MAP_TILE_WIDTH = 32
+DEFAULT_MAP_TILE_HEIGHT = 32
+DEFAULT_MAP_TILE_PRESETS: Tuple[Tuple[int, int], ...] = (
+    (16, 16),
+    (24, 24),
+    (32, 32),
+    (32, 48),
+    (48, 48),
+    (64, 64),
+    (96, 96),
+    (128, 128),
+)
+
+
+def clamp_map_tile_dimension(value: Any, fallback: int = DEFAULT_MAP_TILE_WIDTH) -> int:
+    """Clamps a map tile dimension (px) to the supported engine range."""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = fallback
+    return max(DEFAULT_MAP_TILE_SIZE_MIN, min(DEFAULT_MAP_TILE_SIZE_MAX, parsed))
+
+
+def parse_tile_size_string(text: Any) -> Optional[Tuple[int, int]]:
+    """Parses a 'WxH' / 'W×H' or single integer string into (width, height)."""
+    if not isinstance(text, str):
+        return None
+    cleaned = text.strip().lower().replace("×", "x")
+    if not cleaned:
+        return None
+    if "x" in cleaned:
+        parts = cleaned.split("x", 1)
+        try:
+            w = clamp_map_tile_dimension(int(parts[0].strip()))
+            h = clamp_map_tile_dimension(int(parts[1].strip()))
+            return (w, h)
+        except ValueError:
+            return None
+    try:
+        v = clamp_map_tile_dimension(int(cleaned))
+        return (v, v)
+    except ValueError:
+        return None
+
 
 def get_config_dir() -> str:
     """Returns directory where persistent application configuration is stored."""
@@ -51,6 +97,8 @@ def get_default_config() -> Dict[str, Any]:
             "accent": "Błękit królewski (#3b82f6)",
             "font_size": "Standardowy (12 pt)",
             "tile_size": "32x32",
+            "default_map_tile_width": DEFAULT_MAP_TILE_WIDTH,
+            "default_map_tile_height": DEFAULT_MAP_TILE_HEIGHT,
             "show_grid": True,
             "show_hud": True,
             "checkerboard": True,
@@ -353,3 +401,33 @@ class ConfigManager:
         data = self.config_data.get("terrain_generator")
         if isinstance(data, dict):
             generator.load_from_dict(data)
+
+    # -------------------------------------------------------------
+    # Default Map Tile Size (separate from Tileset Import defaults)
+    # -------------------------------------------------------------
+
+    def get_default_map_tile_size(self) -> Tuple[int, int]:
+        """Returns persisted (width, height) in px for newly created maps."""
+        app_cfg = self.config_data.get("app_settings", {})
+        raw_w = app_cfg.get("default_map_tile_width")
+        raw_h = app_cfg.get("default_map_tile_height")
+        if raw_w is not None and raw_h is not None:
+            return (
+                clamp_map_tile_dimension(raw_w, DEFAULT_MAP_TILE_WIDTH),
+                clamp_map_tile_dimension(raw_h, DEFAULT_MAP_TILE_HEIGHT),
+            )
+        # Legacy fallback: parse app_settings["tile_size"] if present
+        parsed = parse_tile_size_string(app_cfg.get("tile_size"))
+        if parsed is not None:
+            return parsed
+        return (DEFAULT_MAP_TILE_WIDTH, DEFAULT_MAP_TILE_HEIGHT)
+
+    def set_default_map_tile_size(self, width: int, height: int) -> bool:
+        """Persists default (width, height) in px for new maps without mutating open maps."""
+        w = clamp_map_tile_dimension(width, DEFAULT_MAP_TILE_WIDTH)
+        h = clamp_map_tile_dimension(height, DEFAULT_MAP_TILE_HEIGHT)
+        app_cfg = self.config_data.setdefault("app_settings", {})
+        app_cfg["default_map_tile_width"] = w
+        app_cfg["default_map_tile_height"] = h
+        app_cfg["tile_size"] = f"{w}x{h}"
+        return self.save()

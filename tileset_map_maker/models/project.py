@@ -23,6 +23,8 @@ class Project:
         background_color: str = "#22242a",
         is_bg_transparent: bool = False,
         file_path: Optional[str] = None,
+        tile_width: Optional[int] = None,
+        tile_height: Optional[int] = None,
     ):
         self.id = str(uuid.uuid4())
         self.name = name
@@ -41,6 +43,8 @@ class Project:
             map_width=map_width,
             map_height=map_height,
             tile_size=tile_size,
+            tile_width=tile_width,
+            tile_height=tile_height,
             background_color=background_color,
             is_bg_transparent=is_bg_transparent,
         )
@@ -75,12 +79,16 @@ class Project:
         width: int = 30,
         height: int = 20,
         tile_size: int = 32,
+        tile_width: Optional[int] = None,
+        tile_height: Optional[int] = None,
     ) -> MapModel:
         m = MapModel(
             name=name,
             map_width=width,
             map_height=height,
             tile_size=tile_size,
+            tile_width=tile_width,
+            tile_height=tile_height,
         )
         self.maps[m.id] = m
         self.active_map_id = m.id
@@ -286,7 +294,23 @@ class Project:
 
     @tile_size.setter
     def tile_size(self, val: int):
-        self.get_active_map().tile_size = max(4, val)
+        self.get_active_map().tile_size = max(4, int(val))
+
+    @property
+    def tile_width(self) -> int:
+        return self.get_active_map().tile_width
+
+    @tile_width.setter
+    def tile_width(self, val: int):
+        self.get_active_map().tile_width = max(4, int(val))
+
+    @property
+    def tile_height(self) -> int:
+        return self.get_active_map().tile_height
+
+    @tile_height.setter
+    def tile_height(self, val: int):
+        self.get_active_map().tile_height = max(4, int(val))
 
     @property
     def background_color(self) -> str:
@@ -390,6 +414,8 @@ class Project:
             "map_width": active_m.map_width,
             "map_height": active_m.map_height,
             "tile_size": active_m.tile_size,
+            "tile_width": active_m.tile_width,
+            "tile_height": active_m.tile_height,
             "background_color": active_m.background_color,
             "is_bg_transparent": active_m.is_bg_transparent,
             "active_layer_id": active_m.active_layer_id,
@@ -398,11 +424,16 @@ class Project:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Project":
+        ts = data.get("tile_size", 32)
+        tw = data.get("tile_width", ts)
+        th = data.get("tile_height", ts)
         proj = cls(
             name=data.get("name", "Projekt"),
             map_width=data.get("map_width", 30),
             map_height=data.get("map_height", 20),
-            tile_size=data.get("tile_size", 32),
+            tile_size=ts,
+            tile_width=tw,
+            tile_height=th,
             background_color=data.get("background_color", "#22242a"),
             is_bg_transparent=data.get("is_bg_transparent", False),
         )

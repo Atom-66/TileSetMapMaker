@@ -138,13 +138,17 @@ class RenderEngine:
         self.animation_scheduler.enabled = bool(enabled)
 
     def get_map_dimensions_px(self, project: Project) -> Tuple[int, int]:
-        w_px = project.map_width * project.tile_size
-        h_px = project.map_height * project.tile_size
+        tw = getattr(project, "tile_width", project.tile_size)
+        th = getattr(project, "tile_height", project.tile_size)
+        w_px = project.map_width * tw
+        h_px = project.map_height * th
         return w_px, h_px
 
-    def calculate_item_bounding_rect(self, item: MapItem, tile_size: int) -> QRectF:
+    def calculate_item_bounding_rect(
+        self, item: MapItem, tile_size: int, tile_height: Optional[int] = None
+    ) -> QRectF:
         """Calculates transformed bounding box in pixel coordinates."""
-        px, py = item.get_pixel_pos(tile_size)
+        px, py = item.get_pixel_pos(tile_size, tile_height)
         w = item.dest_w * abs(item.scale_x)
         h = item.dest_h * abs(item.scale_y)
 
@@ -205,7 +209,9 @@ class RenderEngine:
             self._checkerboard_brushes[square_size] = brush
         painter.fillRect(rect, brush)
 
-    def draw_item(self, painter: QPainter, item: MapItem, tile_size: int) -> None:
+    def draw_item(
+        self, painter: QPainter, item: MapItem, tile_size: int, tile_height: Optional[int] = None
+    ) -> None:
         self.metrics.count_drawn_item()
         if item.source_w <= 0 or item.source_h <= 0:
             return
@@ -256,7 +262,9 @@ class RenderEngine:
         if not pixmap or pixmap.isNull():
             return
 
-        px_x, px_y, draw_w, draw_h = self._frame_geometry(item, tile_size, source_w, source_h)
+        px_x, px_y, draw_w, draw_h = self._frame_geometry(
+            item, tile_size, source_w, source_h, tile_height
+        )
         source_rect = QRectF(
             source_x, source_y, source_w, source_h
         )
@@ -328,8 +336,8 @@ class RenderEngine:
             painter.drawPixmap(dest_rect, pixmap, source_rect)
 
     @staticmethod
-    def _frame_geometry(item, tile_size, source_w, source_h):
-        px_x, px_y = item.get_pixel_pos(tile_size)
+    def _frame_geometry(item, tile_size, source_w, source_h, tile_height=None):
+        px_x, px_y = item.get_pixel_pos(tile_size, tile_height)
         draw_w = float(item.dest_w)
         draw_h = float(item.dest_h)
         # Preserve proportional multi-tile frame dimensions when a single MapItem
@@ -717,26 +725,27 @@ class RenderEngine:
 
     def _draw_layer_items(self, painter, layer, project, local_clip):
         # 1. Grid tiles with Chunk Caching & Viewport Culling
-        ts = project.tile_size
-        if self.chunk_caching_enabled and len(layer.tiles) > 32:
+        tw = getattr(project, "tile_width", project.tile_size)
+        th = getattr(project, "tile_height", project.tile_size)
+        if self.chunk_caching_enabled and tw == th and len(layer.tiles) > 32:
             if local_clip is not None:
-                min_col = int(math.floor(local_clip.left() / ts)) - 1
-                max_col = int(math.ceil(local_clip.right() / ts)) + 1
-                min_row = int(math.floor(local_clip.top() / ts)) - 1
-                max_row = int(math.ceil(local_clip.bottom() / ts)) + 1
+                min_col = int(math.floor(local_clip.left() / tw)) - 1
+                max_col = int(math.ceil(local_clip.right() / tw)) + 1
+                min_row = int(math.floor(local_clip.top() / th)) - 1
+                max_row = int(math.ceil(local_clip.bottom() / th)) + 1
             else:
                 min_col = 0
                 max_col = max(0, project.map_width - 1)
                 min_row = 0
                 max_row = max(0, project.map_height - 1)
             self._render_layer_tiles_chunked(
-                painter, layer, ts, min_col, max_col, min_row, max_row
+                painter, layer, tw, min_col, max_col, min_row, max_row
             )
         elif local_clip is not None and len(layer.tiles) > 32:
-            min_col = int(math.floor(local_clip.left() / ts)) - 1
-            max_col = int(math.ceil(local_clip.right() / ts)) + 1
-            min_row = int(math.floor(local_clip.top() / ts)) - 1
-            max_row = int(math.ceil(local_clip.bottom() / ts)) + 1
+            min_col = int(math.floor(local_clip.left() / tw)) - 1
+            max_col = int(math.ceil(local_clip.right() / tw)) + 1
+            min_row = int(math.floor(local_clip.top() / th)) - 1
+            max_row = int(math.ceil(local_clip.bottom() / th)) + 1
             visible_cell_count = max(0, max_col - min_col + 1) * max(
                 0, max_row - min_row + 1
             )
@@ -745,26 +754,26 @@ class RenderEngine:
                     for c in range(min_col, max_col + 1):
                         item = layer.tiles.get((c, r))
                         if item:
-                            self.draw_item(painter, item, ts)
+                            self.draw_item(painter, item, tw, th)
             else:
                 for item in layer.tiles.values():
-                    rect = self.calculate_item_bounding_rect(item, ts)
+                    rect = self.calculate_item_bounding_rect(item, tw, th)
                     if rect.intersects(local_clip):
-                        self.draw_item(painter, item, ts)
+                        self.draw_item(painter, item, tw, th)
         else:
             sorted_tiles = sorted(layer.tiles.values(), key=lambda t: (t.row, t.col))
             for item in sorted_tiles:
-                self.draw_item(painter, item, ts)
+                self.draw_item(painter, item, tw, th)
 
         # 2. Objects with culling
         sorted_objs = sorted(layer.objects, key=lambda o: (o.z_index, o.row, o.col))
         for obj in sorted_objs:
             if local_clip is not None:
-                ox, oy = obj.get_pixel_pos(ts)
+                ox, oy = obj.get_pixel_pos(tw, th)
                 obj_rect = QRectF(ox, oy, obj.dest_w * obj.scale_x, obj.dest_h * obj.scale_y)
                 if not obj_rect.intersects(local_clip):
                     continue
-            self.draw_item(painter, obj, ts)
+            self.draw_item(painter, obj, tw, th)
 
     def render(
         self,
@@ -930,12 +939,13 @@ class RenderEngine:
         grid_color: QColor,
         clip_rect: Optional[QRectF] = None,
     ) -> None:
-        ts = project.tile_size
+        tw = getattr(project, "tile_width", project.tile_size)
+        th = getattr(project, "tile_height", project.tile_size)
         w_px, h_px = self.get_map_dimensions_px(project)
 
         painter.save()
         # Skip sub-pixel inner grid lines when zoomed very far out (avoids moire & 1000+ useless lines)
-        screen_tile_px = ts * abs(painter.transform().m11())
+        screen_tile_px = min(tw, th) * abs(painter.transform().m11())
         if screen_tile_px >= 4.0:
             pen = QPen(grid_color)
             pen.setWidth(1)
@@ -946,13 +956,13 @@ class RenderEngine:
             if clip_rect is None:
                 min_x, max_x, min_y, max_y = 0, w_px, 0, h_px
             else:
-                min_x = max(0, int(clip_rect.left() // ts) * ts)
-                max_x = min(w_px, math.ceil(clip_rect.right() / ts) * ts)
-                min_y = max(0, int(clip_rect.top() // ts) * ts)
-                max_y = min(h_px, math.ceil(clip_rect.bottom() / ts) * ts)
+                min_x = max(0, int(clip_rect.left() // tw) * tw)
+                max_x = min(w_px, math.ceil(clip_rect.right() / tw) * tw)
+                min_y = max(0, int(clip_rect.top() // th) * th)
+                max_y = min(h_px, math.ceil(clip_rect.bottom() / th) * th)
 
-            lines = [QLineF(x, min_y, x, max_y) for x in range(min_x, max_x + 1, ts)]
-            lines.extend(QLineF(min_x, y, max_x, y) for y in range(min_y, max_y + 1, ts))
+            lines = [QLineF(x, min_y, x, max_y) for x in range(min_x, max_x + 1, tw)]
+            lines.extend(QLineF(min_x, y, max_x, y) for y in range(min_y, max_y + 1, th))
             if lines:
                 painter.drawLines(lines)
 

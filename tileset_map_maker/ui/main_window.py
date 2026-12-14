@@ -60,7 +60,7 @@ from .widgets.switch_toggle import SwitchToggle
 from .widgets.update_toast import UpdateToastWidget
 from .toolbar_manager import ToolbarManager, CustomizableToolBar, ToolbarEditModeBanner
 from .minimap_widget import MinimapWidget
-from .dialogs import MapSettingsDialog, ExportDialog, ShortcutsDialog, PreferencesDialog, UpdateDialog
+from .dialogs import MapSettingsDialog, NewMapDialog, ExportDialog, ShortcutsDialog, PreferencesDialog, UpdateDialog
 from .dock_manager import DockManager
 from .drag_safety import DragSafetyManager
 from .dialogs.path_generator_dialog import PathGeneratorDialog
@@ -110,7 +110,14 @@ class MainWindow(QMainWindow):
         # Core systems
         self.asset_manager = AssetManager()
         self.asset_manager.set_import_defaults_provider(self.config_manager)
-        self.project = Project(map_width=30, map_height=20, tile_size=32)
+        def_tw, def_th = self.config_manager.get_default_map_tile_size()
+        self.project = Project(
+            map_width=30,
+            map_height=20,
+            tile_size=def_tw,
+            tile_width=def_tw,
+            tile_height=def_th,
+        )
         if self.localization.get_language() == "en":
             active_m = self.project.get_active_map()
             if active_m and active_m.name == "Główna Mapa":
@@ -1731,20 +1738,27 @@ class MainWindow(QMainWindow):
         self.canvas.update()
 
     def _on_new_map_requested(self) -> None:
-        name, ok = QInputDialog.getText(
-            self,
-            tr("map.new_title"),
-            tr("map.new_prompt"),
-            text=tr("map.default_name", index=len(self.project.maps) + 1),
+        def_tw, def_th = self.config_manager.get_default_map_tile_size()
+        dialog = NewMapDialog(
+            default_name=tr("map.default_name", index=len(self.project.maps) + 1),
+            default_width=30,
+            default_height=20,
+            default_tile_width=def_tw,
+            default_tile_height=def_th,
+            parent=self,
         )
-        if ok and name.strip():
-            new_m = self.project.add_map(
-                name=name.strip(),
-                width=30,
-                height=20,
-                tile_size=self.project.tile_size,
-            )
-            self._on_map_switched(new_m.id)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            name, width, height, tw, th = dialog.get_values()
+            if name:
+                new_m = self.project.add_map(
+                    name=name,
+                    width=width,
+                    height=height,
+                    tile_size=tw,
+                    tile_width=tw,
+                    tile_height=th,
+                )
+                self._on_map_switched(new_m.id)
 
     def _on_map_closed(self, map_id: str) -> None:
         self.map_histories.pop(map_id, None)
@@ -1757,8 +1771,11 @@ class MainWindow(QMainWindow):
         self._on_map_switched(map_id)
 
     def _update_status_bar(self) -> None:
+        tw = self.project.tile_width
+        th = self.project.tile_height
+        ts_str = f"{tw}px" if tw == th else f"{tw}×{th}px"
         self.lbl_status_size.setText(
-            f"{tr('status.size')}: {self.project.map_width}x{self.project.map_height} ({self.project.tile_size}px)"
+            f"{tr('status.size')}: {self.project.map_width}x{self.project.map_height} ({ts_str})"
         )
         layer = self.project.get_active_layer()
         self.lbl_status_layer.setText(f"{tr('status.layer')}: {layer.name if layer else tr('status.none')}")
@@ -2206,11 +2223,14 @@ class MainWindow(QMainWindow):
     def new_project(self) -> None:
         if not self._confirm_unsaved_changes():
             return
+        def_tw, def_th = self.config_manager.get_default_map_tile_size()
         self.project = Project(
             name=tr("dialog.project.new_name"),
             map_width=30,
             map_height=20,
-            tile_size=32,
+            tile_size=def_tw,
+            tile_width=def_tw,
+            tile_height=def_th,
         )
         self.map_histories.clear()
         self._set_active_history_manager(self.get_map_history(self.project.active_map_id))

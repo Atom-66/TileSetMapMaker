@@ -33,7 +33,12 @@ from PyQt6.QtWidgets import (
     QApplication,
 )
 
-from ...core.config_manager import ConfigManager
+from ...core.config_manager import (
+    ConfigManager,
+    DEFAULT_MAP_TILE_PRESETS,
+    DEFAULT_MAP_TILE_SIZE_MAX,
+    DEFAULT_MAP_TILE_SIZE_MIN,
+)
 from ...core.shortcuts import DEFAULT_SHORTCUTS
 from ...core.localization import get_localization, tr
 from ...core.updater import (
@@ -181,6 +186,14 @@ class PreferencesDialog(QDialog):
         self.btn_font_default.setText(tr("appearance.font.default"))
         self.chk_snap_default.setText(tr("settings.snap"))
         self.spin_brush_size.setToolTip(tr("settings.brush_size"))
+        if hasattr(self, "lbl_default_map_tile_size"):
+            self.lbl_default_map_tile_size.setText(tr("settings.default_map_tile_size"))
+            self.combo_tile_size.setToolTip(tr("settings.default_map_tile_size_tooltip"))
+            custom_idx = self.combo_tile_size.findData("custom")
+            if custom_idx >= 0:
+                self.combo_tile_size.setItemText(custom_idx, tr("settings.tile_size_custom"))
+            self.lbl_custom_tile_w.setText(tr("settings.tile_size_width"))
+            self.lbl_custom_tile_h.setText(tr("settings.tile_size_height"))
         self.combo_autosave.setItemText(0, tr("autosave.minute"))
         self.combo_autosave.setItemText(1, tr("autosave.three"))
         self.combo_autosave.setItemText(2, tr("autosave.five"))
@@ -201,9 +214,43 @@ class PreferencesDialog(QDialog):
         c_layout.setContentsMargins(12, 12, 12, 12)
         c_layout.setSpacing(10)
 
-        self.combo_tile_size = QComboBox()
-        self.combo_tile_size.addItems(["16x16", "24x24", "32x32", "48x48", "64x64"])
-        c_layout.addRow(tr("settings.tile_size"), self.combo_tile_size)
+        self.lbl_default_map_tile_size = QLabel(tr("settings.default_map_tile_size"))
+        tile_size_container = QWidget(self.tab_canvas)
+        tile_size_v = QVBoxLayout(tile_size_container)
+        tile_size_v.setContentsMargins(0, 0, 0, 0)
+        tile_size_v.setSpacing(6)
+
+        self.combo_tile_size = QComboBox(tile_size_container)
+        self.combo_tile_size.setToolTip(tr("settings.default_map_tile_size_tooltip"))
+        for pw, ph in DEFAULT_MAP_TILE_PRESETS:
+            self.combo_tile_size.addItem(f"{pw}×{ph}", f"{pw}x{ph}")
+        self.combo_tile_size.addItem(tr("settings.tile_size_custom"), "custom")
+        self.combo_tile_size.currentIndexChanged.connect(self._on_default_tile_size_combo_changed)
+        tile_size_v.addWidget(self.combo_tile_size)
+
+        self.custom_tile_size_widget = QWidget(tile_size_container)
+        custom_ts_row = QHBoxLayout(self.custom_tile_size_widget)
+        custom_ts_row.setContentsMargins(0, 0, 0, 0)
+        custom_ts_row.setSpacing(8)
+        self.lbl_custom_tile_w = QLabel(tr("settings.tile_size_width"), self.custom_tile_size_widget)
+        self.spin_default_map_tile_w = QSpinBox(self.custom_tile_size_widget)
+        self.spin_default_map_tile_w.setRange(DEFAULT_MAP_TILE_SIZE_MIN, DEFAULT_MAP_TILE_SIZE_MAX)
+        self.spin_default_map_tile_w.setSuffix(" px")
+        self.spin_default_map_tile_w.setValue(32)
+        self.lbl_custom_tile_h = QLabel(tr("settings.tile_size_height"), self.custom_tile_size_widget)
+        self.spin_default_map_tile_h = QSpinBox(self.custom_tile_size_widget)
+        self.spin_default_map_tile_h.setRange(DEFAULT_MAP_TILE_SIZE_MIN, DEFAULT_MAP_TILE_SIZE_MAX)
+        self.spin_default_map_tile_h.setSuffix(" px")
+        self.spin_default_map_tile_h.setValue(32)
+        custom_ts_row.addWidget(self.lbl_custom_tile_w)
+        custom_ts_row.addWidget(self.spin_default_map_tile_w)
+        custom_ts_row.addWidget(self.lbl_custom_tile_h)
+        custom_ts_row.addWidget(self.spin_default_map_tile_h)
+        custom_ts_row.addStretch()
+        self.custom_tile_size_widget.setVisible(False)
+        tile_size_v.addWidget(self.custom_tile_size_widget)
+
+        c_layout.addRow(self.lbl_default_map_tile_size, tile_size_container)
 
         self.slider_grid_opacity = QSlider(Qt.Orientation.Horizontal)
         self.slider_grid_opacity.setRange(5, 100)
@@ -603,9 +650,37 @@ class PreferencesDialog(QDialog):
             visible = (q in act) or (q in key)
             self.table_shortcuts.setRowHidden(r, not visible)
 
+    def _on_default_tile_size_combo_changed(self, _index: int) -> None:
+        data = self.combo_tile_size.currentData()
+        is_custom = data == "custom"
+        self.custom_tile_size_widget.setVisible(is_custom)
+        if isinstance(data, str) and "x" in data:
+            pw_s, ph_s = data.split("x", 1)
+            self.spin_default_map_tile_w.setValue(int(pw_s))
+            self.spin_default_map_tile_h.setValue(int(ph_s))
+
+    def get_selected_default_map_tile_size(self) -> tuple[int, int]:
+        data = self.combo_tile_size.currentData()
+        if isinstance(data, str) and "x" in data:
+            pw_s, ph_s = data.split("x", 1)
+            return (int(pw_s), int(ph_s))
+        return (
+            self.spin_default_map_tile_w.value(),
+            self.spin_default_map_tile_h.value(),
+        )
+
     def _load_preferences(self) -> None:
-        ts_idx = self.settings.value("default_tile_size_idx", 2, type=int)
-        self.combo_tile_size.setCurrentIndex(ts_idx)
+        def_tw, def_th = self.config_manager.get_default_map_tile_size()
+        self.spin_default_map_tile_w.setValue(def_tw)
+        self.spin_default_map_tile_h.setValue(def_th)
+        preset_idx = self.combo_tile_size.findData(f"{def_tw}x{def_th}")
+        if preset_idx >= 0:
+            self.combo_tile_size.setCurrentIndex(preset_idx)
+            self.custom_tile_size_widget.setVisible(False)
+        else:
+            custom_idx = self.combo_tile_size.findData("custom")
+            self.combo_tile_size.setCurrentIndex(custom_idx if custom_idx >= 0 else 0)
+            self.custom_tile_size_widget.setVisible(True)
 
         op = self.settings.value("grid_opacity", 35, type=int)
         self.slider_grid_opacity.setValue(op)
@@ -695,6 +770,8 @@ class PreferencesDialog(QDialog):
             )
         self.settings.setValue("keyboard_shortcuts", shortcut_data)
 
+        def_tw, def_th = self.get_selected_default_map_tile_size()
+        self.config_manager.set_default_map_tile_size(def_tw, def_th)
         self.settings.setValue("default_tile_size_idx", self.combo_tile_size.currentIndex())
         self.settings.setValue("grid_opacity", self.slider_grid_opacity.value())
         self.settings.setValue("show_grid", self.chk_show_grid.isChecked())

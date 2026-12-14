@@ -249,11 +249,12 @@ class MapItem:
             copy.deepcopy(pixel_edits) if isinstance(pixel_edits, dict) and pixel_edits else None
         )
 
-    def get_pixel_pos(self, tile_size: int) -> Tuple[float, float]:
+    def get_pixel_pos(self, tile_size: int, tile_height: Optional[int] = None) -> Tuple[float, float]:
         """Returns pixel (x, y) accounting for free_x/y or grid alignment."""
         if self.free_x is not None and self.free_y is not None:
             return self.free_x, self.free_y
-        return float(self.col * tile_size + self.offset_x), float(self.row * tile_size + self.offset_y)
+        th = tile_size if tile_height is None else tile_height
+        return float(self.col * tile_size + self.offset_x), float(self.row * th + self.offset_y)
 
     def fast_clone_at(self, col: int, row: int) -> "MapItem":
         """Ultra-fast tile clone for bulk uniform fills (100% equivalent to clone() + col/row)."""

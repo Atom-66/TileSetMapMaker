@@ -20,12 +20,16 @@ class MapModel:
         background_color: str = "#22242a",
         is_bg_transparent: bool = False,
         map_id: Optional[str] = None,
+        tile_width: Optional[int] = None,
+        tile_height: Optional[int] = None,
     ):
         self.id = map_id or str(uuid.uuid4())
         self.name = name
         self.map_width = max(1, map_width)
         self.map_height = max(1, map_height)
-        self.tile_size = max(4, tile_size)
+        base_ts = max(4, int(tile_size))
+        self.tile_width = max(4, int(tile_width)) if tile_width is not None else base_ts
+        self.tile_height = max(4, int(tile_height)) if tile_height is not None else base_ts
         self.background_color = background_color
         self.is_bg_transparent = is_bg_transparent
         self.is_modified = False
@@ -36,6 +40,16 @@ class MapModel:
         self.properties: Dict[str, Any] = {}
 
         self.ensure_default_layers()
+
+    @property
+    def tile_size(self) -> int:
+        return self.tile_width
+
+    @tile_size.setter
+    def tile_size(self, value: int) -> None:
+        v = max(4, int(value))
+        self.tile_width = v
+        self.tile_height = v
 
     def ensure_default_layers(self) -> None:
         if not self.layers:
@@ -262,6 +276,8 @@ class MapModel:
             map_width=self.map_width,
             map_height=self.map_height,
             tile_size=self.tile_size,
+            tile_width=self.tile_width,
+            tile_height=self.tile_height,
             background_color=self.background_color,
             is_bg_transparent=self.is_bg_transparent,
         )
@@ -285,6 +301,8 @@ class MapModel:
             "map_width": self.map_width,
             "map_height": self.map_height,
             "tile_size": self.tile_size,
+            "tile_width": self.tile_width,
+            "tile_height": self.tile_height,
             "background_color": self.background_color,
             "is_bg_transparent": self.is_bg_transparent,
             "active_layer_id": self.active_layer_id,
@@ -295,11 +313,16 @@ class MapModel:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "MapModel":
+        ts = data.get("tile_size", 32)
+        tw = data.get("tile_width", ts)
+        th = data.get("tile_height", ts)
         m = cls(
             name=data.get("name", "Mapa"),
             map_width=data.get("map_width", 30),
             map_height=data.get("map_height", 20),
-            tile_size=data.get("tile_size", 32),
+            tile_size=ts,
+            tile_width=tw,
+            tile_height=th,
             background_color=data.get("background_color", "#22242a"),
             is_bg_transparent=data.get("is_bg_transparent", False),
             map_id=data.get("id"),

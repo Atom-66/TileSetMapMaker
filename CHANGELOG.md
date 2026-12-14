@@ -4,6 +4,19 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.9.0] - 2026-12-14
+
+### Added — Configurable Default Map Tile Size
+- **Default Map Tile Size Setting (`preferences_dialog.py`, `config_manager.py`, `localization.py`):**
+  - Upgraded the `Canvas & Grid` tab in Settings with **Default Map Tile Size** (`EN`) / **Domyślny rozmiar kafelków mapy** (`PL`), offering presets `16×16`, `24×24`, `32×32` (factory default), `32×48`, `48×48`, `64×64`, `96×96`, `128×128`, plus a **Custom** mode with independent width and height spinboxes (`8–512 px`).
+  - Persisted in `ConfigManager` (`default_map_tile_width`, `default_map_tile_height`) completely independently from **Default Tileset Tile Size** in the Tileset Import tab.
+- **Startup, New Project & New Map Integration (`main_window.py`, `map_settings_dialog.py`):**
+  - Replaced hardcoded `32×32` initialization in `MainWindow.__init__` and `MainWindow.new_project()` with the persisted user default.
+  - Added `NewMapDialog` pre-filled with the global default map tile size while allowing per-map manual overrides without modifying the global default.
+  - Changing the global default never alters already open maps or saved `.tmmap` projects; loading existing projects always preserves their stored tile dimensions.
+- **Rectangular Map Tile Grid Compatibility (`map_model.py`, `project.py`, `render_engine.py`, `map_canvas.py`, `external_formats.py`):**
+  - Added backward-compatible `tile_width` / `tile_height` support on `MapModel` and `Project` (keeping `tile_size` synchronized for square maps and older `.tmmap` files) across grid rendering, coordinate mapping, status bar display, and TMX export.
+
 ## [9.8.0] - 2026-12-14
 
 ### Fixed — Responsive Software Update Dialog & Automatic Download Lifecycle
