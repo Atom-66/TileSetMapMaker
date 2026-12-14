@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.7.2] - 2026-12-14
+
+### Naprawiono — Wykrywanie certyfikatów CA TLS w Linux AppImage (Auto-Updater)
+- **Systemowe pakiety certyfikatów CA między dystrybucjami (`tileset_map_maker/core/updater/manager.py`):**
+  - Naprawiono komunikat „Unable to reach GitHub. Check your internet connection.” w paczkach Linux AppImage zbudowanych na Ubuntu i uruchamianych na Arch/Garuda/Fedora/openSUSE, gdzie skompilowana ścieżka CA OpenSSL z Ubuntu nie istnieje i `ssl.create_default_context()` ładowało 0 certyfikatów CA.
+  - Rozszerzono `_make_ssl_context()` o wykrywanie pustego magazynu CA i ładowanie systemowego pakietu certyfikatów hosta (`/etc/ssl/certs/ca-certificates.crt`, `/etc/ssl/cert.pem`, `/etc/pki/tls/certs/ca-bundle.crt` itd.) przy zachowaniu ścisłej weryfikacji `CERT_REQUIRED` i nazwy hosta oraz rozróżnianiu błędów TLS od trybu offline.
+  - Dodano test regresji `test_ssl_context_resolves_system_ca_bundle_in_appimage_env` w `tests/test_auto_updater.py`.
+
 ## [9.7.1] - 2026-12-14
 
 ### Naprawiono — Kolizja przeciwległych krawędzi w wąskich kafelkach Paths

@@ -277,6 +277,16 @@ class TestAutoUpdaterCore(unittest.TestCase):
             self.assertIn('copy /Y "%BACKUP%" "%TARGET%"', content)
             self.assertIn('start ""', content)
 
+    def test_ssl_context_resolves_system_ca_bundle_in_appimage_env(self) -> None:
+        import ssl
+        from tileset_map_maker.core.updater.manager import _make_ssl_context
+
+        with patch.dict(os.environ, {"SSL_CERT_FILE": "/nonexistent/ubuntu/cert.pem", "SSL_CERT_DIR": "/nonexistent/dir"}):
+            ctx = _make_ssl_context()
+            self.assertTrue(ctx.check_hostname)
+            self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+            self.assertGreater(ctx.cert_store_stats().get("x509_ca", 0), 0)
+
 
 class TestAutoUpdaterEndToEnd(unittest.TestCase):
     def setUp(self) -> None:

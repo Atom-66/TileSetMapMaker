@@ -67,8 +67,47 @@ VALID_UPDATE_MODES = (
 DEFAULT_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000  # 6 hours
 
 
+_SYSTEM_CA_BUNDLE_PATHS = (
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/ssl/cert.pem",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/ca-bundle.pem",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/ca-certificates/extracted/tls-ca-bundle.pem",
+)
+
+
 def _make_ssl_context() -> ssl.SSLContext:
-    return ssl.create_default_context()
+    """Create a strict TLS context that also resolves host CA bundles inside Linux AppImages."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = True
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    try:
+        if ctx.cert_store_stats().get("x509_ca", 0) > 0:
+            return ctx
+    except Exception:
+        pass
+
+    candidates: List[str] = []
+    env_ca = os.environ.get("SSL_CERT_FILE", "").strip()
+    if env_ca:
+        candidates.append(env_ca)
+    candidates.extend(_SYSTEM_CA_BUNDLE_PATHS)
+    try:
+        import certifi  # type: ignore
+        candidates.append(certifi.where())
+    except Exception:
+        pass
+
+    for ca_path in candidates:
+        if ca_path and os.path.isfile(ca_path):
+            try:
+                ctx.load_verify_locations(cafile=ca_path)
+                if ctx.cert_store_stats().get("x509_ca", 0) > 0:
+                    return ctx
+            except Exception:
+                continue
+    return ctx
 
 
 def _http_get_bytes(
@@ -132,8 +171,12 @@ class _CheckWorker(QThread):
                 self.completed.emit(None, None, tr("updater.err_rate_limit"))
             else:
                 self.completed.emit(None, None, tr("updater.err_http", code=exc.code))
-        except URLError:
-            self.completed.emit(None, None, tr("updater.err_offline"))
+        except URLError as exc:
+            logger.warning("Update check URLError (%s): %s", self.api_url, exc.reason)
+            if isinstance(exc.reason, ssl.SSLError):
+                self.completed.emit(None, None, tr("updater.err_generic", detail=str(exc.reason)))
+            else:
+                self.completed.emit(None, None, tr("updater.err_offline"))
         except TimeoutError:
             self.completed.emit(None, None, tr("updater.err_timeout"))
         except Exception as exc:
@@ -286,8 +329,12 @@ class _DownloadWorker(QThread):
                 self.failed.emit(tr("updater.err_rate_limit"))
             else:
                 self.failed.emit(tr("updater.err_http", code=exc.code))
-        except URLError:
-            self.failed.emit(tr("updater.err_offline"))
+        except URLError as exc:
+            logger.warning("Update download URLError (%s): %s", self.artifact.url, exc.reason)
+            if isinstance(exc.reason, ssl.SSLError):
+                self.failed.emit(tr("updater.err_generic", detail=str(exc.reason)))
+            else:
+                self.failed.emit(tr("updater.err_offline"))
         except TimeoutError:
             self.failed.emit(tr("updater.err_timeout"))
         except Exception as exc:

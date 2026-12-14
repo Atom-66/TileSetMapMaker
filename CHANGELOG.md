@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.7.2] - 2026-12-14
+
+### Fixed — Linux AppImage TLS CA Bundle Resolution in Auto-Updater
+- **Cross-Distro System CA Certificates (`tileset_map_maker/core/updater/manager.py`):**
+  - Fixed `"Unable to reach GitHub. Check your internet connection."` inside Linux AppImages built on Ubuntu and run on Arch/Garuda/Fedora/openSUSE, where Ubuntu's compiled-in OpenSSL CA path does not exist and `ssl.create_default_context()` loaded 0 CA certificates.
+  - Updated `_make_ssl_context()` to detect an empty CA store and load the host system's CA certificate bundle (`/etc/ssl/certs/ca-certificates.crt`, `/etc/ssl/cert.pem`, `/etc/pki/tls/certs/ca-bundle.crt`, etc.) while keeping strict `CERT_REQUIRED` and hostname verification, and separated TLS errors from offline errors.
+  - Added regression test `test_ssl_context_resolves_system_ca_bundle_in_appimage_env` in `tests/test_auto_updater.py`.
+
 ## [9.7.1] - 2026-12-14
 
 ### Fixed — Opposing Border Collision in Narrow 1-Tile Paths Variants
