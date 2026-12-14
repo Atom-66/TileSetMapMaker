@@ -361,6 +361,102 @@ class TestThemeAccentAndSettingsPerformance(unittest.TestCase):
             win.close()
             QCoreApplication.processEvents()
 
+    def test_dock_separators_splitter_handles_and_rubberband_follow_custom_accent(self) -> None:
+        """Horizontal/vertical QMainWindow separators, QSplitter handles, and docking QRubberBand
+        must immediately reflect live accent changes, built-in/custom themes, and preview cancel."""
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QColor, QImage, QPainter
+        from PyQt6.QtWidgets import QRubberBand, QStyle, QStyleOption
+        from tileset_map_maker.ui.main_window import MainWindow
+
+        win = MainWindow(config_manager=self.cfg)
+        win.resize(1280, 760)
+        win.show()
+        QCoreApplication.processEvents()
+
+        def _render_separator_color(state_flags: QStyle.StateFlag) -> QColor:
+            img = QImage(20, 20, QImage.Format.Format_ARGB32)
+            img.fill(Qt.GlobalColor.black)
+            p = QPainter(img)
+            opt = QStyleOption()
+            opt.initFrom(win)
+            opt.rect = img.rect()
+            opt.state = state_flags
+            win.style().drawPrimitive(
+                QStyle.PrimitiveElement.PE_IndicatorDockWidgetResizeHandle, opt, p, win
+            )
+            p.end()
+            return img.pixelColor(10, 10)
+
+        def _assert_close(actual: QColor, expected_hex: str, label: str) -> None:
+            exp = QColor(expected_hex)
+            diff = max(
+                abs(actual.red() - exp.red()),
+                abs(actual.green() - exp.green()),
+                abs(actual.blue() - exp.blue()),
+            )
+            self.assertLessEqual(
+                diff, 35, f"{label}: rendered {actual.name()} != expected {expected_hex}"
+            )
+
+        try:
+            hover_h = QStyle.StateFlag.State_Enabled | QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_Horizontal
+            hover_v = QStyle.StateFlag.State_Enabled | QStyle.StateFlag.State_MouseOver
+            pressed_h = QStyle.StateFlag.State_Enabled | QStyle.StateFlag.State_Sunken | QStyle.StateFlag.State_Horizontal
+
+            # 1. Live custom accent changes without restart (green, red, purple)
+            self.theme_mgr.set_active_theme("dark", persist=False)
+            for hex_color in ("#22c55e", "#ef4444", "#a855f7"):
+                self.theme_mgr.set_accent_override("custom", hex_color, persist=False)
+                QCoreApplication.processEvents()
+                _assert_close(_render_separator_color(hover_h), hex_color, f"horiz hover ({hex_color})")
+                _assert_close(_render_separator_color(hover_v), hex_color, f"vert hover ({hex_color})")
+                pressed_expected = self.theme_mgr.get_active_theme().tokens["accent_pressed"]
+                _assert_close(_render_separator_color(pressed_h), pressed_expected, f"pressed ({hex_color})")
+
+            # 2. Live preview + cancel restores previous green accent on separators
+            self.theme_mgr.set_accent_override("custom", "#22c55e", persist=False)
+            QCoreApplication.processEvents()
+            preview_red = self.theme_mgr.get_active_theme().copy()
+            from tileset_map_maker.ui.theme_manager import apply_accent_override
+            preview_red = apply_accent_override(preview_red, "#ef4444")
+            self.theme_mgr.preview_theme(preview_red)
+            QCoreApplication.processEvents()
+            _assert_close(_render_separator_color(hover_h), "#ef4444", "live preview red")
+            self.theme_mgr.cancel_preview()
+            QCoreApplication.processEvents()
+            _assert_close(_render_separator_color(hover_h), "#22c55e", "restored after cancel")
+
+            # 3. Docking QRubberBand uses active green accent (not hardcoded blue)
+            rb = QRubberBand(QRubberBand.Shape.Rectangle, win)
+            rb.setGeometry(20, 20, 48, 48)
+            rb.show()
+            QCoreApplication.processEvents()
+            rb_img = rb.grab().toImage()
+            border_c = rb_img.pixelColor(0, 24)
+            self.assertGreater(
+                border_c.green(), border_c.blue() + 40,
+                f"QRubberBand border should be green, got {border_c.name()}",
+            )
+            rb.deleteLater()
+
+            # 4. TilesetPaletteWidget vertical splitter has no hardcoded #3b82f6
+            self.assertNotIn("#3b82f6", win.tileset_palette.splitter.styleSheet().lower())
+            self.assertIn("palette(highlight)", win.tileset_palette.splitter.styleSheet().lower())
+
+            # 5. All 4 built-in themes + custom theme
+            for tid in ("dark", "light", "high_contrast", "forest_adventure"):
+                self.theme_mgr.set_active_theme(tid, persist=False)
+                QCoreApplication.processEvents()
+                eff = self.theme_mgr.get_active_theme().tokens["accent"]
+                _assert_close(_render_separator_color(hover_h), eff, f"theme={tid}")
+        finally:
+            self.theme_mgr.set_accent_override("theme", persist=False)
+            self.theme_mgr.set_active_theme("dark", persist=False)
+            win.project.is_modified = False
+            win.close()
+            QCoreApplication.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

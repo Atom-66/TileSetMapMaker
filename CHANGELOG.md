@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.11.7] - 2026-12-14
+
+### Fixed — Apply Custom Accent Colors to Dock Separators, Splitter Handles & Docking Previews
+- **Fast-Path Accent Re-Polish for Separators & Handles (`styles.py`):**
+  - Updated the v9.11.2 palette-backed accent fast path (`apply_theme_definition` / `_apply_accent_only_fast`) to re-polish top-level `QMainWindow` windows alongside `QSplitter`, `QSplitterHandle`, and `QRubberBand`, immediately updating `QMainWindow::separator:hover/:pressed` and `QSplitter::handle:hover/:pressed` without reparsing the full QSS stylesheet (accent change median remains **36.2 ms**).
+- **Palette-Backed Docking Preview & Splitter Rules (`theme_manager.py`, `tileset_palette_widget.py`):**
+  - Mapped `drag_drop_indicator` (`QRubberBand`) to translucent `QPalette.ColorRole.Accent` (`palette(accent)`) and Light theme `tab_active_text` to `palette(highlight)` in palette-accent QSS mode, added `:pressed` styling for dock/splitter handles, and replaced the hardcoded `#3b82f6` hover color on `TilesetPaletteWidget`'s vertical splitter with `palette(highlight)` / `palette(link-visited)`.
+
 ## [9.11.6] - 2026-12-14
 
 ### Fixed — Definitively Resolve Windows Update Installation & Application Restart Failures

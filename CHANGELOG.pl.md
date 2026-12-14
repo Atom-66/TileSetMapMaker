@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.11.7] - 2026-12-14
+
+### Naprawiono — Kolor akcentu separatorów dokowania, uchwytów zmiany rozmiaru i podglądu dokowania
+- **Szybkie odświeżanie akcentu dla separatorów i uchwytów (`styles.py`):**
+  - Rozszerzono szybką ścieżkę zmiany akcentu z v9.11.2 (`apply_theme_definition` / `_apply_accent_only_fast`) o lekkie ponowne stylowanie (`unpolish`/`polish`) głównego okna `QMainWindow` oraz kontrolek `QSplitter`, `QSplitterHandle` i `QRubberBand`, dzięki czemu `QMainWindow::separator:hover/:pressed` oraz `QSplitter::handle:hover/:pressed` natychmiast przyjmują aktualny kolor akcentu bez ponownego parsowania arkusza QSS (mediana zmiany akcentu: **36,2 ms**).
+- **Podgląd dokowania i uchwyty splitterów oparte na palecie (`theme_manager.py`, `tileset_palette_widget.py`):**
+  - Powiązano `drag_drop_indicator` (`QRubberBand`) z półprzezroczystą rolą `QPalette.ColorRole.Accent` (`palette(accent)`), a `tab_active_text` w motywie jasnym z `palette(highlight)`, dodano stan `:pressed` dla separatorów i zastąpiono zapisany na sztywno niebieski kolor `#3b82f6` w pionowym splitterze `TilesetPaletteWidget` rolami `palette(highlight)` / `palette(link-visited)`.
+
 ## [9.11.6] - 2026-12-14
 
 ### Naprawiono — Definitywna naprawa instalacji aktualizacji i ponownego uruchamiania na Windows

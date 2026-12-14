@@ -21,7 +21,10 @@ from PyQt6.QtWidgets import (
     QApplication,
     QDockWidget,
     QProgressBar,
+    QRubberBand,
     QSlider,
+    QSplitter,
+    QSplitterHandle,
     QTabBar,
     QWidget,
 )
@@ -235,7 +238,8 @@ def _sync_app_accent_palette(app: QApplication, theme: ThemeDefinition) -> None:
     pal.setColor(QPalette.ColorRole.LinkVisited, QColor(t["accent_pressed"]))
     pal.setColor(QPalette.ColorRole.BrightText, QColor(t["active_tool_border"]))
     if hasattr(QPalette.ColorRole, "Accent"):
-        pal.setColor(QPalette.ColorRole.Accent, QColor(t["active_tool_bg"]))
+        ac = QColor(t["accent"])
+        pal.setColor(QPalette.ColorRole.Accent, QColor(ac.red(), ac.green(), ac.blue(), 90))
     app.setPalette(pal)
 
 
@@ -282,8 +286,11 @@ def _apply_accent_only_fast(
                     child.setProperty("_tmm_applied_theme_stylesheet", themed)
                     continue
 
-        # 3. Selectively re-polish QSS-styled widgets that visibly display palette(highlight)/link
-        if isinstance(child, (QTabBar, QSlider, QProgressBar, QAbstractItemView)) or (
+        # 3. Selectively re-polish QSS-styled widgets that visibly display palette(highlight)/link/accent
+        if isinstance(
+            child,
+            (QTabBar, QSlider, QProgressBar, QAbstractItemView, QSplitter, QSplitterHandle, QRubberBand),
+        ) or (
             isinstance(child, QAbstractButton) and (child.isCheckable() or child.isChecked())
         ):
             st = child.style()
@@ -539,6 +546,13 @@ def apply_theme_definition(app: QApplication, theme: ThemeDefinition) -> None:
                 continue
             if w.parentWidget() is not None and not w.inherits("QMainWindow"):
                 continue
+            # Re-polish the top-level window itself so QMainWindow::separator:hover/:pressed
+            # and QRubberBand immediately resolve the updated QPalette accent roles without
+            # reparsing the full QSS stylesheet.
+            st = w.style()
+            if st is not None:
+                st.unpolish(w)
+                st.polish(w)
             _apply_accent_only_fast(
                 w,
                 theme,

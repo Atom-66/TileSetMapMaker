@@ -1437,7 +1437,10 @@ class TilesetPaletteWidget(QWidget):
                 border-bottom: 1px solid #18181b;
             }
             QSplitter::handle:vertical:hover {
-                background-color: #3b82f6;
+                background-color: palette(highlight);
+            }
+            QSplitter::handle:vertical:pressed {
+                background-color: palette(link-visited);
             }
         """)
 

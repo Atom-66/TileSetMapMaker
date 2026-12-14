@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import QObject, QPointF, QSettings, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPainter, QPixmap, QPolygonF
+from PyQt6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPainter, QPalette, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QApplication
 
 logger = logging.getLogger("tileset_map_maker.theme_manager")
@@ -862,6 +862,10 @@ def build_qss(
         t["button_pressed_bg"] = "palette(link-visited)"
         t["active_tool_bg"] = "palette(highlight)"
         t["active_tool_border"] = "palette(bright-text)"
+        if hasattr(QPalette.ColorRole, "Accent"):
+            t["drag_drop_indicator"] = "palette(accent)"
+        if theme.is_light:
+            t["tab_active_text"] = "palette(highlight)"
     else:
         t = theme.tokens
 
@@ -1297,6 +1301,10 @@ QMainWindow::separator, QSplitter::handle {{
 
 QMainWindow::separator:hover, QSplitter::handle:hover {{
     background-color: {t["accent"]};
+}}
+
+QMainWindow::separator:pressed, QSplitter::handle:pressed {{
+    background-color: {t["accent_pressed"]};
 }}
 
 /* Docked Tab Bars */
