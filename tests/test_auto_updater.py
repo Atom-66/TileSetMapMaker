@@ -425,17 +425,20 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
             staged_path = seen_ready[0]
             self.assertTrue(os.path.isfile(staged_path))
 
-            # Apply atomic Linux AppImage replacement
+            # Apply atomic Linux AppImage versioned update (9.7.0 -> 9.7.1 filename)
             ok, err = mgr.install_now(relaunch=False)
             self.assertTrue(ok, err)
-            out_v2 = subprocess.check_output([v1_bin], text=True).strip()
+            v2_bin = os.path.join(os.path.dirname(v1_bin), asset_name)
+            self.assertTrue(os.path.isfile(v2_bin))
+            out_v2 = subprocess.check_output([v2_bin], text=True).strip()
             self.assertEqual(out_v2, "TileSetMapMaker-9.7.1")
-            bak_path = f"{v1_bin}.bak"
-            self.assertTrue(os.path.isfile(bak_path))
+            # Previous versioned binary stays intact until confirm_healthy_startup
+            self.assertTrue(os.path.isfile(v1_bin))
 
-            # Verify rollback restores v1
-            rb_ok, rb_err = rollback_update(v1_bin, bak_path)
+            # Verify rollback removes v2_bin and keeps v1_bin runnable
+            rb_ok, rb_err = rollback_update(v2_bin, v1_bin)
             self.assertTrue(rb_ok, rb_err)
+            self.assertFalse(os.path.exists(v2_bin))
             out_v1 = subprocess.check_output([v1_bin], text=True).strip()
             self.assertEqual(out_v1, "TileSetMapMaker-9.7.0")
 
@@ -939,6 +942,151 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
             dlg.close()
             host.close()
             mgr.shutdown()
+
+    def test_versioned_filename_sync_desktop_symlink_polish_path_rollback_and_windows(self) -> None:
+        import stat
+        from tileset_map_maker.core.updater.installer import (
+            apply_appimage_update,
+            confirm_healthy_startup,
+            create_windows_update_script,
+            resolve_update_target_path,
+            rollback_update,
+            save_pending_update,
+        )
+
+        # 1. Directory with spaces & Polish characters
+        app_dir = os.path.join(self.tmp.name, "Moje Aplikacje Żółć")
+        desktop_dir = os.path.join(self.tmp.name, "desktop_entries")
+        os.makedirs(app_dir, exist_ok=True)
+        os.makedirs(desktop_dir, exist_ok=True)
+
+        old_app = os.path.join(app_dir, "TileSetMapMaker-9.10.1-Linux-x86_64.AppImage")
+        with open(old_app, "wb") as f:
+            f.write(b"OLD_9_10_1_PAYLOAD")
+        os.chmod(old_app, 0o755)
+
+        # Symlink pointing to old version + TileSet .desktop + unrelated .desktop
+        stable_link = os.path.join(app_dir, "TileSetMapMaker-current.AppImage")
+        os.symlink(old_app, stable_link)
+        tmm_desktop = os.path.join(desktop_dir, "tileset-map-maker.desktop")
+        other_desktop = os.path.join(desktop_dir, "other-app.desktop")
+        with open(tmm_desktop, "w", encoding="utf-8") as f:
+            f.write(f"[Desktop Entry]\nName=TileSet Map Maker\nExec={old_app} %f\n")
+        with open(other_desktop, "w", encoding="utf-8") as f:
+            f.write("[Desktop Entry]\nName=Other\nExec=/usr/bin/other\n")
+
+        staged_9104 = os.path.join(self.upd_dir, "TileSetMapMaker-9.10.4-Linux-x86_64.AppImage")
+        with open(staged_9104, "wb") as f:
+            f.write(b"NEW_9_10_4_PAYLOAD")
+
+        # Resolve target filename -> TileSetMapMaker-9.10.4-Linux-x86_64.AppImage in same dir
+        dest_9104 = resolve_update_target_path(stable_link, staged_9104, "appimage")
+        self.assertEqual(dest_9104, os.path.join(app_dir, "TileSetMapMaker-9.10.4-Linux-x86_64.AppImage"))
+
+        ok, bak, err = apply_appimage_update(
+            staged_9104,
+            stable_link,
+            new_target_path=dest_9104,
+            desktop_search_dirs=[desktop_dir],
+        )
+        self.assertTrue(ok, msg=err)
+        self.assertEqual(bak, old_app)
+        # New versioned file exists & is executable; old file STILL intact until healthy startup!
+        self.assertTrue(os.path.isfile(dest_9104))
+        self.assertTrue(bool(os.stat(dest_9104).st_mode & stat.S_IXUSR))
+        self.assertTrue(os.path.isfile(old_app))
+        # Symlink and TileSet .desktop updated; unrelated .desktop untouched
+        self.assertEqual(os.path.realpath(stable_link), dest_9104)
+        with open(tmm_desktop, encoding="utf-8") as f:
+            self.assertIn(dest_9104, f.read())
+        with open(other_desktop, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "[Desktop Entry]\nName=Other\nExec=/usr/bin/other\n")
+
+        # Test rollback before healthy startup: removes 9.10.4 and restores .desktop to 9.10.1
+        ok_rb, err_rb = rollback_update(dest_9104, bak, desktop_search_dirs=[desktop_dir])
+        self.assertTrue(ok_rb, msg=err_rb)
+        self.assertFalse(os.path.exists(dest_9104))
+        self.assertTrue(os.path.isfile(old_app))
+        with open(tmm_desktop, encoding="utf-8") as f:
+            self.assertIn(old_app, f.read())
+
+        # Re-apply 9.10.4, confirm healthy startup -> old 9.10.1 file is pruned!
+        ok2, bak2, err2 = apply_appimage_update(
+            staged_9104,
+            old_app,
+            new_target_path=dest_9104,
+            desktop_search_dirs=[desktop_dir],
+        )
+        self.assertTrue(ok2, msg=err2)
+        save_pending_update(
+            {
+                "status": "applied",
+                "target_version": "9.10.4",
+                "previous_version": "9.10.1",
+                "backup_path": bak2,
+                "previous_path": old_app,
+                "target_path": dest_9104,
+                "staged_file": staged_9104,
+            },
+            self.upd_dir,
+        )
+        self.assertEqual(confirm_healthy_startup("9.10.4", self.upd_dir), "9.10.4")
+        self.assertFalse(os.path.exists(old_app))
+        self.assertTrue(os.path.isfile(dest_9104))
+
+        # 2. Second consecutive update 9.10.4 -> 9.10.6
+        staged_9106 = os.path.join(self.upd_dir, "TileSetMapMaker-9.10.6-Linux-x86_64.AppImage")
+        with open(staged_9106, "wb") as f:
+            f.write(b"NEW_9_10_6_PAYLOAD")
+        dest_9106 = resolve_update_target_path(dest_9104, staged_9106, "appimage")
+        ok3, bak3, _ = apply_appimage_update(
+            staged_9106, dest_9104, new_target_path=dest_9106, desktop_search_dirs=[desktop_dir]
+        )
+        self.assertTrue(ok3)
+        save_pending_update(
+            {
+                "status": "applied",
+                "target_version": "9.10.6",
+                "previous_version": "9.10.4",
+                "backup_path": bak3,
+                "previous_path": dest_9104,
+                "target_path": dest_9106,
+            },
+            self.upd_dir,
+        )
+        self.assertEqual(confirm_healthy_startup("9.10.6", self.upd_dir), "9.10.6")
+        self.assertFalse(os.path.exists(dest_9104))
+        self.assertTrue(os.path.isfile(dest_9106))
+
+        # 3. Windows portable versioned EXE vs fixed-name installed EXE
+        win_staged = os.path.join(self.upd_dir, "TileSetMapMaker-9.10.6-Windows-x86_64.exe")
+        win_portable = os.path.join(app_dir, "TileSetMapMaker-9.10.1-Windows-x86_64.exe")
+        win_fixed = os.path.join(app_dir, "TileSetMapMaker.exe")
+
+        self.assertEqual(
+            resolve_update_target_path(win_portable, win_staged, "windows_exe"),
+            os.path.join(app_dir, "TileSetMapMaker-9.10.6-Windows-x86_64.exe"),
+        )
+        self.assertEqual(
+            resolve_update_target_path(win_fixed, win_staged, "windows_exe"),
+            win_fixed,
+        )
+
+        # Verify generated Windows script for portable EXE relaunches the NEW versioned filename
+        win_dest = resolve_update_target_path(win_portable, win_staged, "windows_exe")
+        cmd_path = create_windows_update_script(
+            win_staged, win_portable, 12345, relaunch=True, script_dir=self.upd_dir, new_target_exe=win_dest
+        )
+        with open(cmd_path, encoding="utf-8") as f:
+            cmd_text = f.read()
+        self.assertIn(f'set "DEST={win_dest}"', cmd_text)
+        self.assertIn(f'start "" "{win_dest}"', cmd_text)
+
+        # 4. Configuration (including language) remains completely independent of executable filename
+        self.config.update_app_settings({"language": "en", "brush_size": 4})
+        reloaded_cfg = ConfigManager(config_path=self.config.config_path)
+        self.assertEqual(reloaded_cfg.get_app_setting("language"), "en")
+        self.assertEqual(reloaded_cfg.get_app_setting("brush_size"), 4)
 
 
 if __name__ == "__main__":

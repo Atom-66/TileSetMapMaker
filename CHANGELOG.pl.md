@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.10.6] - 2026-12-14
+
+### Naprawiono — Synchronizacja nazw plików wykonywalnych po aktualizacji
+- **Wersjonowane nazwy AppImage i przenośnych plików Windows EXE (`installer.py`, `manager.py`):**
+  - Dodano `resolve_update_target_path()`, dzięki czemu aktualizacja Linux AppImage zapisuje nowy plik pod oficjalną nazwą wydania z GitHub Releases (np. `TileSetMapMaker-9.10.6-Linux-x86_64.AppImage`) w tym samym katalogu z uprawnieniami `0755` i uruchamia aplikację z nowego pliku.
+  - Poprzedni plik AppImage pozostaje nienaruszony jako bezpieczna kopia zapasowa do momentu potwierdzenia poprawnego startu nowej wersji przez `confirm_healthy_startup()`, po czym jest automatycznie usuwany (bez pozostawiania starych kopii).
+  - Dodano bezpieczną aktualizację dowiązań symbolicznych oraz plików `.desktop` użytkownika, których `Exec=` wskazuje bezpośrednio na poprzedni plik AppImage (bez ingerowania w inne aplikacje), wraz z przywracaniem przy rollbacku.
+  - Na Windowsie przenośne pliki EXE z numerem wersji w nazwie (`TileSetMapMaker-<wersja>-Windows-x86_64.exe`) aktualizują swoją nazwę, natomiast instalacje o stałej nazwie (`TileSetMapMaker.exe`) zachowują dotychczasową nazwę, aby nie uszkadzać skrótów systemowych.
+
 ## [9.10.5] - 2026-12-14
 
 ### Naprawiono — Regresja zapisywania języka i przeniesienie do zakładki Ogólne

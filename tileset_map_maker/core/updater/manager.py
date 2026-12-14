@@ -34,6 +34,7 @@ from .installer import (
     get_updates_dir,
     launch_detached_executable,
     load_pending_update,
+    resolve_update_target_path,
     rollback_update,
     save_pending_update,
 )
@@ -660,41 +661,61 @@ class UpdateManager(QObject):
 
         if dist.kind == "appimage":
             self._set_state("installing")
-            ok, bak, err = apply_appimage_update(staged, dist.executable_path)
+            new_target = resolve_update_target_path(dist.executable_path, staged, "appimage")
+            ok, bak, err = apply_appimage_update(
+                staged,
+                dist.executable_path,
+                new_target_path=new_target,
+            )
             if not ok:
                 self._set_state("error")
                 if err == "permission_denied":
                     return False, tr("updater.err_no_write_permission", path=dist.executable_path)
+                if err == "disk_space":
+                    return False, tr("updater.err_disk_space")
                 return False, tr("updater.err_install_failed", detail=err)
+
+            if relaunch:
+                launched = launch_detached_executable(new_target)
+                if not launched:
+                    rollback_update(new_target, bak)
+                    self._set_state("error")
+                    return False, tr("updater.err_install_failed", detail="Failed to launch new version.")
+
             save_pending_update(
                 {
                     "status": "applied",
                     "target_version": self.latest_release.version if self.latest_release else "",
                     "previous_version": self.current_version,
                     "backup_path": bak,
-                    "target_path": dist.executable_path,
+                    "previous_path": os.path.realpath(dist.executable_path),
+                    "target_path": new_target,
+                    "staged_file": staged,
                 },
                 self.updates_dir,
             )
-            if relaunch:
-                launch_detached_executable(dist.executable_path)
             return True, ""
 
         if dist.kind == "windows_exe":
+            new_target = resolve_update_target_path(dist.executable_path, staged, "windows_exe")
+            is_versioned = os.path.normcase(new_target) != os.path.normcase(dist.executable_path)
             script = create_windows_update_script(
                 staged,
                 dist.executable_path,
                 os.getpid(),
                 relaunch=relaunch,
                 script_dir=self.updates_dir,
+                new_target_exe=new_target,
             )
             save_pending_update(
                 {
                     "status": "applied",
                     "target_version": self.latest_release.version if self.latest_release else "",
                     "previous_version": self.current_version,
-                    "backup_path": dist.executable_path + ".bak",
-                    "target_path": dist.executable_path,
+                    "backup_path": dist.executable_path if is_versioned else (dist.executable_path + ".bak"),
+                    "previous_path": dist.executable_path,
+                    "target_path": new_target,
+                    "staged_file": staged,
                 },
                 self.updates_dir,
             )

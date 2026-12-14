@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.10.6] - 2026-12-14
+
+### Fixed — Synchronized Executable Filenames After Automatic Updates
+- **Versioned AppImage & Portable Windows EXE Naming (`installer.py`, `manager.py`):**
+  - Added `resolve_update_target_path()` so Linux AppImage updates install using the official versioned GitHub Release filename (e.g. `TileSetMapMaker-9.10.6-Linux-x86_64.AppImage`) in the same folder with executable `0755` permissions, and relaunch directly from the new file.
+  - Preserved the previous AppImage intact on disk as the rollback fallback until `confirm_healthy_startup()` confirms the new version launched cleanly, then automatically prunes the previous file (never leaving old version copies behind).
+  - Updated any user symlink used to launch the AppImage and any user `.desktop` file whose `Exec=` explicitly references the previous AppImage path (without modifying any other app's entries), and restored them on rollback.
+  - On Windows, versioned portable EXEs (`TileSetMapMaker-<ver>-Windows-x86_64.exe`) synchronize their filename to the new version while fixed-name installed EXEs (`TileSetMapMaker.exe`) preserve their stable filename so system shortcuts stay intact.
+
 ## [9.10.5] - 2026-12-14
 
 ### Fixed — Language Persistence Regression & Relocation to General Settings

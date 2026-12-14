@@ -30,7 +30,9 @@ _LAZY_INSTALLER_EXPORTS = {
     "confirm_healthy_startup",
     "create_windows_update_script",
     "detect_distribution",
+    "resolve_update_target_path",
     "rollback_update",
+    "update_linux_desktop_entries",
 }
 _LAZY_MANAGER_EXPORTS = {
     "MODE_AUTO_DOWNLOAD_ASK",
@@ -80,10 +82,12 @@ __all__ = [
     "parse_github_release",
     "parse_sha256sums",
     "public_key_from_seed",
+    "resolve_update_target_path",
     "rollback_update",
     "select_compatible_artifact",
     "select_latest_release",
     "sign_ed25519",
+    "update_linux_desktop_entries",
     "verify_ed25519",
     "verify_file_sha256",
     "verify_signed_manifest",
