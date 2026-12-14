@@ -1586,70 +1586,93 @@ def synthesize_vx_ace_from_3x3(
     q_right_t = _copy_cyclic_strip(right_tile, ts - ht - sr, dy_v, ht, ht, "v", ts)
     q_right_b = _copy_cyclic_strip(right_tile, ts - ht - sr, dy_v + ht, ht, ht, "v", ts)
 
-    # Align rounded/irregular outer corners inside their 3x3 corner tiles so their
-    # silhouettes meet the shifted horizontal and vertical edges without stepped clipping.
+    # Align all 4 rounded/irregular outer corners in a SINGLE shared (cx_l, cx_r, cy_t, cy_b)
+    # coordinate frame so that:
+    # - Every outer corner meets its adjacent horizontal & vertical straight edges cleanly
+    # - End-caps (CAP_W = TL+BL, CAP_E = TR+BR, CAP_N = TL+TR, CAP_S = BL+BR) and ISLAND
+    #   share exact X/Y alignment with zero mid-cap horizontal or vertical steps!
     if not mat["outer_is_transparent"] and bank_shifts is None and not preserve_transparent_center:
         is_out = mat["is_outer"]
+        cx_l, cx_r = sl, 3 * ts - ht - sr
+        cy_t, cy_b = st, 3 * ts - ht - sb
+        tl_tip_out = is_out(src.pixel(cx_l, cy_t))
+        tr_tip_out = is_out(src.pixel(cx_r + ht - 1, cy_t))
+        bl_tip_out = is_out(src.pixel(cx_l, cy_b + ht - 1))
+        br_tip_out = is_out(src.pixel(cx_r + ht - 1, cy_b + ht - 1))
 
-        def _align_outer_corner(
-            def_x: int,
-            def_y: int,
-            x_range: range,
-            y_range: range,
-            h_edge: QImage,
-            h_src_col: int,
-            c_col: int,
-            v_edge: QImage,
-            v_src_row: int,
-            c_row: int,
-            tip_dx: int,
-            tip_dy: int,
-        ) -> QImage:
-            def _seam_err(cx: int, cy: int) -> int:
-                eh = sum(
-                    is_out(src.pixel(cx + c_col, cy + y)) != is_out(h_edge.pixel(h_src_col, y))
-                    for y in range(ht)
-                )
-                ev = sum(
-                    is_out(src.pixel(cx + x, cy + c_row)) != is_out(v_edge.pixel(x, v_src_row))
-                    for x in range(ht)
-                )
-                return eh + ev
+        def _tl_err(x: int, y: int) -> int:
+            return (
+                sum(is_out(src.pixel(x + ht - 1, y + k)) != is_out(q_top_r.pixel(0, k)) for k in range(ht))
+                + sum(is_out(src.pixel(x + k, y + ht - 1)) != is_out(q_left_b.pixel(k, 0)) for k in range(ht))
+            )
 
-            cur_err = _seam_err(def_x, def_y)
-            if cur_err <= 2:
-                return src.copy(def_x, def_y, ht, ht)
-            tip_must_be_outer = is_out(src.pixel(def_x + tip_dx, def_y + tip_dy))
-            best_score = (cur_err, 0)
-            best_pos = (def_x, def_y)
-            for cy in y_range:
-                for cx in x_range:
-                    if tip_must_be_outer and not is_out(src.pixel(cx + tip_dx, cy + tip_dy)):
+        def _tr_err(x: int, y: int) -> int:
+            return (
+                sum(is_out(src.pixel(x, y + k)) != is_out(q_top_l.pixel(ht - 1, k)) for k in range(ht))
+                + sum(is_out(src.pixel(x + k, y + ht - 1)) != is_out(q_right_b.pixel(k, 0)) for k in range(ht))
+            )
+
+        def _bl_err(x: int, y: int) -> int:
+            return (
+                sum(is_out(src.pixel(x + ht - 1, y + k)) != is_out(q_bot_r.pixel(0, k)) for k in range(ht))
+                + sum(is_out(src.pixel(x + k, y)) != is_out(q_left_t.pixel(k, ht - 1)) for k in range(ht))
+            )
+
+        def _br_err(x: int, y: int) -> int:
+            return (
+                sum(is_out(src.pixel(x, y + k)) != is_out(q_bot_l.pixel(ht - 1, k)) for k in range(ht))
+                + sum(is_out(src.pixel(x + k, y)) != is_out(q_right_t.pixel(k, ht - 1)) for k in range(ht))
+            )
+
+        init_total = _tl_err(cx_l, cy_t) + _tr_err(cx_r, cy_t) + _bl_err(cx_l, cy_b) + _br_err(cx_r, cy_b)
+        if init_total > 4:
+            for _ in range(2):
+                # Optimize shared left-column X (TL + BL together -> zero step in CAP_W!)
+                best_xl = (_tl_err(cx_l, cy_t) + _bl_err(cx_l, cy_b), abs(cx_l - sl), cx_l)
+                for x in range(sl, ts - ht + 1):
+                    if (tl_tip_out and not is_out(src.pixel(x, cy_t))) or (bl_tip_out and not is_out(src.pixel(x, cy_b + ht - 1))):
                         continue
-                    err = _seam_err(cx, cy)
-                    score = (err, abs(cx - def_x) + abs(cy - def_y))
-                    if score < best_score:
-                        best_score = score
-                        best_pos = (cx, cy)
-            return src.copy(best_pos[0], best_pos[1], ht, ht)
+                    cand = (_tl_err(x, cy_t) + _bl_err(x, cy_b), abs(x - sl), x)
+                    if cand < best_xl:
+                        best_xl = cand
+                cx_l = best_xl[2]
 
-        q_tl = _align_outer_corner(
-            sl, st, range(sl, ts - ht + 1), range(st, ts - ht + 1),
-            q_top_r, 0, ht - 1, q_left_b, 0, ht - 1, 0, 0,
-        )
-        q_tr = _align_outer_corner(
-            3 * ts - ht - sr, st, range(2 * ts, 3 * ts - ht - sr + 1), range(st, ts - ht + 1),
-            q_top_l, ht - 1, 0, q_right_b, 0, ht - 1, ht - 1, 0,
-        )
-        q_bl = _align_outer_corner(
-            sl, 3 * ts - ht - sb, range(sl, ts - ht + 1), range(2 * ts, 3 * ts - ht - sb + 1),
-            q_bot_r, 0, ht - 1, q_left_t, ht - 1, 0, 0, ht - 1,
-        )
-        q_br = _align_outer_corner(
-            3 * ts - ht - sr, 3 * ts - ht - sb,
-            range(2 * ts, 3 * ts - ht - sr + 1), range(2 * ts, 3 * ts - ht - sb + 1),
-            q_bot_l, ht - 1, 0, q_right_t, ht - 1, 0, ht - 1, ht - 1,
-        )
+                # Optimize shared right-column X (TR + BR together -> zero step in CAP_E!)
+                def_xr = 3 * ts - ht - sr
+                best_xr = (_tr_err(cx_r, cy_t) + _br_err(cx_r, cy_b), abs(cx_r - def_xr), cx_r)
+                for x in range(2 * ts, def_xr + 1):
+                    if (tr_tip_out and not is_out(src.pixel(x + ht - 1, cy_t))) or (br_tip_out and not is_out(src.pixel(x + ht - 1, cy_b + ht - 1))):
+                        continue
+                    cand = (_tr_err(x, cy_t) + _br_err(x, cy_b), abs(x - def_xr), x)
+                    if cand < best_xr:
+                        best_xr = cand
+                cx_r = best_xr[2]
+
+                # Optimize shared top-row Y (TL + TR together -> zero step in CAP_N!)
+                best_yt = (_tl_err(cx_l, cy_t) + _tr_err(cx_r, cy_t), abs(cy_t - st), cy_t)
+                for y in range(st, ts - ht + 1):
+                    if (tl_tip_out and not is_out(src.pixel(cx_l, y))) or (tr_tip_out and not is_out(src.pixel(cx_r + ht - 1, y))):
+                        continue
+                    cand = (_tl_err(cx_l, y) + _tr_err(cx_r, y), abs(y - st), y)
+                    if cand < best_yt:
+                        best_yt = cand
+                cy_t = best_yt[2]
+
+                # Optimize shared bottom-row Y (BL + BR together -> zero step in CAP_S!)
+                def_yb = 3 * ts - ht - sb
+                best_yb = (_bl_err(cx_l, cy_b) + _br_err(cx_r, cy_b), abs(cy_b - def_yb), cy_b)
+                for y in range(2 * ts, def_yb + 1):
+                    if (bl_tip_out and not is_out(src.pixel(cx_l, y + ht - 1))) or (br_tip_out and not is_out(src.pixel(cx_r + ht - 1, y + ht - 1))):
+                        continue
+                    cand = (_bl_err(cx_l, y) + _br_err(cx_r, y), abs(y - def_yb), y)
+                    if cand < best_yb:
+                        best_yb = cand
+                cy_b = best_yb[2]
+
+        q_tl = src.copy(cx_l, cy_t, ht, ht)
+        q_tr = src.copy(cx_r, cy_t, ht, ht)
+        q_bl = src.copy(cx_l, cy_b, ht, ht)
+        q_br = src.copy(cx_r, cy_b, ht, ht)
 
     # Check center tile: synthesize if transparent OR if flat/featureless while arm interiors are richly textured!
     center_tile = src.copy(ts, ts, ts, ts)
@@ -1804,7 +1827,7 @@ def synthesize_vx_ace_from_3x3(
                                 v_cand = v_quad.pixel(v_d if cut_left else (ht - 1 - v_d), v_sy)
                                 h_cand = h_quad.pixel(h_sx, h_d if cut_top else (ht - 1 - h_d))
                                 cand = v_cand if use_v else h_cand
-                                if strict_outer(cand):
+                                if strict_outer(cand) or (r_norm <= 0.95 and is_inner(cand)):
                                     alt = h_cand if use_v else v_cand
                                     if not strict_outer(alt) and not is_inner(alt):
                                         cand = alt

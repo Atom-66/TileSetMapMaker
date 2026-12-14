@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.17] - 2026-12-14
+
+### Naprawiono — Wspólny układ współrzędnych zakończeń/narożników oraz ciągłość brzegów na zakrętach w Paths 3×3
+- **Sprzężone wyrównanie narożników `(cx_l, cx_r, cy_t, cy_b)` (`rpg_autotile.py`):**
+  - Zastąpiono niezależne przesuwanie każdego narożnika w `synthesize_vx_ace_from_3x3()` wspólną optymalizacją współrzędnych `cx_l` (TL+BL), `cx_r` (TR+BR), `cy_t` (TL+TR) i `cy_b` (BL+BR), eliminując uskoki `4–5 px` w połowie zakończeń (`CAP_W`, `CAP_E`, `CAP_N`, `CAP_S`) oraz wyspy `1×1`.
+- **Ciągłość warstwy brzegu na narożnikach wewnętrznych (`rpg_autotile.py`):**
+  - Zabezpieczono `_build_radial_inner_quads()` przed przebijaniem pikseli wnętrza przez strefę brzegu pośredniego (`r_outer > 1.0`, `r_norm <= 0.95`) na zakrętach i narożnikach wewnętrznych.
+- **Automatyczna walidacja kompatybilności granic wariantów (`test_centered_path_sources.py`):**
+  - Dodano test `test_variant_boundary_compatibility_across_caps_bends_and_junctions` sprawdzający ciągłość granic między wszystkimi 4 zakończeniami, zakrętami, prostymi odcinkami i rozgałęzieniami T.
+
 ## [9.6.16] - 2026-12-14
 
 ### Naprawiono — Rozpoznawanie dwukierunkowych powierzchni 2×2 i eliminacja artefaktów na narożnikach

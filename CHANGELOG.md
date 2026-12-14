@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.17] - 2026-12-14
+
+### Fixed — Shared End-Cap / Outer-Corner Frame & Unbroken Inner-Corner Banks in 3×3 Paths
+- **Coupled `(cx_l, cx_r, cy_t, cy_b)` Outer-Corner Alignment (`rpg_autotile.py`):**
+  - Replaced independent per-corner crop shifts in `synthesize_vx_ace_from_3x3()` with joint coordinate optimization sharing `cx_l` (TL+BL), `cx_r` (TR+BR), `cy_t` (TL+TR), and `cy_b` (BL+BR). Previously, independent shifts caused 4–5 px horizontal/vertical steps across the middle of end-caps (`CAP_W`, `CAP_E`, `CAP_N`, `CAP_S`) and islands.
+- **Unbroken Inner-Corner Bank Layer (`rpg_autotile.py`):**
+  - Hardened `_build_radial_inner_quads()` so stray interior pixels on wavy edge rows cannot punch holes through the intermediate bank zone (`r_outer > 1.0`, `r_norm <= 0.95`) on concave inner corners and bends.
+- **Automated Variant Boundary-Compatibility Validation (`test_centered_path_sources.py`):**
+  - Added `test_variant_boundary_compatibility_across_caps_bends_and_junctions` validating boundary continuity across all 4 end-caps, bends, straight segments, and T-junctions.
+
 ## [9.6.16] - 2026-12-14
 
 ### Fixed — Bi-Directional 2D 2×2 Surface Recognition & Corner Artifact Elimination

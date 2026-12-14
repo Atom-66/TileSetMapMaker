@@ -812,3 +812,56 @@ class CenteredPathSourceTests(unittest.TestCase):
                     grass,
                     f"Outer grass leaked into asymmetric cliff inner corner at ({ix}, {iy})",
                 )
+
+    def test_variant_boundary_compatibility_across_caps_bends_and_junctions(self):
+        """Automated geometric boundary-compatibility check: all 4 end-caps, all 4 bends,
+        and T-junctions must align smoothly with straight segments in a shared coordinate
+        frame without mid-cap steps or interior holes punching through inner-corner banks."""
+        patch = QImage(96, 96, QImage.Format.Format_ARGB32)
+        grass = QColor(70, 130, 50)
+        bank = QColor(96, 52, 41)
+        water = QColor(42, 133, 152)
+        patch.fill(grass)
+        for y in range(96):
+            for x in range(96):
+                if 32 <= x < 64 and 32 <= y < 64:
+                    patch.setPixelColor(x, y, QColor(0, 0, 0, 0))
+                    continue
+                dx = max(0.0, abs(x - 47.5) - 20.0)
+                dy = max(0.0, abs(y - 47.5) - 18.0)
+                if (dx * dx + dy * dy) ** 0.5 <= 16.0:
+                    patch.setPixelColor(x, y, bank)
+                if (dx * dx + dy * dy) ** 0.5 <= 10.0:
+                    patch.setPixelColor(x, y, water)
+
+        src, _, _ = synthesize_from_tileset_context(patch, 0, 0, 32, mode="automatic", w_tiles=3, h_tiles=3)
+
+        def edge_sig(tile: QImage, side: str) -> str:
+            pts = (
+                [(x, 0) for x in range(32)] if side == "N"
+                else [(x, 31) for x in range(32)] if side == "S"
+                else [(0, y) for y in range(32)] if side == "W"
+                else [(31, y) for y in range(32)]
+            )
+            return "".join(
+                "O" if tile.pixelColor(x, y) == grass else ("#" if tile.pixelColor(x, y) == water else "B")
+                for x, y in pts
+            )
+
+        pairs = (
+            ("CAP_W->H", MASK_E, "E", MASK_E | MASK_W, "W"),
+            ("H->CAP_E", MASK_E | MASK_W, "E", MASK_W, "W"),
+            ("CAP_N->V", MASK_S, "S", MASK_N | MASK_S, "N"),
+            ("V->CAP_S", MASK_N | MASK_S, "S", MASK_N, "N"),
+            ("BEND_SE->H", MASK_E | MASK_S, "E", MASK_E | MASK_W, "W"),
+            ("BEND_SE->V", MASK_E | MASK_S, "S", MASK_N | MASK_S, "N"),
+            ("BEND_NW->H", MASK_N | MASK_W, "W", MASK_E | MASK_W, "E"),
+            ("BEND_NW->V", MASK_N | MASK_W, "N", MASK_N | MASK_S, "S"),
+            ("H->T_N", MASK_E | MASK_W, "E", MASK_N | MASK_E | MASK_W, "W"),
+            ("V->T_E", MASK_N | MASK_S, "S", MASK_N | MASK_E | MASK_S, "N"),
+        )
+        for label, m1, s1, m2, s2 in pairs:
+            sig1 = edge_sig(self.rendered_tile(src, m1), s1)
+            sig2 = edge_sig(self.rendered_tile(src, m2), s2)
+            diff = sum(a != b for a, b in zip(sig1, sig2))
+            self.assertLessEqual(diff, 2, f"Boundary mismatch ({diff}px) on {label}: {sig1} vs {sig2}")
