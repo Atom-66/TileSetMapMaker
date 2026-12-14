@@ -139,11 +139,32 @@ class MinimapWidget(QWidget):
         self.setMinimumSize(80, 64)
         self.setMouseTracking(True)
         self._is_dragging = False
+        self._painting_suspended = False
 
         self.canvas.viewport_changed.connect(self.update)
+        if hasattr(self.canvas, "edit_stroke_started"):
+            self.canvas.edit_stroke_started.connect(self.begin_edit_suspension)
+        if hasattr(self.canvas, "edit_stroke_finished"):
+            self.canvas.edit_stroke_finished.connect(self.end_edit_suspension)
         self.render_engine.asset_manager.assets_changed.connect(self.invalidate)
 
+    def begin_edit_suspension(self) -> None:
+        """Suspends minimap overview rendering while an active canvas edit stroke is in progress."""
+        self._painting_suspended = True
+        self._timer.stop()
+
+    def end_edit_suspension(self) -> None:
+        """Resumes minimap overview rendering and performs a single coalesced dirty-region refresh."""
+        if not self._painting_suspended:
+            return
+        self._painting_suspended = False
+        if self.isVisible():
+            self._refresh()
+            if not self._timer.isActive():
+                self._timer.start(12 if self._pending else 75)
+
     def set_project(self, project: Project) -> None:
+        self._painting_suspended = False
         self.project = project
         self.render_engine.clear_caches()
         self.invalidate()
@@ -154,7 +175,7 @@ class MinimapWidget(QWidget):
         self.render_engine.reset_bounds()
         if not self.isVisible():
             self._image = QImage()
-        else:
+        elif not self._painting_suspended:
             self._timer.start(16)
         self.update()
 
@@ -164,15 +185,16 @@ class MinimapWidget(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.isVisible():
+        if self.isVisible() and not self._painting_suspended:
             self._timer.start(16)
 
     def set_panel_visible(self, visible):
         if visible:
-            if not self._timer.isActive():
-                self._timer.start(16)
-            if self.isVisible():
-                self._refresh()
+            if not self._painting_suspended:
+                if not self._timer.isActive():
+                    self._timer.start(16)
+                if self.isVisible():
+                    self._refresh()
         else:
             self._timer.stop()
 
@@ -181,7 +203,7 @@ class MinimapWidget(QWidget):
         super().hideEvent(event)
 
     def _refresh(self):
-        if not self.isVisible():
+        if self._painting_suspended or not self.isVisible():
             return
         project = self.project
         world_w, world_h, _, _, _, draw_w, draw_h = self._get_transform_params()
@@ -299,7 +321,7 @@ class MinimapWidget(QWidget):
 
         if not self._image.isNull():
             painter.drawImage(map_rect, self._image)
-        elif self.isVisible() and not self._timer.isActive():
+        elif self.isVisible() and not self._painting_suspended and not self._timer.isActive():
             self._timer.start(16)
 
         # Border around map

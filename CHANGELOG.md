@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.7] - 2026-12-14
+
+### Performance — Deferred Post-Stroke Minimap Updates
+- **Suspend Minimap Rendering During Active Edit Strokes (`MapCanvas` & `MinimapWidget`):**
+  - Added `edit_stroke_started` / `edit_stroke_finished` lifecycle signals on `MapCanvas` covering all continuous editing tools (Brush, Eraser, Paths, Stamps, Randomizer, Animated Tiles, right-click erasing) and one-shot tools (Flood Fill, Wand), with automatic cleanup on `mouseReleaseEvent`, `focusOutEvent`, `leaveEvent`, `set_tool`, `set_project`, and `Escape`.
+  - `MinimapWidget` now suspends overview image rendering during active strokes (`0` mid-stroke renders) while keeping camera viewport navigation live, and performs a **single coalesced dirty-region refresh** upon stroke release — cutting 256×256 (5L) continuous 5×5 stroke time with visible minimap from `4.18 ms` to **`1.58 ms` (`p95 = 2.08 ms`, 2.6× faster)** plus a single `3.24 ms` post-release update.
+  - Added regression test in `tests/test_minimap_cache.py` asserting zero mid-stroke overview renders, a single post-release refresh, and safe recovery across all cancellation paths.
+
 ## [9.6.6] - 2026-12-14
 
 ### Fixed — Paths Neighbor Dirty-Tracking & Incremental ChunkCache Refresh

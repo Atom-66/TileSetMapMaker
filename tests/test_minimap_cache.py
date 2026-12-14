@@ -296,3 +296,66 @@ class TestMinimapCache(unittest.TestCase):
             img2.pixelColor(int(32.5 * img2.width() / 64), int(16.5 * img2.height() / 32)),
             QColor("blue"),
         )
+
+    def test_zero_minimap_renders_during_brush_stroke_and_single_refresh_on_release(self):
+        from unittest.mock import patch
+        from PyQt6.QtCore import QPoint, Qt
+        from PyQt6.QtTest import QTest
+        from tileset_map_maker.core.tools.brush import BrushTool
+        from tileset_map_maker.models.asset import Asset
+
+        # Prepare a real brush tool and warm initial minimap overview
+        self.refresh()
+        brush = BrushTool()
+        self.canvas.set_tool(brush)
+        dummy_asset = Asset(file_path="", name="red", asset_id="red", width=32, height=32)
+        self.assets.assets["red"] = dummy_asset
+        self.canvas.tool_context.selected_asset = dummy_asset
+        self.canvas.zoom = 1.0
+        self.canvas.pan_offset = QPointF(0.0, 0.0)
+        self.canvas.resize(512, 512)
+        self.canvas.show()
+
+        renderer = self.widget.render_engine
+        with patch.object(renderer, "render", wraps=renderer.render) as render_mock:
+            # Mouse Press: starts stroke and suspends minimap rendering
+            QTest.mousePress(self.canvas, Qt.MouseButton.LeftButton, pos=QPoint(32, 32))
+            self.assertTrue(self.widget._painting_suspended)
+            self.assertFalse(self.widget._timer.isActive())
+
+            # 12 continuous drag moves across chunk (0, 0): ZERO minimap renders allowed!
+            for i in range(1, 13):
+                QTest.mouseMove(self.canvas, QPoint(32 + i * 32, 32))
+                self.widget._refresh()
+            self.assertEqual(render_mock.call_count, 0)
+
+            # Mouse Release: ends stroke and performs a single coalesced dirty-region refresh
+            QTest.mouseRelease(self.canvas, Qt.MouseButton.LeftButton, pos=QPoint(32 + 12 * 32, 32))
+            self.assertFalse(self.widget._painting_suspended)
+            self.assertEqual(render_mock.call_count, 1)
+
+        # Verify painted tiles actually appeared on minimap
+        img = self.widget._image
+        self.assertEqual(
+            img.pixelColor(int(4.5 * img.width() / 64), int(1.5 * img.height() / 32)),
+            QColor("red"),
+        )
+
+        # Verify exceptional exits never leave minimap stuck suspended:
+        # 1. Tool switch mid-stroke
+        QTest.mousePress(self.canvas, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+        self.assertTrue(self.widget._painting_suspended)
+        self.canvas.set_tool(BrushTool())
+        self.assertFalse(self.widget._painting_suspended)
+
+        # 2. Escape key mid-stroke
+        QTest.mousePress(self.canvas, Qt.MouseButton.LeftButton, pos=QPoint(64, 64))
+        self.assertTrue(self.widget._painting_suspended)
+        QTest.keyPress(self.canvas, Qt.Key.Key_Escape)
+        self.assertFalse(self.widget._painting_suspended)
+
+        # 3. Right-click erase release
+        QTest.mousePress(self.canvas, Qt.MouseButton.RightButton, pos=QPoint(64, 64))
+        self.assertTrue(self.widget._painting_suspended)
+        QTest.mouseRelease(self.canvas, Qt.MouseButton.RightButton, pos=QPoint(64, 64))
+        self.assertFalse(self.widget._painting_suspended)

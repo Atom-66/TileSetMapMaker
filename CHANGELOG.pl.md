@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.7] - 2026-12-14
+
+### Wydajność — Odroczone odświeżanie minimapy po zakończeniu pociągnięcia
+- **Wstrzymanie renderowania minimapy podczas ciągłego malowania (`MapCanvas` i `MinimapWidget`):**
+  - Dodano sygnały cyklu życia edycji `edit_stroke_started` / `edit_stroke_finished` w `MapCanvas` obejmujące wszystkie narzędzia ciągłe (Pędzel, Gumka, Paths, Stemple, Randomizer, Animowane kafelki, usuwanie PPM) oraz jednorazowe (Flood Fill, Różdżka), z pełnym zabezpieczeniem przy `mouseReleaseEvent`, `focusOutEvent`, `leaveEvent`, `set_tool`, `set_project` i `Escape`.
+  - `MinimapWidget` wstrzymuje renderowanie obrazu mapy na czas pociągnięcia (`0` renderów w trakcie malowania) przy zachowaniu płynnej aktualizacji prostokąta widoku kamery, a po puszczeniu przycisku myszy wykonuje **jedną zbiorczą aktualizację zmienionych regionów** — skracając czas klatki ciągłego malowania 5×5 na mapie 256×256 (5L) z widoczną minimapą z `4,18 ms` do **`1,58 ms` (`p95 = 2,08 ms`, 2,6× szybciej)** + pojedyncze odświeżenie `3,24 ms` po zakończeniu ruchu.
+  - Dodano test w `tests/test_minimap_cache.py` weryfikujący `0` wywołań renderowania minimapy w trakcie pociągnięcia, `1` wywołanie po puszczeniu przycisku oraz bezpieczeństwo anulowania operacji.
+
 ## [9.6.6] - 2026-12-14
 
 ### Naprawiono — Odświeżanie sąsiedztwa Paths w przyrostowym ChunkCache

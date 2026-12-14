@@ -51,6 +51,8 @@ class MapCanvas(QWidget):
     operation_error = pyqtSignal(str)
     export_selected_tiles_requested = pyqtSignal()
     edit_pixels_requested = pyqtSignal()
+    edit_stroke_started = pyqtSignal()
+    edit_stroke_finished = pyqtSignal()
 
     def __init__(
         self,
@@ -71,6 +73,7 @@ class MapCanvas(QWidget):
         self.active_tool: Optional[BaseTool] = None
         self.eraser_tool = EraserTool()
         self.is_right_erasing = False
+        self._edit_stroke_active = False
 
         self.tool_context = ToolContext(
             project=self.project,
@@ -109,7 +112,18 @@ class MapCanvas(QWidget):
 
         self.asset_manager.asset_selected.connect(self._on_asset_selected)
 
+    def _begin_edit_stroke(self) -> None:
+        if not self._edit_stroke_active:
+            self._edit_stroke_active = True
+            self.edit_stroke_started.emit()
+
+    def _end_edit_stroke(self) -> None:
+        if self._edit_stroke_active:
+            self._edit_stroke_active = False
+            self.edit_stroke_finished.emit()
+
     def set_project(self, project: Project) -> None:
+        self._end_edit_stroke()
         selection = self._selection_tool()
         if selection:
             selection.cancel(self.tool_context)
@@ -127,6 +141,7 @@ class MapCanvas(QWidget):
         self.update()
 
     def set_tool(self, tool: BaseTool) -> None:
+        self._end_edit_stroke()
         if self.active_tool and (
             self.active_tool.is_active or (
                 self.active_tool is not tool
@@ -655,6 +670,7 @@ class MapCanvas(QWidget):
                 event.accept()
                 return
             self.is_right_erasing = True
+            self._begin_edit_stroke()
             self.eraser_tool.on_press(tool_col, tool_row, self.tool_context)
             self.update()
             event.accept()
@@ -664,7 +680,11 @@ class MapCanvas(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             if self.active_tool:
                 self.tool_context.selection_modifiers = event.modifiers()
+                self._begin_edit_stroke()
                 self.active_tool.on_press(tool_col, tool_row, self.tool_context)
+                if not self.active_tool.is_active:
+                    # One-shot tool (e.g. FillTool, WandTool, Eyedropper): end stroke immediately
+                    self._end_edit_stroke()
                 if isinstance(self.active_tool, SelectTool) and self.active_tool.last_error:
                     self.operation_error.emit(tr(self.active_tool.last_error))
                     self.active_tool.last_error = ""
@@ -745,6 +765,7 @@ class MapCanvas(QWidget):
         if event.button() == Qt.MouseButton.RightButton and self.is_right_erasing:
             self.is_right_erasing = False
             self.eraser_tool.on_release(tool_col, tool_row, self.tool_context)
+            self._end_edit_stroke()
             self.update()
             event.accept()
             return
@@ -757,6 +778,7 @@ class MapCanvas(QWidget):
                     self.operation_error.emit(tr(self.active_tool.last_error))
                     self.active_tool.last_error = ""
                 self.update()
+            self._end_edit_stroke()
             event.accept()
 
     def contextMenuEvent(self, event) -> None:
@@ -848,6 +870,7 @@ class MapCanvas(QWidget):
             self.is_panning = False
             self.setCursor(Qt.CursorShape.ArrowCursor)
         self.space_pressed = False
+        self._end_edit_stroke()
         super().focusOutEvent(event)
 
     def leaveEvent(self, event) -> None:
@@ -859,13 +882,21 @@ class MapCanvas(QWidget):
             self.is_panning = False
             self.is_right_erasing = False
             self.setCursor(Qt.CursorShape.ArrowCursor)
+            self._end_edit_stroke()
         if self.is_right_erasing and not (QApplication.mouseButtons() & Qt.MouseButton.RightButton):
             self.is_right_erasing = False
             self.eraser_tool.on_release(self.tool_context.cursor_col, self.tool_context.cursor_row, self.tool_context)
+            self._end_edit_stroke()
         self.update()
         super().leaveEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            if self._edit_stroke_active:
+                if self.active_tool and self.active_tool.is_active:
+                    self.active_tool.cancel(self.tool_context)
+                self._end_edit_stroke()
+                self.update()
         if event.key() == Qt.Key.Key_Escape and isinstance(self.active_tool, (SelectTool, WandTool)):
             tool = self._selection_tool()
             if tool is None:
