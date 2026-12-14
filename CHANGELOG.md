@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.10.5] - 2026-12-14
+
+### Fixed — Language Persistence Regression & Relocation to General Settings
+- **Reliable Language Persistence Across Restarts (`localization.py`, `preferences_dialog.py`):**
+  - Fixed a regression where switching language in Settings (e.g. Polish → English) updated the live UI immediately via `currentIndexChanged`, causing `set_language()` to return early on Save while `PreferencesDialog._persist_preferences()` overwrote `app_config.json` with the stale in-memory `"language"` value.
+  - `PreferencesDialog._persist_preferences()` now writes `"language"` directly into `ConfigManager.update_app_settings()`, `LocalizationManager.set_language()` always persists when `persist=True`, and `init_localization()` reloads the persisted language when rebinding `ConfigManager`.
+  - Live language preview now uses `persist=False`, so clicking **Cancel** cleanly reverts the UI and preserves the previously saved language on disk.
+- **Moved Language Selector to General (`preferences_dialog.py`):**
+  - Relocated the language selector from **Appearance** to the top of **General** (removing the old control so only one language setting exists), displaying native language names (`English`, `Polski`) regardless of active locale and ensuring resetting Appearance never affects language.
+
 ## [9.10.4] - 2026-12-14
 
 ### Fixed — Complete Tileset Settings Layout Rebuild

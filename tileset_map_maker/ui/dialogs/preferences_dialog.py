@@ -150,6 +150,7 @@ class PreferencesDialog(QDialog):
         self.update_manager = update_manager if update_manager is not None else getattr(parent, "update_manager", None)
         self.theme_manager = get_theme_manager()
         self._initial_appearance_state = self.theme_manager.snapshot_state()
+        self._initial_language = get_localization().get_language()
         self._default_map_bg_color = "#22242a"
         self._init_ui()
         self._load_preferences()
@@ -163,8 +164,8 @@ class PreferencesDialog(QDialog):
             if hasattr(self, "category_list") and idx < self.category_list.count():
                 self.category_list.item(idx).setText(tr(label_key))
         self.combo_language.blockSignals(True)
-        self.combo_language.setItemText(0, tr("language.english"))
-        self.combo_language.setItemText(1, tr("language.polish"))
+        self.combo_language.setItemText(0, "English")
+        self.combo_language.setItemText(1, "Polski")
         self.combo_language.setCurrentIndex(0 if get_localization().get_language() == "en" else 1)
         self.combo_language.blockSignals(False)
         self._retranslate_controls()
@@ -198,7 +199,10 @@ class PreferencesDialog(QDialog):
         self.grp_theme_sec.setTitle(tr("appearance.section.theme"))
         self.grp_accent_sec.setTitle(tr("appearance.section.accent"))
         self.grp_typo_sec.setTitle(tr("appearance.section.typography"))
-        self.grp_lang_sec.setTitle(tr("appearance.section.language"))
+        if hasattr(self, "lbl_general_language"):
+            self.lbl_general_language.setText(tr("settings.language"))
+        if hasattr(self, "lbl_general_language_note"):
+            self.lbl_general_language_note.setText(tr("settings.immediate"))
         self.radio_accent_theme.setText(tr("appearance.accent.use_theme"))
         self.radio_accent_custom.setText(tr("appearance.accent.use_custom"))
         self.btn_accent_reset.setText(tr("appearance.accent.reset"))
@@ -553,23 +557,7 @@ class PreferencesDialog(QDialog):
         typo_form.addRow(tr("appearance.font.preview"), self.lbl_font_preview)
         a_root.addWidget(self.grp_typo_sec)
 
-        # --- Section 4: Language (untouched localization mechanism) ---
-        self.grp_lang_sec = QGroupBox(tr("appearance.section.language"))
-        lang_form = QFormLayout(self.grp_lang_sec)
-        lang_form.setSpacing(6)
-        self.combo_language = QComboBox()
-        self.combo_language.addItem(tr("language.english"), "en")
-        self.combo_language.addItem(tr("language.polish"), "pl")
-        current = get_localization().get_language()
-        self.combo_language.setCurrentIndex(0 if current == "en" else 1)
-        self.combo_language.currentIndexChanged.connect(
-            lambda: get_localization().set_language(self.combo_language.currentData())
-        )
-        lang_form.addRow(tr("settings.language"), self.combo_language)
-        lang_form.addRow("", QLabel(tr("settings.immediate")))
-        a_root.addWidget(self.grp_lang_sec)
-
-        # --- Section 5: Linux Multi-Monitor Compatibility (opt-in, never forced) ---
+        # --- Section 4: Linux Multi-Monitor Compatibility (opt-in, never forced) ---
         self.chk_linux_xwayland: Optional[SwitchToggle] = None
         if sys.platform.startswith("linux"):
             self.grp_linux_compat = QGroupBox(tr("settings.linux_multimonitor.section"))
@@ -770,11 +758,30 @@ class PreferencesDialog(QDialog):
         # Tab 5: Automatic Updates
         self._build_updates_tab()
 
-        # Tab 6: General / Startup
+        # Tab 6: General / Startup (includes Language at top)
         gen_inner = QWidget()
         g_layout = QFormLayout(gen_inner)
         g_layout.setContentsMargins(12, 12, 12, 12)
         g_layout.setSpacing(10)
+
+        self.lbl_general_language = QLabel(tr("settings.language"), gen_inner)
+        lang_box = QWidget(gen_inner)
+        lang_v = QVBoxLayout(lang_box)
+        lang_v.setContentsMargins(0, 0, 0, 0)
+        lang_v.setSpacing(4)
+        self.combo_language = QComboBox(lang_box)
+        self.combo_language.addItem("English", "en")
+        self.combo_language.addItem("Polski", "pl")
+        current = get_localization().get_language()
+        self.combo_language.setCurrentIndex(0 if current == "en" else 1)
+        self.combo_language.currentIndexChanged.connect(
+            lambda: get_localization().set_language(self.combo_language.currentData(), persist=False)
+        )
+        self.lbl_general_language_note = QLabel(tr("settings.immediate"), lang_box)
+        self.lbl_general_language_note.setWordWrap(True)
+        lang_v.addWidget(self.combo_language)
+        lang_v.addWidget(self.lbl_general_language_note)
+        g_layout.addRow(self.lbl_general_language, lang_box)
 
         self.combo_startup_behavior = QComboBox(gen_inner)
         self.combo_startup_behavior.addItem(tr("settings.startup_new_map"), "new_map")
@@ -1216,7 +1223,12 @@ class PreferencesDialog(QDialog):
         self.chk_tileset_preview_grid.setChecked(bool(cfg.get_app_setting("tileset_preview_show_grid", True)))
         self.spin_tileset_preview_zoom.setValue(int(cfg.get_app_setting("tileset_preview_default_zoom", 100)))
 
-        # General / Startup
+        # General / Startup (including Language)
+        lang_val = str(cfg.get_app_setting("language", "en"))
+        self.combo_language.blockSignals(True)
+        lang_idx = self.combo_language.findData(lang_val)
+        self.combo_language.setCurrentIndex(lang_idx if lang_idx >= 0 else 0)
+        self.combo_language.blockSignals(False)
         sb_idx = self.combo_startup_behavior.findData(str(cfg.get_app_setting("startup_behavior", "new_map")))
         self.combo_startup_behavior.setCurrentIndex(sb_idx if sb_idx >= 0 else 0)
         self.edit_default_projects_dir.setText(str(cfg.get_app_setting("default_projects_dir", "") or ""))
@@ -1295,8 +1307,13 @@ class PreferencesDialog(QDialog):
         if rot_step is None:
             rot_step = 90
 
+        selected_language = str(self.combo_language.currentData() or "en")
+        if selected_language not in ("en", "pl"):
+            selected_language = "en"
+
         # Persist all app preferences atomically in ConfigManager (single source of truth)
         self.config_manager.update_app_settings({
+            "language": selected_language,
             "default_map_tile_width": def_tw,
             "default_map_tile_height": def_th,
             "tile_size": f"{def_tw}x{def_th}",
@@ -1385,9 +1402,8 @@ class PreferencesDialog(QDialog):
                 self.theme_manager._apply_to_app(self.theme_manager.get_active_theme())
         self._initial_appearance_state = self.theme_manager.snapshot_state()
 
-        language = self.combo_language.currentData()
-        if language in ("en", "pl"):
-            get_localization().set_language(language)
+        get_localization().set_language(selected_language, persist=True)
+        self._initial_language = selected_language
 
         # Save Global Import Settings (strictly separate from Default Map Tile Size)
         self.config_manager.set_import_settings(
@@ -1568,8 +1584,9 @@ class PreferencesDialog(QDialog):
         self.theme_manager.set_ui_font_size(pt, persist=False)
 
     def reject(self) -> None:
-        # Atomically restore theme, system-follow, accent override, and UI font size on Cancel
+        # Atomically restore theme, system-follow, accent override, UI font size, and language on Cancel
         self.theme_manager.restore_state(self._initial_appearance_state, persist=False)
+        get_localization().set_language(self._initial_language, persist=False)
         super().reject()
 
     def _create_theme_from_selected(self) -> None:

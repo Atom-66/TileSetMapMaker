@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.10.5] - 2026-12-14
+
+### Naprawiono — Regresja zapisywania języka i przeniesienie do zakładki Ogólne
+- **Niezawodne zapisywanie języka po ponownym uruchomieniu (`localization.py`, `preferences_dialog.py`):**
+  - Naprawiono regresję, przez którą zmiana języka w Ustawieniach (np. Polski → English) natychmiast zmieniała język w pamięci podczas podglądu, a przy kliknięciu *Zapisz* `set_language()` kończyło działanie bez zapisu na dysk, podczas gdy `_persist_preferences()` nadpisywało `app_config.json` starą wartością `"language"` z pamięci.
+  - `_persist_preferences()` zapisuje teraz `"language"` bezpośrednio w `ConfigManager.update_app_settings()`, `LocalizationManager.set_language()` zawsze zapisuje przy `persist=True`, a `init_localization()` odświeża język z `ConfigManager`.
+  - Podgląd języka na żywo działa z `persist=False`, więc kliknięcie **Anuluj** przywraca poprzedni język bez modyfikacji konfiguracji.
+- **Przeniesienie wyboru języka do zakładki Ogólne (`preferences_dialog.py`):**
+  - Przeniesiono wybór języka z zakładki **Wygląd** na samą górę zakładki **Ogólne** (usunięto starą kontrolkę, bez duplikatów), z oryginalnymi nazwami języków (`English`, `Polski`) niezależnie od aktywnego języka oraz gwarancją, że resetowanie *Wyglądu* nie zmienia języka.
+
 ## [9.10.4] - 2026-12-14
 
 ### Naprawiono — Kompletna przebudowa układu okna Tileset Settings

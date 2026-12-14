@@ -52,10 +52,13 @@ class TestLocalization(unittest.TestCase):
         localization.set_language("en", persist=False)
         dlg = PreferencesDialog()
         try:
-            appearance_index = 1
-            self.assertEqual(dlg.tab_widget.tabText(appearance_index), "Appearance")
-            self.assertTrue(dlg.combo_language is not None)
+            general_index = 6
+            self.assertEqual(dlg.tab_widget.tabText(general_index), "General")
+            self.assertTrue(dlg.tab_general.isAncestorOf(dlg.combo_language))
+            self.assertFalse(dlg.tab_appearance.isAncestorOf(dlg.combo_language))
             self.assertEqual(dlg.combo_language.count(), 2)
+            self.assertEqual(dlg.combo_language.itemText(0), "English")
+            self.assertEqual(dlg.combo_language.itemText(1), "Polski")
             shortcut = dlg.table_shortcuts.item(0, 1).text()
             localization.set_language("pl", persist=False)
             self.assertEqual(dlg.table_shortcuts.item(0, 0).text(), "Pędzel")

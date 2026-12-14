@@ -3618,13 +3618,13 @@ class LocalizationManager(QObject):
     def set_language(self, language: str, persist: bool = True) -> None:
         if language not in SUPPORTED_LANGUAGES:
             language = DEFAULT_LANGUAGE
-        if self._language == language:
-            return
+        changed = self._language != language
         self._language = language
         if persist and self.config_manager is not None:
             self.config_manager.update_app_settings({"language": language})
-        self.languageChanged.emit(language)
-        retranslate_application(language)
+        if changed:
+            self.languageChanged.emit(language)
+            retranslate_application(language)
 
     def t(self, key: str, **params: Any) -> str:
         text = TRANSLATIONS.get(self._language, {}).get(key)
@@ -3649,6 +3649,9 @@ def init_localization(config_manager: Any = None) -> LocalizationManager:
         _manager = LocalizationManager(config_manager)
     elif config_manager is not None:
         _manager.config_manager = config_manager
+        app = config_manager.get_app_settings()
+        stored = app.get("language", DEFAULT_LANGUAGE) if isinstance(app, dict) else DEFAULT_LANGUAGE
+        _manager._language = stored if stored in SUPPORTED_LANGUAGES else DEFAULT_LANGUAGE
     return _manager
 
 
