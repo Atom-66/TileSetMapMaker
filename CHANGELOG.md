@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.16] - 2026-12-14
+
+### Fixed — Bi-Directional 2D 2×2 Surface Recognition & Corner Artifact Elimination
+- **Bi-Directional Full-Rect 2×2 Detection (`material_classifier.py`):**
+  - Fixed `is_cohesive_structured_2x2()` wrongly rejecting full-rect 2D structured 2×2 surfaces that have strong texture energy along BOTH X and Y axes (such as RPG Maker A3 tiled roofs with vertical ridges + horizontal curved tiles, brick masonry, or timber walls where `anisotropy < 1.65` and hand-drawn shading lacks a strict integer period). Previously these fell back to `synthesize_vx_ace_from_2x2()`, which shifted all 4 outer corners and produced rectangular shifted blocks even on simple rectangles.
+  - Added a universal bi-directional full-rect check (`min_g >= 3.5 and max_g >= 4.5 and not outer_collar_uniform and not _is_closed_2x2_patch(...)`) so all full-rect 2D structured 2×2 surfaces use distortion-free 1:1 `synthesize_cohesive_2x2_surface()` while organic circular/ring 2×2 medallions remain untouched.
+  - Added `test_bidirectional_2x2_tiled_roof_uses_cohesive_1to1_without_corner_artifacts` to `tests/test_paths_2x2_cohesive_synthesis.py`.
+
 ## [9.6.15] - 2026-12-14
 
 ### Fixed — Two-Layer Inner-Corner Bank Continuity in 3×3 Paths

@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.16] - 2026-12-14
+
+### Naprawiono — Rozpoznawanie dwukierunkowych powierzchni 2×2 i eliminacja artefaktów na narożnikach
+- **Wykrywanie pełnych dwukierunkowych powierzchni 2×2 (`material_classifier.py`):**
+  - Naprawiono błędne odrzucanie przez `is_cohesive_structured_2x2()` pełnych dwukierunkowych powierzchni 2×2 z wyraźną strukturą w obu osiach X i Y (np. dachy z pionowymi grzbietami i poziomymi dachówkami z arkuszy A3, ściany z belkami czy cegły, gdzie `anisotropy < 1,65`, a ręczne cieniowanie nie ma ścisłego całkowitego okresu). Dotychczas takie grafiki trafiały do awaryjnego `synthesize_vx_ace_from_2x2()`, które przesuwało wszystkie 4 narożniki i tworzyło prostokątne przesunięte bloki nawet na zwykłym prostokącie.
+  - Dodano uniwersalny warunek dla pełnych struktur 2D (`min_g >= 3,5`, `max_g >= 4,5`, brak jednolitego kołnierza tła i nie-zamknięty pierścień `_is_closed_2x2_patch`), kierując je bezpośrednio do bezstratnej syntezy 1:1 `synthesize_cohesive_2x2_surface()` przy pełnym zachowaniu organicznych medalionów 2×2.
+  - Dodano test regresji `test_bidirectional_2x2_tiled_roof_uses_cohesive_1to1_without_corner_artifacts` w `tests/test_paths_2x2_cohesive_synthesis.py`.
+
 ## [9.6.15] - 2026-12-14
 
 ### Naprawiono — Ciągłość dwuwarstwowych narożników wewnętrznych w Paths 3×3

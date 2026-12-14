@@ -294,6 +294,15 @@ def is_cohesive_structured_2x2(
         return True
     if has_period and max_g >= 3.0:
         return True
+    # Bi-directional 2D structured full-rect 2x2 surfaces (e.g. tiled roofs with vertical
+    # ridges + horizontal tiles, timber-framed walls, brick/stone masonry) where both gx
+    # and gy are strong so anisotropy is near 1.0, provided it is NOT a closed circular/ring
+    # medallion in a uniform outer collar.
+    if min_g >= 3.5 and max_g >= 4.5 and not outer_collar_uniform:
+        from tileset_map_maker.core.rpg_autotile import _is_closed_2x2_patch
+
+        if not _is_closed_2x2_patch(patch_2x2, tw)[0]:
+            return True
     return False
 
 

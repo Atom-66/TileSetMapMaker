@@ -309,6 +309,36 @@ class TestPaths2x2CohesiveSynthesis(unittest.TestCase):
         self.assertNotEqual(vx_src.pixelColor(tw + 2, 2), border)
         self.assertNotEqual(vx_src.pixelColor(tw + 3, 3), border)
 
+    def test_bidirectional_2x2_tiled_roof_uses_cohesive_1to1_without_corner_artifacts(self):
+        """Regression test: a 2D full-rect 2x2 roof/wall with BOTH strong vertical ridges
+        and strong horizontal tile courses (low anisotropy ~1.0, hand-drawn shading without
+        strict integer period) must be recognized by is_cohesive_structured_2x2 so it maps
+        1:1 into rows 2..5 without falling back to synthesize_vx_ace_from_2x2 corner shifting."""
+        tw = 48
+        w = h = 2 * tw
+        img = QImage(w, h, QImage.Format.Format_ARGB32)
+        for y in range(h):
+            # Non-uniform hand-drawn vertical course heights (no strict integer period)
+            course = (y in (0, 1, 13, 14, 29, 30, 46, 47, 62, 63, 79, 80, 94, 95))
+            for x in range(w):
+                # Non-uniform hand-drawn vertical bamboo/ridge columns (strong gx AND gy -> aniso ~1.0)
+                ridge = (x < 6) or (20 <= x < 24) or (45 <= x < 51) or (70 <= x < 74) or (x >= 90)
+                n = (x * 7 + y * 11) % 13
+                if ridge:
+                    c = QColor(74 + n, 98 + n, 70 + n, 255)
+                elif course:
+                    c = QColor(48 + n // 2, 66 + n // 2, 46 + n // 2, 255)
+                else:
+                    c = QColor(88 + n, 114 + n, 82 + n, 255)
+                img.setPixelColor(x, y, c)
+
+        self.assertTrue(is_cohesive_structured_2x2(img, tw, tw))
+        vx_src, _, _ = synthesize_from_tileset_context(
+            img, 0, 0, tile_size=tw, tile_height=tw, mode="automatic", w_tiles=2, h_tiles=2
+        )
+        # Rows 2..5 must reproduce the 2x2 source pixel-for-pixel (zero shifted outer-corner blocks!)
+        self.assertEqual(vx_src.copy(0, tw, w, h), img)
+
 
 if __name__ == "__main__":
     unittest.main()
