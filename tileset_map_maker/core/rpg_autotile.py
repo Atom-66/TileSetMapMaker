@@ -1752,6 +1752,7 @@ def synthesize_vx_ace_from_3x3(
     def _build_radial_inner_quads() -> List[QImage]:
         quads: List[QImage] = []
         seam_band = max(2, min(4, ht // 4))
+        strict_outer = mat["is_strict_outer"]
         for _, _, v_quad, v_row, h_quad, h_col, c_quad, cut_left, cut_top in inner_specs:
             rx, ry = _target_seam_radii(v_quad, v_row, h_quad, h_col, cut_left, cut_top)
             if rx == 0 and ry == 0:
@@ -1761,6 +1762,17 @@ def synthesize_vx_ace_from_3x3(
             q.fill(Qt.GlobalColor.transparent)
             rx_f = float(max(1, rx))
             ry_f = float(max(1, ry))
+            ox = min(rx, _measure_outer_rim(v_quad, strict_outer, "x", cut_left))
+            oy = min(ry, _measure_outer_rim(h_quad, strict_outer, "y", cut_top))
+            has_two_layer = (
+                not mat["outer_is_transparent"]
+                and rx >= 3
+                and ry >= 3
+                and ((rx - ox >= 2) or (ry - oy >= 2))
+                and (ox > 0 or oy > 0)
+            )
+            ox_f = float(max(0.5, ox))
+            oy_f = float(max(0.5, oy))
             for y in range(ht):
                 for x in range(ht):
                     dx = x if cut_left else (ht - 1 - x)
@@ -1771,7 +1783,32 @@ def synthesize_vx_ace_from_3x3(
                     ny = dy / ry_f
                     r_norm = math.sqrt(nx * nx + ny * ny)
                     if r_norm <= 1.25:
-                        if nx >= ny:
+                        if has_two_layer:
+                            r_outer = math.sqrt((dx / ox_f) ** 2 + (dy / oy_f) ** 2)
+                            if r_outer <= 1.0 and (ox > 0 or oy > 0):
+                                use_v = (nx >= ny and ox > 0) or (oy == 0)
+                                if use_v:
+                                    sample_d = min(max(0, ox - 1), int(round(r_outer * ox_f)))
+                                    sx = sample_d if cut_left else (ht - 1 - sample_d)
+                                    cand = v_quad.pixel(sx, v_sy)
+                                else:
+                                    sample_d = min(max(0, oy - 1), int(round(r_outer * oy_f)))
+                                    sy = sample_d if cut_top else (ht - 1 - sample_d)
+                                    cand = h_quad.pixel(h_sx, sy)
+                            else:
+                                r_o_b = r_norm / max(1e-4, r_outer)
+                                band_t = max(0.0, min(1.25, (r_norm - r_o_b) / max(1e-4, 1.0 - r_o_b)))
+                                use_v = (nx >= ny and rx > ox) or (ry <= oy)
+                                v_d = min(ht - 1, int(round(ox + band_t * max(1, rx - ox))))
+                                h_d = min(ht - 1, int(round(oy + band_t * max(1, ry - oy))))
+                                v_cand = v_quad.pixel(v_d if cut_left else (ht - 1 - v_d), v_sy)
+                                h_cand = h_quad.pixel(h_sx, h_d if cut_top else (ht - 1 - h_d))
+                                cand = v_cand if use_v else h_cand
+                                if strict_outer(cand):
+                                    alt = h_cand if use_v else v_cand
+                                    if not strict_outer(alt) and not is_inner(alt):
+                                        cand = alt
+                        elif nx >= ny:
                             sample_d = min(ht - 1, int(round(r_norm * rx_f)))
                             sx = sample_d if cut_left else (ht - 1 - sample_d)
                             cand = v_quad.pixel(sx, v_sy)

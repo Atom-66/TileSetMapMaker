@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.15] - 2026-12-14
+
+### Naprawiono — Ciągłość dwuwarstwowych narożników wewnętrznych w Paths 3×3
+- **Płynne asymetryczne narożniki wewnętrzne dla wielowarstwowych brzegów (`rpg_autotile.py`):**
+  - Naprawiono ukośne załamania i nagłe ucinanie brzegów pośrednich na narożnikach wewnętrznych w `_build_radial_inner_quads()`, gdy sąsiadujące krawędzie pozioma i pionowa mają różne proporcje otoczenia do brzegu (np. `2 px` trawy + `9 px` brzegu na górze wobec `2 px` trawy + `3 px` brzegu po bokach).
+  - Zastąpiono jednopromieniowe próbkowanie na krawędziach wielowarstwowych dokładnym dwuwarstwowym mapowaniem eliptycznym (`r_outer` dla otoczenia, `band_t` w zakresie `[ox..rx]` / `[oy..ry]` dla warstwy pośredniej) wraz z zabezpieczeniem przed przenikaniem pojedynczych pikseli tła do strefy brzegu — zapewniając ciągłe przejście otoczenie → brzeg → wnętrze na wszystkich 4 orientacjach narożników wewnętrznych bez wpływu na tekstury jednowarstwowe.
+  - Rozszerzono `test_asymmetric_multilayer_3x3_preserves_full_intermediate_banks` w `tests/test_centered_path_sources.py` o weryfikację wszystkich 4 narożników wewnętrznych.
+
 ## [9.6.14] - 2026-12-14
 
 ### Naprawiono — Zachowanie asymetrycznych wielowarstwowych krawędzi i brzegów w Paths 3×3

@@ -802,3 +802,13 @@ class CenteredPathSourceTests(unittest.TestCase):
         self.assertGreaterEqual(top_grass, 1, "Top outer grass margin was clipped off")
         self.assertGreaterEqual(top_cliff, 8, f"Top cliff was clipped to {top_cliff}px")
         self.assertGreaterEqual(mid_water, 12, f"Navigable interior water narrowed too much: {mid_water}px")
+
+        # All 4 concave inner corners must smoothly transition outer -> cliff -> water
+        # with zero outer-grass pixels leaking past the outer-rim zone (y >= 4 on top inner corners)
+        for ix in range(32, 64):
+            for iy in range(4, 12):
+                self.assertNotEqual(
+                    src.pixelColor(ix, iy),
+                    grass,
+                    f"Outer grass leaked into asymmetric cliff inner corner at ({ix}, {iy})",
+                )

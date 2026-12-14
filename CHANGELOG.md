@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.15] - 2026-12-14
+
+### Fixed — Two-Layer Inner-Corner Bank Continuity in 3×3 Paths
+- **Smooth Asymmetric Two-Layer Radial Inner Corners (`rpg_autotile.py`):**
+  - Fixed diagonal shearing and abruptly cut intermediate banks on concave inner corners in `_build_radial_inner_quads()` when adjacent horizontal and vertical edges have different outer-to-bank ratios (e.g., `2 px` outer + `9 px` cliff on top vs `2 px` outer + `3 px` bank on sides).
+  - Replaced single-radius sector sampling on multi-layer edges with exact two-layer ellipse mapping (`r_outer` for outer terrain, `band_t` across `[ox..rx]` / `[oy..ry]` for intermediate banks) plus a stray outer-pixel guard, ensuring seamless outer → bank → interior transitions across all 4 concave inner-corner orientations while preserving natural edge asymmetry and zero regressions on single-layer textures.
+  - Extended `test_asymmetric_multilayer_3x3_preserves_full_intermediate_banks` in `tests/test_centered_path_sources.py` to verify all 4 concave inner corners.
+
 ## [9.6.14] - 2026-12-14
 
 ### Fixed — Asymmetric Multi-Layer Edge & Bank Preservation in 3×3 Paths
