@@ -1554,6 +1554,71 @@ def synthesize_vx_ace_from_3x3(
     q_right_t = _copy_cyclic_strip(right_tile, ts - ht - sr, dy_v, ht, ht, "v", ts)
     q_right_b = _copy_cyclic_strip(right_tile, ts - ht - sr, dy_v + ht, ht, ht, "v", ts)
 
+    # Align rounded/irregular outer corners inside their 3x3 corner tiles so their
+    # silhouettes meet the shifted horizontal and vertical edges without stepped clipping.
+    if not mat["outer_is_transparent"] and bank_shifts is None and not preserve_transparent_center:
+        is_out = mat["is_outer"]
+
+        def _align_outer_corner(
+            def_x: int,
+            def_y: int,
+            x_range: range,
+            y_range: range,
+            h_edge: QImage,
+            h_src_col: int,
+            c_col: int,
+            v_edge: QImage,
+            v_src_row: int,
+            c_row: int,
+            tip_dx: int,
+            tip_dy: int,
+        ) -> QImage:
+            def _seam_err(cx: int, cy: int) -> int:
+                eh = sum(
+                    is_out(src.pixel(cx + c_col, cy + y)) != is_out(h_edge.pixel(h_src_col, y))
+                    for y in range(ht)
+                )
+                ev = sum(
+                    is_out(src.pixel(cx + x, cy + c_row)) != is_out(v_edge.pixel(x, v_src_row))
+                    for x in range(ht)
+                )
+                return eh + ev
+
+            cur_err = _seam_err(def_x, def_y)
+            if cur_err <= 2:
+                return src.copy(def_x, def_y, ht, ht)
+            tip_must_be_outer = is_out(src.pixel(def_x + tip_dx, def_y + tip_dy))
+            best_score = (cur_err, 0)
+            best_pos = (def_x, def_y)
+            for cy in y_range:
+                for cx in x_range:
+                    if tip_must_be_outer and not is_out(src.pixel(cx + tip_dx, cy + tip_dy)):
+                        continue
+                    err = _seam_err(cx, cy)
+                    score = (err, abs(cx - def_x) + abs(cy - def_y))
+                    if score < best_score:
+                        best_score = score
+                        best_pos = (cx, cy)
+            return src.copy(best_pos[0], best_pos[1], ht, ht)
+
+        q_tl = _align_outer_corner(
+            sl, st, range(sl, ts - ht + 1), range(st, ts - ht + 1),
+            q_top_r, 0, ht - 1, q_left_b, 0, ht - 1, 0, 0,
+        )
+        q_tr = _align_outer_corner(
+            3 * ts - ht - sr, st, range(2 * ts, 3 * ts - ht - sr + 1), range(st, ts - ht + 1),
+            q_top_l, ht - 1, 0, q_right_b, 0, ht - 1, ht - 1, 0,
+        )
+        q_bl = _align_outer_corner(
+            sl, 3 * ts - ht - sb, range(sl, ts - ht + 1), range(2 * ts, 3 * ts - ht - sb + 1),
+            q_bot_r, 0, ht - 1, q_left_t, ht - 1, 0, 0, ht - 1,
+        )
+        q_br = _align_outer_corner(
+            3 * ts - ht - sr, 3 * ts - ht - sb,
+            range(2 * ts, 3 * ts - ht - sr + 1), range(2 * ts, 3 * ts - ht - sb + 1),
+            q_bot_l, ht - 1, 0, q_right_t, ht - 1, 0, ht - 1, ht - 1,
+        )
+
     # Check center tile: synthesize if transparent OR if flat/featureless while arm interiors are richly textured!
     center_tile = src.copy(ts, ts, ts, ts)
     c_alpha = _tile_alpha_ratio(center_tile)

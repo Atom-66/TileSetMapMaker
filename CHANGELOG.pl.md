@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.13] - 2026-12-14
+
+### Naprawiono — Ucięte zaokrąglone narożniki zewnętrzne w ścieżkach 3×3
+- **Dopasowanie wycinania narożników zewnętrznych do sąsiadujących krawędzi (`rpg_autotile.py`):**
+  - Naprawiono schodkowe przycinanie zaokrąglonych/nieregularnych narożników zewnętrznych w `synthesize_vx_ace_from_3x3()` (widoczne m.in. w `terrain_summer (32×32)` dla trawy na ciemnym i jasnym piasku), gdzie sztywne wycinanie w punkcie `(sl, st)` ucinało łuk narożnika względem przesuniętych krawędzi o `4–9 px`.
+  - Dodano uniwersalne dopasowanie sylwetki wycinanego narożnika (`_align_outer_corner`) dla wszystkich 4 narożników (`q_tl`, `q_tr`, `q_bl`, `q_br`) wewnątrz źródłowych kafelków narożnych 3×3 względem sąsiadujących krawędzi poziomych i pionowych — bez rozmywania, interpolacji ani sztucznych pikseli, zmniejszając niezgodność krawędzi na trawie w `terrain_summer.png` z `~48 px` do **`1 px` łącznie na wszystkich 4 narożnikach** (`TL=0, TR=1, BL=0, BR=0`).
+  - Dodano test regresji `test_rounded_3x3_outer_corners_align_without_stepped_clipping` w `tests/test_centered_path_sources.py`.
+
 ## [9.6.12] - 2026-12-14
 
 ### Naprawiono — Zachowanie szczegółowości 3×3 z pustym środkiem na jasnych tłach w Paths

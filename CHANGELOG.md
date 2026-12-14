@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.13] - 2026-12-14
+
+### Fixed — Clipped Rounded Outer Corners on 3×3 Organic Paths
+- **Seam-Aligned Outer-Corner Extraction (`rpg_autotile.py`):**
+  - Fixed stepped clipping on rounded/irregular 3×3 outer corners (such as `terrain_summer (32×32)` grass on dark and light sand) where `synthesize_vx_ace_from_3x3()` cropped outer corners rigidly at `(sl, st)` while the curved corner contour lay further inward toward `(ts - ht, ts - ht)`, leaving 4–9 px vertical/horizontal cliffs at corner-to-edge joins.
+  - Added universal silhouette-based outer-corner crop alignment (`_align_outer_corner`) that aligns all 4 outer corners (`q_tl`, `q_tr`, `q_bl`, `q_br`) inside their source 3×3 corner tiles directly against their adjacent horizontal and vertical edges without blurring, interpolation, or synthetic pixels — reducing corner seam mismatches on `terrain_summer.png` grass on dark sand from `~48 px` to **`1 px` total across all 4 corners** (`TL=0, TR=1, BL=0, BR=0`).
+  - Added `test_rounded_3x3_outer_corners_align_without_stepped_clipping` to `tests/test_centered_path_sources.py`.
+
 ## [9.6.12] - 2026-12-14
 
 ### Fixed — Empty-Center 3×3 Paths Detail Preservation on High-Contrast Backgrounds

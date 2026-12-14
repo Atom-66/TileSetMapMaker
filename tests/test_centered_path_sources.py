@@ -728,3 +728,46 @@ class CenteredPathSourceTests(unittest.TestCase):
         self.assertGreaterEqual(results["light_sand"][0], 4)
         # Light-sand horizontal pixel variation must stay comparable to dark-sand (no mechanical flattening)
         self.assertGreaterEqual(results["light_sand"][1], int(results["dark_sand"][1] * 0.75))
+
+    def test_rounded_3x3_outer_corners_align_without_stepped_clipping(self):
+        """Rounded/irregular 3x3 corners must align seamlessly with their shifted adjacent
+        edges instead of getting sliced off when bank shifts (sl, st, sr, sb) are applied."""
+        from tileset_map_maker.core.rpg_autotile import _analyze_patch_materials
+
+        patch = QImage(96, 96, QImage.Format.Format_ARGB32)
+        bg = QColor(173, 132, 79)
+        patch.fill(bg)
+        palette = (QColor(70, 130, 50), QColor(58, 114, 42), QColor(88, 148, 62))
+        for y in range(96):
+            for x in range(96):
+                if 32 <= x < 64 and 32 <= y < 64:
+                    patch.setPixelColor(x, y, QColor(0, 0, 0, 0))
+                    continue
+                # Rounded squircle/circle with irregular organic grass boundary
+                dx = max(0.0, abs(x - 47.5) - 18.0)
+                dy = max(0.0, abs(y - 47.5) - 18.0)
+                jitter = ((x * 5 + y * 11) % 3) - 1
+                if (dx * dx + dy * dy) ** 0.5 + jitter <= 15.5:
+                    patch.setPixelColor(x, y, palette[(x + y * 3) % len(palette)])
+
+        src, _, _ = synthesize_from_tileset_context(patch, 0, 0, 32, mode="automatic", w_tiles=3, h_tiles=3)
+        is_out = _analyze_patch_materials(patch, 32)["is_outer"]
+        # Check all 4 outer-corner seams in the 2x3 VX Ace body (y=32..95)
+        e_tl = (
+            sum(is_out(src.pixel(15, 32 + y)) != is_out(src.pixel(16, 32 + y)) for y in range(16))
+            + sum(is_out(src.pixel(x, 47)) != is_out(src.pixel(x, 48)) for x in range(16))
+        )
+        e_tr = (
+            sum(is_out(src.pixel(47, 32 + y)) != is_out(src.pixel(48, 32 + y)) for y in range(16))
+            + sum(is_out(src.pixel(48 + x, 47)) != is_out(src.pixel(48 + x, 48)) for x in range(16))
+        )
+        e_bl = (
+            sum(is_out(src.pixel(15, 80 + y)) != is_out(src.pixel(16, 80 + y)) for y in range(16))
+            + sum(is_out(src.pixel(x, 79)) != is_out(src.pixel(x, 80)) for x in range(16))
+        )
+        e_br = (
+            sum(is_out(src.pixel(47, 80 + y)) != is_out(src.pixel(48, 80 + y)) for y in range(16))
+            + sum(is_out(src.pixel(48 + x, 79)) != is_out(src.pixel(48 + x, 80)) for x in range(16))
+        )
+        for name, err in (("TL", e_tl), ("TR", e_tr), ("BL", e_bl), ("BR", e_br)):
+            self.assertLessEqual(err, 3, f"Stepped clipping detected on outer corner {name}: {err} mismatched seam px")
