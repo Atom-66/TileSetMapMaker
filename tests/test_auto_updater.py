@@ -758,7 +758,7 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
         )
         self.assertNotEqual(r_fail.returncode, 0)
 
-        # 2. Valid private key generates manifest + .sig and passes --verify
+        # 2. Valid private key + matching public key generates manifest + .sig and passes --verify
         env_with_key = dict(env_no_key, UPDATE_SIGNING_PRIVATE_KEY=seed.hex())
         r_ok = subprocess.run(
             [
@@ -767,6 +767,7 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
                 "--artifacts-dir", art_dir,
                 "--require-platforms", "windows,linux",
                 "--require-signature",
+                "--public-key", pub.hex(),
                 "--verify",
             ],
             env=env_with_key,

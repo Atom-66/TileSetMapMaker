@@ -68,6 +68,7 @@ def _sign_and_verify_manifest(
     require_signature: bool,
     require_public_key: bool,
     verify: bool,
+    public_key_override: str = "",
 ) -> int:
     manifest_bytes = manifest_path.read_bytes()
     priv_present = bool(os.environ.get("UPDATE_SIGNING_PRIVATE_KEY", "").strip())
@@ -92,7 +93,7 @@ def _sign_and_verify_manifest(
         return 1
 
     derived_pub_hex = public_key_from_seed(seed).hex()
-    embedded_pub_hex = (UPDATE_PUBLIC_KEY_HEX or "").strip().lower()
+    embedded_pub_hex = (public_key_override or UPDATE_PUBLIC_KEY_HEX or "").strip().lower()
 
     if require_public_key and len(embedded_pub_hex) != 64:
         print(
@@ -163,6 +164,11 @@ def main() -> int:
         default="",
         help="Sign an existing update-manifest.json file without modifying binary packages",
     )
+    parser.add_argument(
+        "--public-key",
+        default="",
+        help="Optional Ed25519 public key hex override for offline/test verification",
+    )
     args = parser.parse_args()
 
     if args.keygen:
@@ -187,6 +193,7 @@ def main() -> int:
             require_signature=True,
             require_public_key=args.require_public_key,
             verify=True,
+            public_key_override=args.public_key,
         )
 
     if not args.version or not args.tag:
@@ -248,6 +255,7 @@ def main() -> int:
         require_signature=args.require_signature,
         require_public_key=args.require_public_key,
         verify=args.verify or args.require_signature,
+        public_key_override=args.public_key,
     )
 
 

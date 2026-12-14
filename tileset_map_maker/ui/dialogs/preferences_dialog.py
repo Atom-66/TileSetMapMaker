@@ -30,7 +30,6 @@ from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
     QMessageBox,
-    QApplication,
 )
 
 from ...core.config_manager import (
