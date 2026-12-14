@@ -1805,8 +1805,10 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "updater.err_checksum_mismatch": "Downloaded file failed SHA-256 integrity verification.",
         "updater.err_missing_staged": "No verified update package is staged for installation.",
         "updater.err_source_install": "Running from source: verified package saved at {path}.",
-        "updater.err_no_write_permission": "Cannot write to installation path {path}. Move the AppImage to a writable folder.",
+        "updater.err_no_write_permission": "Cannot write to installation path {path}. Move the application to a writable folder.",
         "updater.err_install_failed": "Failed to install update: {detail}",
+        "updater.err_helper_launch": "Failed to start the Windows update helper: {detail}",
+        "updater.err_uac_cancelled": "Update was cancelled because administrator elevation (UAC) was declined.",
         "updater.err_no_backup": "No backup available to roll back.",
     },
     "pl": {
@@ -3599,8 +3601,10 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "updater.err_checksum_mismatch": "Pobrany plik nie przeszedł weryfikacji sumy kontrolnej SHA-256.",
         "updater.err_missing_staged": "Brak zweryfikowanego pakietu gotowego do instalacji.",
         "updater.err_source_install": "Uruchomienie ze źródeł: zweryfikowany pakiet zapisano w {path}.",
-        "updater.err_no_write_permission": "Brak uprawnień zapisu do {path}. Przenieś plik AppImage do zapisywalnego katalogu.",
+        "updater.err_no_write_permission": "Brak uprawnień zapisu do {path}. Przenieś aplikację do zapisywalnego katalogu.",
         "updater.err_install_failed": "Nie udało się zainstalować aktualizacji: {detail}",
+        "updater.err_helper_launch": "Nie udało się uruchomić pomocnika aktualizacji Windows: {detail}",
+        "updater.err_uac_cancelled": "Aktualizacja została anulowana, ponieważ odrzucono żądanie uprawnień administratora (UAC).",
         "updater.err_no_backup": "Brak kopii zapasowej do przywrócenia.",
     },
 }

@@ -60,9 +60,10 @@ UsePreviousAppDir=yes
 UsePreviousGroup=yes
 UsePreviousTasks=yes
 ; Per-user install by default (no UAC needed for install or auto-updates);
-; users can still choose system-wide installation via the standard Windows dialog.
+; users can choose system-wide installation via dialog, and the updater can pass
+; /CURRENTUSER or /ALLUSERS explicitly so upgrades always match the existing install mode.
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequiredOverridesAllowed=dialog commandline
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile=..\..\LICENSE

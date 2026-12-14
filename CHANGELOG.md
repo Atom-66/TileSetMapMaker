@@ -4,6 +4,20 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.11.4] - 2026-12-14
+
+### Fixed — Windows Setup & Windows Portable Automatic Updates
+- **Repaired Windows Setup (`windows_installed`) Automatic Upgrades (`installer.py`, `manager.py`, `TileSetMapMaker.iss`, `build.py`):**
+  - Replaced fragile `cmd.exe` `.cmd` update helpers (which corrupted Unicode/Polish paths under OEM codepages, misparsed quoted `/DIR=` arguments, and used substring `tasklist | find` PID checks) with UTF-8-with-BOM PowerShell helpers (`run_installer_update.ps1`) using exact `Wait-Process`, PyInstaller parent bootloader detection, and file-unlock waiting.
+  - Enabled `PrivilegesRequiredOverridesAllowed=dialog commandline` in `packaging/windows/TileSetMapMaker.iss` and passed explicit `/CURRENTUSER` or `/ALLUSERS` matching the existing install scope alongside `/DIR=` and `/LOG=`, preventing duplicate installations and respecting standard Windows UAC without bypassing it.
+  - Recorded real installer exit codes (including UAC cancellation `1223`) in `update_result.json` + `last_update_helper.log`, relaunching `TileSetMapMaker.exe` only when `ExitCode == 0` and preserving `staged_file` until healthy startup confirms `APP_VERSION == target_version`.
+- **Hardened Windows Portable (`windows_portable`) Updates & Variant Coexistence (`installer.py`, `manager.py`, `main_window.py`):**
+  - Added UTF-8-with-BOM PowerShell helper (`apply_portable_update.ps1`) with Defender-resilient retry copy to `.new.tmp`, atomic `Move-Item -Force` to the official versioned filename, intact rollback of the previous EXE on launch failure, and automatic cleanup of old portable copies only after `confirm_healthy_startup()`.
+  - Added `"executable": "TileSetMapMaker.exe"` to `distribution.json` so Windows Portable and Windows Setup never misclassify each other even when coexisting on the same machine or directory.
+  - Handled `(ok, err)` failures in `MainWindow.closeEvent()` with localized error dialogs instead of silently discarding failed update launches.
+- **Automated Real Windows CI Verification (`.github/workflows/build.yml`, `tests/test_auto_updater.py`):**
+  - Added real `windows-latest` CI tests exercising actual built `Setup.exe` (install to path with spaces & Polish characters, in-place silent upgrade via helper script, config preservation, uninstall) and `Portable.exe` (versioned upgrade via helper script + healthy startup pruning).
+
 ## [9.11.3] - 2026-12-14
 
 ### Fixed — Unclipped, Balanced Size Preset Buttons Across the Application

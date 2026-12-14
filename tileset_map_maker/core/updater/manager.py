@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import ssl
-import subprocess
 import sys
 import threading
 import time
@@ -29,11 +28,14 @@ from .installer import (
     check_disk_space,
     clear_pending_update,
     confirm_healthy_startup,
+    consume_last_update_result,
     create_windows_installer_helper_script,
-    create_windows_update_script,
+    create_windows_portable_update_script,
     detect_distribution,
     get_updates_dir,
+    is_windows_system_wide_install,
     launch_detached_executable,
+    launch_windows_update_helper,
     load_pending_update,
     resolve_update_target_path,
     rollback_update,
@@ -406,8 +408,25 @@ class UpdateManager(QObject):
         self._periodic_timer.setInterval(DEFAULT_CHECK_INTERVAL_MS)
         self._periodic_timer.timeout.connect(self._on_periodic_check)
 
-        # Confirm healthy startup if an update was just applied
-        confirm_healthy_startup(self.current_version, self.updates_dir)
+        # Confirm healthy startup if an update was just applied, or capture failed previous attempt
+        self.confirmed_updated_version: Optional[str] = confirm_healthy_startup(
+            self.current_version, self.updates_dir
+        )
+        self.last_update_result: Optional[Dict[str, Any]] = None
+        if not self.confirmed_updated_version:
+            self.last_update_result = consume_last_update_result(
+                self.current_version, self.updates_dir
+            )
+            if self.last_update_result:
+                res_status = str(self.last_update_result.get("status") or "")
+                if res_status == "uac_cancelled":
+                    self.last_error = tr("updater.err_uac_cancelled")
+                else:
+                    detail = str(
+                        self.last_update_result.get("error_detail")
+                        or f"exit code {self.last_update_result.get('exit_code', '')}"
+                    )
+                    self.last_error = tr("updater.err_install_failed", detail=detail)
 
     # --- Preferences ---
     def get_update_mode(self) -> str:
@@ -714,6 +733,21 @@ class UpdateManager(QObject):
         if dist.kind == "windows_installed":
             self._set_state("installing")
             install_dir = os.path.dirname(os.path.abspath(dist.executable_path))
+            target_version = self.latest_release.version if self.latest_release else ""
+            all_users = is_windows_system_wide_install(install_dir)
+            ok_space, _ = check_disk_space(self.updates_dir, os.path.getsize(staged))
+            if not ok_space:
+                self._set_state("error")
+                return False, tr("updater.err_disk_space")
+
+            logger.info(
+                "Preparing Windows Setup update: current=%s target=%s install_dir=%s all_users=%s staged=%s",
+                self.current_version,
+                target_version,
+                install_dir,
+                all_users,
+                staged,
+            )
             script = create_windows_installer_helper_script(
                 staged,
                 os.getpid(),
@@ -721,70 +755,97 @@ class UpdateManager(QObject):
                 silent=True,
                 relaunch=relaunch,
                 script_dir=self.updates_dir,
+                all_users=all_users,
+                target_exe=dist.executable_path,
+                target_version=target_version,
             )
             save_pending_update(
                 {
-                    "status": "applied",
-                    "target_version": self.latest_release.version if self.latest_release else "",
+                    "status": "installing",
+                    "target_version": target_version,
                     "previous_version": self.current_version,
                     "backup_path": "",
                     "previous_path": dist.executable_path,
                     "target_path": dist.executable_path,
                     "staged_file": staged,
+                    "helper_script": script,
                     "variant": "windows_installed",
                 },
                 self.updates_dir,
             )
-            try:
-                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
-                    subprocess, "DETACHED_PROCESS", 0
+            ok_launch, launch_err = launch_windows_update_helper(script)
+            if not ok_launch:
+                save_pending_update(
+                    {
+                        "status": "staged",
+                        "target_version": target_version,
+                        "previous_version": self.current_version,
+                        "staged_file": staged,
+                        "variant": "windows_installed",
+                    },
+                    self.updates_dir,
                 )
-                subprocess.Popen(
-                    ["cmd.exe", "/C", script],
-                    creationflags=creationflags,
-                    close_fds=True,
-                )
-                return True, ""
-            except Exception as exc:
                 self._set_state("error")
-                return False, tr("updater.err_install_failed", detail=str(exc))
+                return False, tr("updater.err_helper_launch", detail=launch_err)
+            return True, ""
 
         if dist.kind in ("windows_portable", "windows_exe"):
+            self._set_state("installing")
             new_target = resolve_update_target_path(dist.executable_path, staged, dist.kind)
             is_versioned = os.path.normcase(new_target) != os.path.normcase(dist.executable_path)
-            script = create_windows_update_script(
+            target_version = self.latest_release.version if self.latest_release else ""
+            target_dir = os.path.dirname(os.path.abspath(new_target))
+            ok_space, _ = check_disk_space(target_dir, os.path.getsize(staged))
+            if not ok_space:
+                self._set_state("error")
+                return False, tr("updater.err_disk_space")
+
+            logger.info(
+                "Preparing Windows Portable update: current=%s target=%s from=%s to=%s staged=%s",
+                self.current_version,
+                target_version,
+                dist.executable_path,
+                new_target,
+                staged,
+            )
+            script = create_windows_portable_update_script(
                 staged,
                 dist.executable_path,
                 os.getpid(),
                 relaunch=relaunch,
                 script_dir=self.updates_dir,
                 new_target_exe=new_target,
+                target_version=target_version,
             )
             save_pending_update(
                 {
-                    "status": "applied",
-                    "target_version": self.latest_release.version if self.latest_release else "",
+                    "status": "installing",
+                    "target_version": target_version,
                     "previous_version": self.current_version,
                     "backup_path": dist.executable_path if is_versioned else (dist.executable_path + ".bak"),
                     "previous_path": dist.executable_path,
                     "target_path": new_target,
                     "staged_file": staged,
+                    "helper_script": script,
                     "variant": "windows_portable",
                 },
                 self.updates_dir,
             )
-            try:
-                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
-                    subprocess, "DETACHED_PROCESS", 0
+            ok_launch, launch_err = launch_windows_update_helper(script)
+            if not ok_launch:
+                save_pending_update(
+                    {
+                        "status": "staged",
+                        "target_version": target_version,
+                        "previous_version": self.current_version,
+                        "staged_file": staged,
+                        "variant": "windows_portable",
+                    },
+                    self.updates_dir,
                 )
-                subprocess.Popen(
-                    ["cmd.exe", "/C", script],
-                    creationflags=creationflags,
-                    close_fds=True,
-                )
-                return True, ""
-            except Exception as exc:
-                return False, tr("updater.err_install_failed", detail=str(exc))
+                self._set_state("error")
+                return False, tr("updater.err_helper_launch", detail=launch_err)
+            return True, ""
 
         return False, tr("updater.err_no_compatible_pkg")
 

@@ -3706,7 +3706,13 @@ class MainWindow(QMainWindow):
         if hasattr(self, "update_manager") and self.update_manager is not None:
             if self._pending_restart_update:
                 self._pending_restart_update = False
-                self.update_manager.install_now(relaunch=True)
+                ok, err = self.update_manager.install_now(relaunch=True)
+                if not ok:
+                    QMessageBox.warning(
+                        self,
+                        tr("updater.dialog_title"),
+                        err or tr("updater.err_install_failed", detail="Unknown error"),
+                    )
             else:
                 self.update_manager.apply_staged_on_exit_if_scheduled()
             self.update_manager.shutdown()

@@ -4,6 +4,20 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.11.4] - 2026-12-14
+
+### Naprawiono — Automatyczne aktualizacje Windows Setup i Windows Portable
+- **Naprawa automatycznych aktualizacji Windows Setup (`windows_installed`) (`installer.py`, `manager.py`, `TileSetMapMaker.iss`, `build.py`):**
+  - Zastąpiono zawodne skrypty `cmd.exe` `.cmd` (psujące ścieżki ze znakami Unicode/polskimi przy stronie kodowej OEM, błędnie parsujące argument `/DIR=` ze spacjami oraz dopasowujące PID podciągiem przez `tasklist | find`) skryptami PowerShell UTF-8 z BOM (`run_installer_update.ps1`) wykorzystującymi dokładne `Wait-Process`, wykrywanie procesu rodzica bootloadera PyInstaller oraz oczekiwanie na zwolnienie blokady pliku EXE.
+  - Włączono `PrivilegesRequiredOverridesAllowed=dialog commandline` w `packaging/windows/TileSetMapMaker.iss` i dodano jawne przekazywanie `/CURRENTUSER` lub `/ALLUSERS` zgodnie z trybem bieżącej instalacji wraz z `/DIR=` i `/LOG=`, eliminując duplikowanie instalacji i zachowując standardową obsługę UAC bez jej omijania.
+  - Dodano rejestrowanie rzeczywistych kodów zakończenia instalatora (w tym odrzucenia UAC `1223`) w `update_result.json` i `last_update_helper.log`, ponowne uruchamianie `TileSetMapMaker.exe` wyłącznie przy `ExitCode == 0` oraz zachowanie pakietu do momentu potwierdzenia poprawnego startu nowej wersji.
+- **Wzmocnienie aktualizacji Windows Portable (`windows_portable`) i współistnienia wariantów (`installer.py`, `manager.py`, `main_window.py`):**
+  - Dodano skrypt PowerShell UTF-8 z BOM (`apply_portable_update.ps1`) z odpornym na Windows Defender kopiowaniem z ponowieniami do `.new.tmp`, atomowym przeniesieniem `Move-Item -Force` pod oficjalną nazwę z wersją, automatycznym rollbackiem przy błędzie uruchomienia oraz usuwaniem poprzedniego pliku EXE dopiero po `confirm_healthy_startup()`.
+  - Dodano pole `"executable": "TileSetMapMaker.exe"` do `distribution.json`, dzięki czemu Windows Portable i Windows Setup nie mylą wariantu nawet przy wspólnym katalogu na tym samym komputerze.
+  - Obsłużono wynik `(ok, err)` w `MainWindow.closeEvent()`, wyświetlając zlokalizowany komunikat błędu zamiast cichego zamykania aplikacji.
+- **Rzeczywiste testy aktualizacji Windows w CI (`.github/workflows/build.yml`, `tests/test_auto_updater.py`):**
+  - Dodano w GitHub Actions (`windows-latest`) testy rzeczywistych paczek `Setup.exe` (instalacja w ścieżce ze spacjami i polskimi znakami, cicha aktualizacja w miejscu przez skrypt helpera, zachowanie konfiguracji, deinstalacja) oraz `Portable.exe` (aktualizacja do nowej nazwy z wersją i sprzątanie starego pliku po zdrowym starcie).
+
 ## [9.11.3] - 2026-12-14
 
 ### Naprawiono — Brak ucinania napisów na przyciskach presetów rozmiaru w całej aplikacji

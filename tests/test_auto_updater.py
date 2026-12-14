@@ -1241,10 +1241,14 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
             install_dir=r"C:\Users\Test\AppData\Local\Programs\TileSet Map Maker",
             script_dir=self.upd_dir,
         )
-        with open(helper_cmd, encoding="utf-8") as f:
+        self.assertTrue(helper_cmd.endswith(".ps1"))
+        with open(helper_cmd, "rb") as fb:
+            self.assertTrue(fb.read(3) == b"\xef\xbb\xbf", "PowerShell helper must use UTF-8 BOM")
+        with open(helper_cmd, encoding="utf-8-sig") as f:
             helper_text = f.read()
-        self.assertIn("set PID=9876", helper_text)
+        self.assertIn("$AppPid = 9876", helper_text)
         self.assertIn("/VERYSILENT", helper_text)
+        self.assertIn("/CURRENTUSER", helper_text)
         self.assertIn("TileSetMapMaker.exe", helper_text)
 
         # 5. Validate Inno Setup script (packaging/windows/TileSetMapMaker.iss)
@@ -1255,7 +1259,7 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
         for expected in (
             "AppId={{7B6F5C42-8E1D-4A93-B2A5-3F19C8E4D601}}",
             "PrivilegesRequired=lowest",
-            "PrivilegesRequiredOverridesAllowed=dialog",
+            "PrivilegesRequiredOverridesAllowed=dialog commandline",
             "compiler:Default.isl",
             "compiler:Languages\\Polish.isl",
             'DestName: "{#MyAppExeName}"',
@@ -1270,6 +1274,7 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
         self.assertNotIn("[UninstallDelete]", iss_text)
 
         # 6. Manifest generation with all 3 variants + --require-variants guard
+        import sys
         seed, pub = ed25519_generate_keypair()
         art_dir = os.path.join(self.tmp.name, "rel_3variants")
         os.makedirs(art_dir, exist_ok=True)
@@ -1286,7 +1291,7 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
         gen_script = str(repo_root / "scripts" / "generate_update_manifest.py")
         res = subprocess.run(
             [
-                "python3",
+                sys.executable,
                 gen_script,
                 "--version",
                 "9.11.0",
@@ -1320,7 +1325,7 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
         os.remove(os.path.join(art_dir, "TileSetMapMaker-9.11.0-Windows-x86_64-Setup.exe"))
         res_missing = subprocess.run(
             [
-                "python3",
+                sys.executable,
                 gen_script,
                 "--version",
                 "9.11.0",
@@ -1343,6 +1348,208 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
         about = AboutDialog()
         self.assertIn(tr("dialog.about.distribution"), about.lbl_distribution.text())
         about.close()
+
+    def test_windows_setup_and_portable_update_hardening(self) -> None:
+        from pathlib import Path
+        from tileset_map_maker.core.updater.installer import (
+            DistributionInfo,
+            build_windows_installer_command,
+            confirm_healthy_startup,
+            consume_last_update_result,
+            create_windows_installer_helper_script,
+            create_windows_portable_update_script,
+            detect_distribution,
+            get_update_result_path,
+            is_windows_system_wide_install,
+            load_pending_update,
+            save_pending_update,
+        )
+        from tileset_map_maker.core.updater.manifest import UpdateRelease
+
+        # 1. Setup + Portable coexistence even when placed in the same directory
+        shared_dir = os.path.join(self.tmp.name, "win_coexist")
+        os.makedirs(shared_dir, exist_ok=True)
+        with open(os.path.join(shared_dir, "distribution.json"), "w", encoding="utf-8") as f:
+            json.dump({"variant": "windows_installed", "executable": "TileSetMapMaker.exe"}, f)
+        inst_exe = os.path.join(shared_dir, "TileSetMapMaker.exe")
+        port_exe = os.path.join(shared_dir, "TileSetMapMaker-9.11.3-Windows-x86_64-Portable.exe")
+        for p in (inst_exe, port_exe):
+            with open(p, "wb") as f:
+                f.write(b"MZ")
+
+        d_inst = detect_distribution(env={}, platform_name="win32", frozen=True, executable=inst_exe)
+        d_port = detect_distribution(env={}, platform_name="win32", frozen=True, executable=port_exe)
+        self.assertEqual(d_inst.kind, "windows_installed")
+        self.assertEqual(d_port.kind, "windows_portable")
+
+        # 2. Per-user vs system-wide install scope detection
+        win_env = {
+            "LOCALAPPDATA": r"C:\Users\Łukasz Ąę\AppData\Local",
+            "USERPROFILE": r"C:\Users\Łukasz Ąę",
+            "ProgramFiles": r"C:\Program Files",
+            "ProgramFiles(x86)": r"C:\Program Files (x86)",
+        }
+        self.assertFalse(
+            is_windows_system_wide_install(
+                r"C:\Users\Łukasz Ąę\AppData\Local\Programs\TileSet Map Maker", env=win_env
+            )
+        )
+        self.assertTrue(
+            is_windows_system_wide_install(r"C:\Program Files\TileSet Map Maker", env=win_env)
+        )
+
+        cmd_user = build_windows_installer_command(
+            r"C:\Temp\Setup.exe",
+            install_dir=r"C:\Users\Łukasz Ąę\AppData\Local\Programs\TileSet Map Maker",
+            all_users=False,
+            log_file=r"C:\Temp\inno.log",
+        )
+        self.assertIn("/CURRENTUSER", cmd_user)
+        self.assertNotIn("/ALLUSERS", cmd_user)
+        self.assertIn(r"/LOG=C:\Temp\inno.log", cmd_user)
+
+        cmd_admin = build_windows_installer_command(
+            r"C:\Temp\Setup.exe",
+            install_dir=r"C:\Program Files\TileSet Map Maker",
+            all_users=True,
+        )
+        self.assertIn("/ALLUSERS", cmd_admin)
+        self.assertNotIn("/CURRENTUSER", cmd_admin)
+
+        # 3. PowerShell helpers preserve Unicode/spaces, use UTF-8 BOM, exact PID wait, and result JSON
+        unicode_dir = r"C:\Users\Łukasz Ąę\AppData\Local\Programs\TileSet Map Maker"
+        setup_ps1 = create_windows_installer_helper_script(
+            r"C:\Users\Łukasz Ąę\updates\TileSetMapMaker-9.11.4-Windows-x86_64-Setup.exe",
+            4321,
+            install_dir=unicode_dir,
+            all_users=False,
+            target_version="9.11.4",
+            script_dir=self.upd_dir,
+        )
+        self.assertTrue(setup_ps1.endswith(".ps1"))
+        with open(setup_ps1, "rb") as fb:
+            self.assertEqual(fb.read(3), b"\xef\xbb\xbf")
+        setup_text = Path(setup_ps1).read_text(encoding="utf-8-sig")
+        self.assertIn("Łukasz Ąę", setup_text)
+        self.assertIn("Wait-Process", setup_text)
+        self.assertIn("Wait-FileUnlocked", setup_text)
+        self.assertIn("uac_cancelled", setup_text)
+        self.assertIn("1223", setup_text)
+        self.assertNotIn("tasklist", setup_text)
+
+        port_ps1 = create_windows_portable_update_script(
+            r"C:\Users\Łukasz Ąę\updates\TileSetMapMaker-9.11.4-Windows-x86_64-Portable.exe",
+            r"C:\Users\Łukasz Ąę\Portable\TileSetMapMaker-9.11.3-Windows-x86_64-Portable.exe",
+            4321,
+            new_target_exe=r"C:\Users\Łukasz Ąę\Portable\TileSetMapMaker-9.11.4-Windows-x86_64-Portable.exe",
+            target_version="9.11.4",
+            script_dir=self.upd_dir,
+        )
+        self.assertTrue(port_ps1.endswith(".ps1"))
+        with open(port_ps1, "rb") as fb:
+            self.assertEqual(fb.read(3), b"\xef\xbb\xbf")
+        port_text = Path(port_ps1).read_text(encoding="utf-8-sig")
+        self.assertIn("Łukasz Ąę", port_text)
+        self.assertIn(".new.tmp", port_text)
+        self.assertIn("Move-Item", port_text)
+        self.assertIn("Wait-FileUnlocked", port_text)
+
+        # 4. confirm_healthy_startup prunes previous versioned binary, staged file & helper script
+        clean_dir = os.path.join(self.tmp.name, "healthy_prune")
+        os.makedirs(clean_dir, exist_ok=True)
+        old_p = os.path.join(clean_dir, "TileSetMapMaker-9.11.3-Windows-x86_64-Portable.exe")
+        new_p = os.path.join(clean_dir, "TileSetMapMaker-9.11.4-Windows-x86_64-Portable.exe")
+        staged_p = os.path.join(clean_dir, "staged.exe")
+        helper_p = os.path.join(clean_dir, "apply_portable_update.ps1")
+        for p in (old_p, new_p, staged_p, helper_p):
+            with open(p, "wb") as f:
+                f.write(b"MZ")
+        save_pending_update(
+            {
+                "status": "installing",
+                "target_version": "9.11.4",
+                "previous_version": "9.11.3",
+                "backup_path": old_p,
+                "previous_path": old_p,
+                "target_path": new_p,
+                "staged_file": staged_p,
+                "helper_script": helper_p,
+            },
+            clean_dir,
+        )
+        self.assertEqual(confirm_healthy_startup("9.11.4", clean_dir), "9.11.4")
+        self.assertFalse(os.path.exists(old_p))
+        self.assertFalse(os.path.exists(staged_p))
+        self.assertFalse(os.path.exists(helper_p))
+        self.assertTrue(os.path.exists(new_p))
+        self.assertIsNone(load_pending_update(clean_dir))
+
+        # 5. consume_last_update_result captures UAC cancellation and keeps staged file retryable
+        fail_dir = os.path.join(self.tmp.name, "uac_cancel_dir")
+        os.makedirs(fail_dir, exist_ok=True)
+        staged_setup = os.path.join(fail_dir, "TileSetMapMaker-9.11.4-Windows-x86_64-Setup.exe")
+        with open(staged_setup, "wb") as f:
+            f.write(b"MZ-setup")
+        save_pending_update(
+            {
+                "status": "installing",
+                "target_version": "9.11.4",
+                "staged_file": staged_setup,
+                "variant": "windows_installed",
+            },
+            fail_dir,
+        )
+        with open(get_update_result_path(fail_dir), "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "variant": "windows_installed",
+                    "status": "uac_cancelled",
+                    "exit_code": 1223,
+                    "error_detail": "UAC cancelled",
+                    "target_version": "9.11.4",
+                },
+                f,
+            )
+        consumed = consume_last_update_result("9.11.3", fail_dir)
+        self.assertIsNotNone(consumed)
+        self.assertEqual(consumed["status"], "uac_cancelled")
+        pending_after = load_pending_update(fail_dir)
+        self.assertEqual(pending_after["status"], "staged")
+        self.assertTrue(os.path.isfile(staged_setup))
+
+        # 6. UpdateManager.install_now saves 'installing' and handles helper launch errors
+        mgr = UpdateManager(self.config, current_version="9.11.3", updates_dir=fail_dir)
+        mgr.distribution = DistributionInfo("windows_installed", inst_exe, True)
+        mgr.latest_release = UpdateRelease(
+            version="9.11.4",
+            tag_name="v9.11.4",
+            published_at="",
+            prerelease=False,
+            draft=False,
+            html_url="",
+            body_markdown="",
+        )
+        mgr.staged_file_path = staged_setup
+
+        with patch(
+            "tileset_map_maker.core.updater.manager.launch_windows_update_helper",
+            return_value=(True, ""),
+        ) as mock_launch:
+            ok, err = mgr.install_now(relaunch=True)
+            self.assertTrue(ok, err)
+            self.assertTrue(mock_launch.called)
+            st = load_pending_update(fail_dir)
+            self.assertEqual(st["status"], "installing")
+
+        with patch(
+            "tileset_map_maker.core.updater.manager.launch_windows_update_helper",
+            return_value=(False, "powershell not found"),
+        ):
+            ok_fail, err_fail = mgr.install_now(relaunch=True)
+            self.assertFalse(ok_fail)
+            self.assertIn("powershell not found", err_fail)
+            self.assertEqual(load_pending_update(fail_dir)["status"], "staged")
+        mgr.shutdown()
 
 
 if __name__ == "__main__":

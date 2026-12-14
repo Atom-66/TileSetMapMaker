@@ -343,6 +343,7 @@ def build_windows_installer(source_exe: Optional[Path] = None) -> Path:
         '{\n'
         '  "variant": "windows_installed",\n'
         '  "installer": "inno_setup",\n'
+        '  "executable": "TileSetMapMaker.exe",\n'
         f'  "version": "{APP_VERSION}"\n'
         '}\n',
         encoding="utf-8",

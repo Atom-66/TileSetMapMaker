@@ -103,12 +103,19 @@ def detect_distribution(
 
         marker = _read_distribution_marker(parent)
         marker_variant = str((marker or {}).get("variant") or "").strip().lower()
+        exe_name = os.path.basename(abs_exe)
+        exe_name_lower = exe_name.lower()
         if marker_variant in ("windows_installed", "windows_installer", "installed"):
-            return DistributionInfo("windows_installed", abs_exe, writable)
+            marker_exe = str((marker or {}).get("executable") or "").strip().lower()
+            if marker_exe:
+                if exe_name_lower == marker_exe:
+                    return DistributionInfo("windows_installed", abs_exe, writable)
+            elif "portable" not in exe_name_lower and not _VERSIONED_NAME_RE.search(exe_name):
+                return DistributionInfo("windows_installed", abs_exe, writable)
 
         # Fallback heuristic for Inno Setup installations if marker file was removed
         if (
-            os.path.basename(abs_exe).lower() == "tilesetmapmaker.exe"
+            exe_name_lower == "tilesetmapmaker.exe"
             and os.path.isfile(os.path.join(parent, "unins000.exe"))
         ):
             return DistributionInfo("windows_installed", abs_exe, writable)
@@ -449,6 +456,83 @@ def rollback_update(
         return False, str(exc)
 
 
+def get_update_result_path(updates_dir: Optional[str] = None) -> str:
+    return os.path.join(updates_dir or get_updates_dir(), "update_result.json")
+
+
+def load_update_result(updates_dir: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    path = get_update_result_path(updates_dir)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def clear_update_result(updates_dir: Optional[str] = None) -> None:
+    path = get_update_result_path(updates_dir)
+    try:
+        if os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
+def is_windows_system_wide_install(
+    install_dir: Optional[str],
+    *,
+    env: Optional[Dict[str, str]] = None,
+) -> bool:
+    """Return True if a Windows installation directory is under a system-wide Program Files path."""
+    if not install_dir:
+        return False
+    env_map = env if env is not None else os.environ
+    norm_dir = install_dir.replace("/", "\\").rstrip("\\").lower()
+
+    user_roots = [
+        env_map.get("LOCALAPPDATA", ""),
+        env_map.get("APPDATA", ""),
+        env_map.get("USERPROFILE", ""),
+    ]
+    for root in user_roots:
+        norm_root = root.replace("/", "\\").rstrip("\\").lower()
+        if norm_root and (norm_dir == norm_root or norm_dir.startswith(norm_root + "\\")):
+            return False
+
+    system_roots = [
+        env_map.get("ProgramFiles", ""),
+        env_map.get("ProgramFiles(x86)", ""),
+        env_map.get("ProgramW6432", ""),
+        "C:\\Program Files",
+        "C:\\Program Files (x86)",
+    ]
+    for root in system_roots:
+        norm_root = root.replace("/", "\\").rstrip("\\").lower()
+        if norm_root and (norm_dir == norm_root or norm_dir.startswith(norm_root + "\\")):
+            return True
+
+    if sys.platform.startswith("win") and os.path.isdir(install_dir):
+        return not os.access(install_dir, os.W_OK)
+    return False
+
+
+def _ps_quote(value: str) -> str:
+    """Return a PowerShell single-quoted literal safe for Unicode, spaces, and special chars."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _win_arg_quote(arg: str) -> str:
+    """Quote a single Win32 command-line argument if it contains spaces or quotes."""
+    if not arg:
+        return '""'
+    if any(ch in arg for ch in (' ', '\t', '"')):
+        return '"' + arg.replace('"', '\\"') + '"'
+    return arg
+
+
 def create_windows_update_script(
     staged_exe: str,
     target_exe: str,
@@ -458,14 +542,11 @@ def create_windows_update_script(
     script_dir: Optional[str] = None,
     new_target_exe: Optional[str] = None,
 ) -> str:
-    """Create a safe Windows .cmd helper script that waits for PID exit, installs the update,
-    rolls back on failure, and optionally relaunches.
+    """Create a legacy Windows .cmd helper script (retained for backward compatibility).
 
-    - If new_target_exe differs from target_exe (versioned portable EXE), copies staged_exe
-      to new_target_exe while preserving target_exe intact until confirm_healthy_startup()
-      verifies the new version launched cleanly.
-    - If new_target_exe is omitted or equals target_exe (fixed-name installed EXE), backs up
-      target_exe to .bak and replaces it in place.
+    New Windows Portable updates use create_windows_portable_update_script() (.ps1) for full
+    Unicode/spaces safety, exact PID/bootloader waiting, retry-safe copying, and structured result
+    reporting.
     """
     out_dir = script_dir or get_updates_dir()
     os.makedirs(out_dir, exist_ok=True)
@@ -499,13 +580,14 @@ def create_windows_update_script(
 
     content = (
         "@echo off\r\n"
+        "chcp 65001 >NUL\r\n"
         "setlocal enabledelayedexpansion\r\n"
         f'set "TARGET={target_exe}"\r\n'
         f'set "STAGED={staged_exe}"\r\n'
         f'set "BACKUP={bak_exe}"\r\n'
         f"set PID={int(pid)}\r\n"
         ":wait_loop\r\n"
-        'tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL\r\n'
+        'tasklist /FI "PID eq %PID%" /FO CSV /NH 2>NUL | findstr /C:",\\"%PID%\\"," >NUL\r\n'
         "if not errorlevel 1 (\r\n"
         "    timeout /t 1 /nobreak >NUL\r\n"
         "    goto wait_loop\r\n"
@@ -520,18 +602,222 @@ def create_windows_update_script(
     return script_path
 
 
+def create_windows_portable_update_script(
+    staged_exe: str,
+    target_exe: str,
+    pid: int,
+    *,
+    relaunch: bool = True,
+    script_dir: Optional[str] = None,
+    new_target_exe: Optional[str] = None,
+    target_version: str = "",
+    result_path: Optional[str] = None,
+    log_path: Optional[str] = None,
+) -> str:
+    """Create a UTF-8-BOM PowerShell helper for Windows Portable updates.
+
+    - Safe for spaces and Unicode characters (Polish diacritics, etc.).
+    - Waits for exact PID exit, PyInstaller parent bootloader exit, and EXE file-lock release.
+    - Copies staged EXE to a temporary file with Defender-resilient retries and atomically moves
+      it into place at the official versioned filename.
+    - Preserves the previous portable EXE intact until confirm_healthy_startup() verifies the new
+      version launched cleanly; rolls back automatically on failure.
+    - Writes structured diagnostics to update_result.json and last_update_helper.log.
+    """
+    out_dir = script_dir or get_updates_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    script_path = os.path.join(out_dir, "apply_portable_update.ps1")
+    dest_exe = new_target_exe or target_exe
+    res_file = result_path or get_update_result_path(out_dir)
+    log_file = log_path or os.path.join(out_dir, "last_update_helper.log")
+
+    content = f"""$ErrorActionPreference = 'Stop'
+$AppPid = {int(pid)}
+$TargetExe = {_ps_quote(target_exe)}
+$DestExe = {_ps_quote(dest_exe)}
+$StagedExe = {_ps_quote(staged_exe)}
+$TargetVersion = {_ps_quote(target_version)}
+$ResultPath = {_ps_quote(res_file)}
+$LogPath = {_ps_quote(log_file)}
+$Relaunch = {'$true' if relaunch else '$false'}
+$IsVersionedRename = ($DestExe.ToLowerInvariant() -ne $TargetExe.ToLowerInvariant())
+$BackupExe = if ($IsVersionedRename) {{ $TargetExe }} else {{ "$TargetExe.bak" }}
+$TmpExe = "$DestExe.new.tmp"
+
+function Write-HelperLog([string]$Message) {{
+    try {{
+        $ts = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
+        Add-Content -LiteralPath $LogPath -Value "[$ts] [portable] $Message" -Encoding UTF8
+    }} catch {{}}
+}}
+
+function Write-UpdateResult([string]$Status, [int]$ExitCode, [string]$Detail) {{
+    try {{
+        $payload = @{{
+            variant = 'windows_portable'
+            status = $Status
+            exit_code = $ExitCode
+            error_detail = $Detail
+            target_version = $TargetVersion
+            target_path = $DestExe
+            previous_path = $TargetExe
+            timestamp = (Get-Date).ToUniversalTime().ToString('o')
+        }} | ConvertTo-Json -Depth 4
+        Set-Content -LiteralPath $ResultPath -Value $payload -Encoding UTF8
+    }} catch {{}}
+}}
+
+function Wait-PidExit([int]$ProcId, [int]$TimeoutSec) {{
+    if ($ProcId -le 0) {{ return }}
+    try {{
+        $p = Get-Process -Id $ProcId -ErrorAction SilentlyContinue
+        if ($p) {{
+            Write-HelperLog "Waiting for PID $ProcId to exit..."
+            Wait-Process -Id $ProcId -Timeout $TimeoutSec -ErrorAction SilentlyContinue
+        }}
+    }} catch {{}}
+}}
+
+function Wait-FileUnlocked([string]$Path, [int]$MaxAttempts, [int]$DelayMs) {{
+    if (-not (Test-Path -LiteralPath $Path)) {{ return $true }}
+    for ($i = 0; $i -lt $MaxAttempts; $i++) {{
+        try {{
+            $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            $fs.Close()
+            return $true
+        }} catch {{
+            Start-Sleep -Milliseconds $DelayMs
+        }}
+    }}
+    return $false
+}}
+
+Write-HelperLog "Starting portable update helper (PID=$AppPid, target=$TargetExe, dest=$DestExe)"
+
+# Detect optional PyInstaller --onefile parent bootloader sharing the same executable path
+$ParentPid = 0
+try {{
+    $procInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $AppPid" -ErrorAction SilentlyContinue
+    if ($procInfo -and $procInfo.ParentProcessId) {{
+        $parentInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $($procInfo.ParentProcessId)" -ErrorAction SilentlyContinue
+        if ($parentInfo -and $parentInfo.ExecutablePath -and ($parentInfo.ExecutablePath.ToLowerInvariant() -eq $TargetExe.ToLowerInvariant())) {{
+            $ParentPid = [int]$parentInfo.ProcessId
+        }}
+    }}
+}} catch {{}}
+
+Wait-PidExit $AppPid 30
+if ($ParentPid -gt 0 -and $ParentPid -ne $AppPid) {{
+    Wait-PidExit $ParentPid 20
+}}
+
+if (-not $IsVersionedRename) {{
+    [void](Wait-FileUnlocked $TargetExe 50 300)
+}} elseif (Test-Path -LiteralPath $DestExe) {{
+    [void](Wait-FileUnlocked $DestExe 50 300)
+}}
+
+if (-not (Test-Path -LiteralPath $StagedExe)) {{
+    $msg = "Staged portable executable is missing: $StagedExe"
+    Write-HelperLog $msg
+    Write-UpdateResult 'failed' 2 $msg
+    exit 2
+}}
+
+try {{
+    $destDir = Split-Path -Parent $DestExe
+    if ($destDir -and -not (Test-Path -LiteralPath $destDir)) {{
+        New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+    }}
+
+    if (-not $IsVersionedRename -and (Test-Path -LiteralPath $TargetExe)) {{
+        Copy-Item -LiteralPath $TargetExe -Destination $BackupExe -Force
+    }}
+
+    $copied = $false
+    $lastErr = ''
+    for ($attempt = 1; $attempt -le 10; $attempt++) {{
+        try {{
+            Copy-Item -LiteralPath $StagedExe -Destination $TmpExe -Force
+            Move-Item -LiteralPath $TmpExe -Destination $DestExe -Force
+            $copied = $true
+            break
+        }} catch {{
+            $lastErr = $_.Exception.Message
+            Write-HelperLog "Copy/move attempt $attempt failed: $lastErr"
+            if (Test-Path -LiteralPath $TmpExe) {{
+                Remove-Item -LiteralPath $TmpExe -Force -ErrorAction SilentlyContinue
+            }}
+            Start-Sleep -Milliseconds 500
+        }}
+    }}
+
+    if (-not $copied) {{
+        throw "Failed to install portable update after retries: $lastErr"
+    }}
+
+    Write-HelperLog "Installed portable binary to $DestExe"
+
+    if ($Relaunch) {{
+        try {{
+            $workDir = Split-Path -Parent $DestExe
+            $launched = Start-Process -FilePath $DestExe -WorkingDirectory $workDir -PassThru
+            Write-HelperLog "Relaunched $DestExe (PID=$($launched.Id))"
+        }} catch {{
+            $launchErr = $_.Exception.Message
+            Write-HelperLog "Relaunch failed; initiating rollback: $launchErr"
+            if ($IsVersionedRename) {{
+                if (Test-Path -LiteralPath $DestExe) {{
+                    Remove-Item -LiteralPath $DestExe -Force -ErrorAction SilentlyContinue
+                }}
+            }} elseif (Test-Path -LiteralPath $BackupExe) {{
+                Copy-Item -LiteralPath $BackupExe -Destination $TargetExe -Force -ErrorAction SilentlyContinue
+            }}
+            Write-UpdateResult 'failed' 3 "Relaunch failed: $launchErr"
+            exit 3
+        }}
+    }}
+
+    Write-UpdateResult 'succeeded' 0 ''
+    exit 0
+}} catch {{
+    $errMsg = $_.Exception.Message
+    Write-HelperLog "Portable update failed: $errMsg"
+    if (Test-Path -LiteralPath $TmpExe) {{
+        Remove-Item -LiteralPath $TmpExe -Force -ErrorAction SilentlyContinue
+    }}
+    if (-not $IsVersionedRename -and (Test-Path -LiteralPath $BackupExe)) {{
+        Copy-Item -LiteralPath $BackupExe -Destination $TargetExe -Force -ErrorAction SilentlyContinue
+    }}
+    Write-UpdateResult 'failed' 1 $errMsg
+    exit 1
+}}
+"""
+    with open(script_path, "w", encoding="utf-8-sig", newline="\r\n") as f:
+        f.write(content)
+    return script_path
+
+
 def build_windows_installer_command(
     installer_exe: str,
     *,
     install_dir: Optional[str] = None,
     silent: bool = True,
     relaunch: bool = True,
+    all_users: Optional[bool] = None,
+    log_file: Optional[str] = None,
 ) -> List[str]:
-    """Build safe Inno Setup upgrade arguments preserving install directory and user data.
+    """Build safe Inno Setup upgrade arguments preserving install directory, scope, and user data.
 
-    Never bypasses UAC: per-user installations upgrade silently without elevation, while
-    system-wide installations trigger standard Windows UAC elevation if required.
+    Never bypasses UAC: per-user installations pass /CURRENTUSER and upgrade silently without
+    elevation, while system-wide installations pass /ALLUSERS and trigger standard Windows UAC
+    elevation if required.
     """
+    is_all_users = (
+        bool(all_users)
+        if all_users is not None
+        else is_windows_system_wide_install(install_dir)
+    )
     cmd = [
         installer_exe,
         "/VERYSILENT" if silent else "/SILENT",
@@ -540,9 +826,12 @@ def build_windows_installer_command(
         "/SP-",
         "/CLOSEAPPLICATIONS",
         "/RESTARTAPPLICATIONS" if relaunch else "/NORESTARTAPPLICATIONS",
+        "/ALLUSERS" if is_all_users else "/CURRENTUSER",
     ]
     if install_dir:
         cmd.append(f"/DIR={install_dir}")
+    if log_file:
+        cmd.append(f"/LOG={log_file}")
     return cmd
 
 
@@ -554,48 +843,208 @@ def create_windows_installer_helper_script(
     silent: bool = True,
     relaunch: bool = True,
     script_dir: Optional[str] = None,
+    all_users: Optional[bool] = None,
+    target_exe: Optional[str] = None,
+    target_version: str = "",
+    result_path: Optional[str] = None,
+    log_path: Optional[str] = None,
+    inno_log_path: Optional[str] = None,
 ) -> str:
-    """Create a .cmd helper that waits for PID exit, runs the verified Inno Setup installer,
-    and cleans up the staged installer after a successful upgrade."""
+    """Create a UTF-8-BOM PowerShell helper for Windows Setup (Inno Setup) upgrades.
+
+    - Safe for spaces and Unicode characters (Polish diacritics, etc.).
+    - Waits for exact PID exit, PyInstaller parent bootloader exit, and EXE file-lock release.
+    - Invokes the verified Inno Setup installer with matching /CURRENTUSER or /ALLUSERS scope
+      and /DIR=<install_dir>, preserving shortcuts, Add/Remove Programs metadata, and user config.
+    - Never bypasses UAC; records real exit codes (including UAC cancellation 1223) in
+      update_result.json and last_update_helper.log.
+    - Relaunches the updated TileSetMapMaker.exe only when ExitCode == 0.
+    """
     out_dir = script_dir or get_updates_dir()
     os.makedirs(out_dir, exist_ok=True)
-    script_path = os.path.join(out_dir, "run_installer_update.cmd")
+    script_path = os.path.join(out_dir, "run_installer_update.ps1")
+    res_file = result_path or get_update_result_path(out_dir)
+    log_file = log_path or os.path.join(out_dir, "last_update_helper.log")
+    inno_log = inno_log_path or os.path.join(out_dir, "inno_setup_update.log")
 
     cmd_parts = build_windows_installer_command(
         installer_exe,
         install_dir=install_dir,
         silent=silent,
         relaunch=relaunch,
+        all_users=all_users,
+        log_file=inno_log,
     )
-    args_str = " ".join(f'"{a}"' if " " in a else a for a in cmd_parts[1:])
-    relaunch_exe = os.path.join(install_dir, "TileSetMapMaker.exe") if install_dir else ""
-    relaunch_line = (
-        f'if exist "{relaunch_exe}" start "" "{relaunch_exe}"\r\n'
-        if (relaunch and relaunch_exe)
-        else ""
+    quoted_args = [_win_arg_quote(a) for a in cmd_parts[1:]]
+    ps_args_array = ", ".join(_ps_quote(a) for a in quoted_args)
+    resolved_target = target_exe or (
+        os.path.join(install_dir, "TileSetMapMaker.exe") if install_dir else ""
     )
 
-    content = (
-        "@echo off\r\n"
-        "setlocal enabledelayedexpansion\r\n"
-        f'set "INSTALLER={installer_exe}"\r\n'
-        f"set PID={int(pid)}\r\n"
-        ":wait_loop\r\n"
-        'tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL\r\n'
-        "if not errorlevel 1 (\r\n"
-        "    timeout /t 1 /nobreak >NUL\r\n"
-        "    goto wait_loop\r\n"
-        ")\r\n"
-        f'start "" /WAIT "%INSTALLER%" {args_str}\r\n'
-        "if not errorlevel 1 (\r\n"
-        '    del /F /Q "%INSTALLER%" >NUL 2>&1\r\n'
-        f"    {relaunch_line.strip()}\r\n"
-        ")\r\n"
-        'del /F /Q "%~f0" >NUL 2>&1\r\n'
-    )
-    with open(script_path, "w", encoding="utf-8", newline="") as f:
+    content = f"""$ErrorActionPreference = 'Stop'
+$AppPid = {int(pid)}
+$InstallerExe = {_ps_quote(installer_exe)}
+$InstallDir = {_ps_quote(install_dir or '')}
+$TargetExe = {_ps_quote(resolved_target)}
+$TargetVersion = {_ps_quote(target_version)}
+$ResultPath = {_ps_quote(res_file)}
+$LogPath = {_ps_quote(log_file)}
+$InnoLogPath = {_ps_quote(inno_log)}
+$Relaunch = {'$true' if relaunch else '$false'}
+$InnoArgs = @({ps_args_array})
+
+function Write-HelperLog([string]$Message) {{
+    try {{
+        $ts = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
+        Add-Content -LiteralPath $LogPath -Value "[$ts] [setup] $Message" -Encoding UTF8
+    }} catch {{}}
+}}
+
+function Write-UpdateResult([string]$Status, [int]$ExitCode, [string]$Detail) {{
+    try {{
+        $payload = @{{
+            variant = 'windows_installed'
+            status = $Status
+            exit_code = $ExitCode
+            error_detail = $Detail
+            target_version = $TargetVersion
+            target_path = $TargetExe
+            install_dir = $InstallDir
+            inno_log = $InnoLogPath
+            timestamp = (Get-Date).ToUniversalTime().ToString('o')
+        }} | ConvertTo-Json -Depth 4
+        Set-Content -LiteralPath $ResultPath -Value $payload -Encoding UTF8
+    }} catch {{}}
+}}
+
+function Wait-PidExit([int]$ProcId, [int]$TimeoutSec) {{
+    if ($ProcId -le 0) {{ return }}
+    try {{
+        $p = Get-Process -Id $ProcId -ErrorAction SilentlyContinue
+        if ($p) {{
+            Write-HelperLog "Waiting for PID $ProcId to exit..."
+            Wait-Process -Id $ProcId -Timeout $TimeoutSec -ErrorAction SilentlyContinue
+        }}
+    }} catch {{}}
+}}
+
+function Wait-FileUnlocked([string]$Path, [int]$MaxAttempts, [int]$DelayMs) {{
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) {{ return $true }}
+    for ($i = 0; $i -lt $MaxAttempts; $i++) {{
+        try {{
+            $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            $fs.Close()
+            return $true
+        }} catch {{
+            Start-Sleep -Milliseconds $DelayMs
+        }}
+    }}
+    return $false
+}}
+
+Write-HelperLog "Starting Windows Setup update helper (PID=$AppPid, installer=$InstallerExe, dir=$InstallDir)"
+
+$ParentPid = 0
+try {{
+    $procInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $AppPid" -ErrorAction SilentlyContinue
+    if ($procInfo -and $procInfo.ParentProcessId -and $TargetExe) {{
+        $parentInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $($procInfo.ParentProcessId)" -ErrorAction SilentlyContinue
+        if ($parentInfo -and $parentInfo.ExecutablePath -and ($parentInfo.ExecutablePath.ToLowerInvariant() -eq $TargetExe.ToLowerInvariant())) {{
+            $ParentPid = [int]$parentInfo.ProcessId
+        }}
+    }}
+}} catch {{}}
+
+Wait-PidExit $AppPid 30
+if ($ParentPid -gt 0 -and $ParentPid -ne $AppPid) {{
+    Wait-PidExit $ParentPid 20
+}}
+
+if ($TargetExe) {{
+    [void](Wait-FileUnlocked $TargetExe 50 300)
+}}
+
+if (-not (Test-Path -LiteralPath $InstallerExe)) {{
+    $msg = "Verified installer executable is missing: $InstallerExe"
+    Write-HelperLog $msg
+    Write-UpdateResult 'failed' 2 $msg
+    exit 2
+}}
+
+try {{
+    Write-HelperLog ("Running Inno Setup: $InstallerExe " + ($InnoArgs -join ' '))
+    $proc = Start-Process -FilePath $InstallerExe -ArgumentList $InnoArgs -Wait -PassThru
+    $exitCode = [int]$proc.ExitCode
+    Write-HelperLog "Inno Setup exited with code $exitCode"
+
+    if ($exitCode -eq 0) {{
+        Write-UpdateResult 'succeeded' 0 ''
+        if ($Relaunch -and $TargetExe -and (Test-Path -LiteralPath $TargetExe)) {{
+            $workDir = Split-Path -Parent $TargetExe
+            $launched = Start-Process -FilePath $TargetExe -WorkingDirectory $workDir -PassThru
+            Write-HelperLog "Relaunched $TargetExe (PID=$($launched.Id))"
+        }}
+        exit 0
+    }} elseif ($exitCode -eq 2) {{
+        Write-UpdateResult 'cancelled' $exitCode 'Installer was cancelled by the user.'
+        exit $exitCode
+    }} else {{
+        Write-UpdateResult 'failed' $exitCode "Inno Setup exited with code $exitCode. See $InnoLogPath"
+        exit $exitCode
+    }}
+}} catch [System.ComponentModel.Win32Exception] {{
+    $nativeErr = [int]$_.Exception.NativeErrorCode
+    $errMsg = $_.Exception.Message
+    Write-HelperLog "Win32Exception launching installer (code=$nativeErr): $errMsg"
+    if ($nativeErr -eq 1223) {{
+        Write-UpdateResult 'uac_cancelled' 1223 'Administrator elevation (UAC) was cancelled by the user.'
+        exit 1223
+    }}
+    Write-UpdateResult 'failed' $nativeErr $errMsg
+    exit $nativeErr
+}} catch {{
+    $errMsg = $_.Exception.Message
+    Write-HelperLog "Unexpected error running installer: $errMsg"
+    Write-UpdateResult 'failed' 1 $errMsg
+    exit 1
+}}
+"""
+    with open(script_path, "w", encoding="utf-8-sig", newline="\r\n") as f:
         f.write(content)
     return script_path
+
+
+def launch_windows_update_helper(script_path: str) -> Tuple[bool, str]:
+    """Launch a Windows update helper (.ps1 or .cmd) as a detached hidden process."""
+    if not script_path or not os.path.isfile(script_path):
+        return False, f"Update helper script not found: {script_path}"
+    ext = os.path.splitext(script_path)[1].lower()
+    if ext == ".ps1":
+        cmd = [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            script_path,
+        ]
+    else:
+        cmd = ["cmd.exe", "/c", script_path]
+
+    try:
+        creationflags = (
+            getattr(subprocess, "DETACHED_PROCESS", 0)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
+        subprocess.Popen(cmd, creationflags=creationflags, close_fds=True)
+        return True, ""
+    except Exception as exc:
+        logger.error("Failed to launch Windows update helper %s: %s", script_path, exc)
+        return False, str(exc)
 
 
 def launch_detached_executable(exe_path: str, extra_args: Optional[list[str]] = None) -> bool:
@@ -620,15 +1069,18 @@ def confirm_healthy_startup(current_version: str, updates_dir: Optional[str] = N
     state = load_pending_update(updates_dir)
     if not state:
         return None
-    if state.get("status") == "applied" and state.get("target_version") == current_version:
+    if (
+        state.get("status") in ("applied", "installing")
+        and state.get("target_version") == current_version
+    ):
         target = os.path.abspath(str(state.get("target_path") or "")) if state.get("target_path") else ""
-        for old_key in ("backup_path", "previous_path", "staged_file"):
+        for old_key in ("backup_path", "previous_path", "staged_file", "helper_script"):
             old_p = str(state.get(old_key) or "")
             if not old_p:
                 continue
             old_abs = os.path.abspath(old_p)
             # Never delete the currently running target executable
-            if target and old_abs == target:
+            if target and os.path.normcase(old_abs) == os.path.normcase(target):
                 continue
             if os.path.isfile(old_abs):
                 try:
@@ -636,5 +1088,51 @@ def confirm_healthy_startup(current_version: str, updates_dir: Optional[str] = N
                 except OSError:
                     pass
         clear_pending_update(updates_dir)
+        clear_update_result(updates_dir)
         return current_version
+    return None
+
+
+def consume_last_update_result(
+    current_version: str,
+    updates_dir: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Inspect update_result.json on startup when the app is still running the previous version.
+
+    Returns the failure/cancellation result dict (and clears stale installing state so the user
+    can retry), or None if no failed update result is pending.
+    """
+    result = load_update_result(updates_dir)
+    if not result:
+        return None
+    status = str(result.get("status") or "").strip().lower()
+    target_version = str(result.get("target_version") or "").strip()
+
+    if status == "succeeded" and target_version == current_version:
+        clear_update_result(updates_dir)
+        return None
+
+    if status in ("failed", "cancelled", "uac_cancelled"):
+        logger.warning(
+            "Previous update attempt did not complete (variant=%s, target=%s, current=%s, "
+            "status=%s, exit_code=%s, detail=%s)",
+            result.get("variant"),
+            target_version,
+            current_version,
+            status,
+            result.get("exit_code"),
+            result.get("error_detail"),
+        )
+        clear_update_result(updates_dir)
+        pending = load_pending_update(updates_dir)
+        if pending and pending.get("status") == "installing":
+            # Keep staged_file if still present so the user can retry without re-downloading
+            staged = str(pending.get("staged_file") or "")
+            if staged and os.path.isfile(staged):
+                pending["status"] = "staged"
+                save_pending_update(pending, updates_dir)
+            else:
+                clear_pending_update(updates_dir)
+        return result
+
     return None
