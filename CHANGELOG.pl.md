@@ -4,6 +4,21 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.11.0] - 2026-12-14
+
+### Dodano — Instalator Windows (Inno Setup), 3 oficjalne warianty dystrybucji i aktualizacje świadome wariantu
+- **Instalator Windows Inno Setup (`packaging/windows/TileSetMapMaker.iss`, `build.py`):**
+  - Dodano pełnoprawny instalator Inno Setup 6 (`TileSetMapMaker-{wersja}-Windows-x86_64-Setup.exe`) budowany bezpośrednio z tego samego pliku wykonywalnego PyInstaller + Rust Core co wersja przenośna (bez duplikowania budowania aplikacji).
+  - Obsługuje domyślną instalację dla bieżącego użytkownika (`PrivilegesRequired=lowest`, z opcją instalacji dla wszystkich użytkowników), stabilny `AppId` dla aktualizacji w miejscu, stałą nazwę `TileSetMapMaker.exe`, dwujęzyczny interfejs EN/PL instalatora, wyświetlanie licencji GPL-2.0-or-later, skróty w Menu Start i opcjonalnie na Pulpicie, ikonę aplikacji, wpis w *Aplikacjach i funkcjach* Windows oraz czyste odinstalowanie zachowujące projekty i ustawienia użytkownika.
+  - Zapisuje plik znacznika `distribution.json` obok `TileSetMapMaker.exe`, umożliwiając jednoznaczne rozpoznanie wariantu `Windows (zainstalowany)`.
+- **Automatyczne aktualizacje świadome wariantu (`manifest.py`, `installer.py`, `manager.py`, `generate_update_manifest.py`):**
+  - Ujednolicono trzy oficjalne paczki wydania: `TileSetMapMaker-{wersja}-Windows-x86_64-Portable.exe`, `TileSetMapMaker-{wersja}-Windows-x86_64-Setup.exe` oraz `TileSetMapMaker-{wersja}-Linux-x86_64.AppImage`, zachowując pełną kompatybilność wsteczną ze starszymi nazwami plików Windows `.exe`.
+  - Dodano ścisłe dopasowanie wariantu (`windows_installed`, `windows_portable`, `linux_appimage`) — wersja Portable nigdy nie aktualizuje się instalatorem Setup, a wersja zainstalowana nigdy nie aktualizuje się plikiem Portable.
+  - Dodano cichą aktualizację przez zweryfikowany instalator Inno Setup dla `Windows (zainstalowany)` (z zachowaniem katalogu instalacji, skrótów i konfiguracji bez omijania UAC) oraz synchronizację wersjonowanych nazw plików dla `Windows Portable` i `Linux AppImage`.
+  - Rozszerzono `update-manifest.json` o pole `"variant"` dla każdego artefaktu oraz weryfikację `--require-variants` w `.github/workflows/build.yml`.
+- **Wskaźnik wariantu dystrybucji w interfejsie (`about_dialog.py`, `preferences_dialog.py`, `update_dialog.py`, `localization.py`):**
+  - Dodano wyświetlanie aktywnego wariantu dystrybucji (`Windows (zainstalowany)` / `Windows Portable` / `Linux AppImage` / `Kod źródłowy`) w oknie *O programie*, zakładce *Preferencje → Aktualizacje* oraz w oknie *Aktualizacja oprogramowania* w języku angielskim i polskim.
+
 ## [9.10.6] - 2026-12-14
 
 ### Naprawiono — Synchronizacja nazw plików wykonywalnych po aktualizacji

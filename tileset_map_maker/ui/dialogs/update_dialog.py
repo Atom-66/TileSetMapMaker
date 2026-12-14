@@ -83,10 +83,12 @@ class UpdateDialog(QDialog):
         info_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         self.lbl_current_ver = QLabel(self.update_manager.current_version, self)
+        self.lbl_distribution = QLabel(tr(self.update_manager.distribution.display_label_key), self)
         self.lbl_new_ver = QLabel("—", self)
         self.lbl_size = QLabel("—", self)
         self.lbl_date = QLabel("—", self)
         info_form.addRow(tr("updater.current_version"), self.lbl_current_ver)
+        info_form.addRow(tr("updater.distribution_label"), self.lbl_distribution)
         info_form.addRow(tr("updater.new_version"), self.lbl_new_ver)
         info_form.addRow(tr("updater.file_size"), self.lbl_size)
         info_form.addRow(tr("updater.release_date"), self.lbl_date)
@@ -180,6 +182,7 @@ class UpdateDialog(QDialog):
     def refresh_from_manager(self) -> None:
         um = self.update_manager
         self.lbl_current_ver.setText(um.current_version)
+        self.lbl_distribution.setText(tr(um.distribution.display_label_key))
         if um.latest_release is not None:
             self._populate_release(um.latest_release, um.latest_artifact)
         if um.state == "checking":

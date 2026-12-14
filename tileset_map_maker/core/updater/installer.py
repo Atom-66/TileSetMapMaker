@@ -21,11 +21,52 @@ from tileset_map_maker.core.config_manager import get_config_dir
 logger = logging.getLogger("tileset_map_maker.updater.installer")
 
 
+DISTRIBUTION_MARKER_FILENAMES = ("distribution.json", ".tmm_distribution.json")
+
+
 @dataclass(frozen=True)
 class DistributionInfo:
-    kind: str  # "appimage" | "windows_exe" | "source"
+    kind: str  # "appimage" | "windows_portable" | "windows_installed" | "source"
     executable_path: str
     writable: bool
+
+    @property
+    def variant(self) -> str:
+        """Return canonical update-manifest variant string."""
+        if self.kind == "appimage":
+            return "linux_appimage"
+        if self.kind == "windows_installed":
+            return "windows_installed"
+        if self.kind in ("windows_portable", "windows_exe"):
+            return "windows_portable"
+        return "source"
+
+    @property
+    def display_label_key(self) -> str:
+        """Return localization key describing this distribution variant."""
+        if self.kind == "appimage":
+            return "updater.dist.linux_appimage"
+        if self.kind == "windows_installed":
+            return "updater.dist.windows_installed"
+        if self.kind in ("windows_portable", "windows_exe"):
+            return "updater.dist.windows_portable"
+        return "updater.dist.source"
+
+
+def _read_distribution_marker(directory: str) -> Optional[Dict[str, Any]]:
+    """Read optional distribution.json marker next to an installed executable."""
+    for name in DISTRIBUTION_MARKER_FILENAMES:
+        marker_path = os.path.join(directory, name)
+        if not os.path.isfile(marker_path):
+            continue
+        try:
+            with open(marker_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            continue
+    return None
 
 
 def get_updates_dir() -> str:
@@ -41,7 +82,7 @@ def detect_distribution(
     frozen: Optional[bool] = None,
     executable: Optional[str] = None,
 ) -> DistributionInfo:
-    """Detect whether the app runs as a Linux AppImage, Windows EXE, or from source."""
+    """Detect whether the app runs as Linux AppImage, Windows Installed, Windows Portable, or Source."""
     env_map = env if env is not None else os.environ
     plat = (platform_name or sys.platform).lower()
     is_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else bool(frozen)
@@ -59,7 +100,20 @@ def detect_distribution(
         abs_exe = os.path.abspath(exe)
         parent = os.path.dirname(abs_exe)
         writable = os.access(parent, os.W_OK)
-        return DistributionInfo("windows_exe", abs_exe, writable)
+
+        marker = _read_distribution_marker(parent)
+        marker_variant = str((marker or {}).get("variant") or "").strip().lower()
+        if marker_variant in ("windows_installed", "windows_installer", "installed"):
+            return DistributionInfo("windows_installed", abs_exe, writable)
+
+        # Fallback heuristic for Inno Setup installations if marker file was removed
+        if (
+            os.path.basename(abs_exe).lower() == "tilesetmapmaker.exe"
+            and os.path.isfile(os.path.join(parent, "unins000.exe"))
+        ):
+            return DistributionInfo("windows_installed", abs_exe, writable)
+
+        return DistributionInfo("windows_portable", abs_exe, writable)
 
     return DistributionInfo("source", os.path.abspath(exe), False)
 
@@ -187,6 +241,14 @@ def resolve_update_target_path(
 
     if kind == "appimage":
         if staged_name and staged_name.lower().endswith(".appimage"):
+            return os.path.join(parent_dir, staged_name)
+        return real_current
+
+    if kind == "windows_installed":
+        return real_current
+
+    if kind == "windows_portable":
+        if staged_name and staged_name.lower().endswith(".exe"):
             return os.path.join(parent_dir, staged_name)
         return real_current
 
@@ -451,6 +513,84 @@ def create_windows_update_script(
         f"{copy_block}"
         'del /F /Q "%STAGED%" >NUL 2>&1\r\n'
         f"{relaunch_line}"
+        'del /F /Q "%~f0" >NUL 2>&1\r\n'
+    )
+    with open(script_path, "w", encoding="utf-8", newline="") as f:
+        f.write(content)
+    return script_path
+
+
+def build_windows_installer_command(
+    installer_exe: str,
+    *,
+    install_dir: Optional[str] = None,
+    silent: bool = True,
+    relaunch: bool = True,
+) -> List[str]:
+    """Build safe Inno Setup upgrade arguments preserving install directory and user data.
+
+    Never bypasses UAC: per-user installations upgrade silently without elevation, while
+    system-wide installations trigger standard Windows UAC elevation if required.
+    """
+    cmd = [
+        installer_exe,
+        "/VERYSILENT" if silent else "/SILENT",
+        "/SUPPRESSMSGBOXES",
+        "/NORESTART",
+        "/SP-",
+        "/CLOSEAPPLICATIONS",
+        "/RESTARTAPPLICATIONS" if relaunch else "/NORESTARTAPPLICATIONS",
+    ]
+    if install_dir:
+        cmd.append(f"/DIR={install_dir}")
+    return cmd
+
+
+def create_windows_installer_helper_script(
+    installer_exe: str,
+    pid: int,
+    *,
+    install_dir: Optional[str] = None,
+    silent: bool = True,
+    relaunch: bool = True,
+    script_dir: Optional[str] = None,
+) -> str:
+    """Create a .cmd helper that waits for PID exit, runs the verified Inno Setup installer,
+    and cleans up the staged installer after a successful upgrade."""
+    out_dir = script_dir or get_updates_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    script_path = os.path.join(out_dir, "run_installer_update.cmd")
+
+    cmd_parts = build_windows_installer_command(
+        installer_exe,
+        install_dir=install_dir,
+        silent=silent,
+        relaunch=relaunch,
+    )
+    args_str = " ".join(f'"{a}"' if " " in a else a for a in cmd_parts[1:])
+    relaunch_exe = os.path.join(install_dir, "TileSetMapMaker.exe") if install_dir else ""
+    relaunch_line = (
+        f'if exist "{relaunch_exe}" start "" "{relaunch_exe}"\r\n'
+        if (relaunch and relaunch_exe)
+        else ""
+    )
+
+    content = (
+        "@echo off\r\n"
+        "setlocal enabledelayedexpansion\r\n"
+        f'set "INSTALLER={installer_exe}"\r\n'
+        f"set PID={int(pid)}\r\n"
+        ":wait_loop\r\n"
+        'tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL\r\n'
+        "if not errorlevel 1 (\r\n"
+        "    timeout /t 1 /nobreak >NUL\r\n"
+        "    goto wait_loop\r\n"
+        ")\r\n"
+        f'start "" /WAIT "%INSTALLER%" {args_str}\r\n'
+        "if not errorlevel 1 (\r\n"
+        '    del /F /Q "%INSTALLER%" >NUL 2>&1\r\n'
+        f"    {relaunch_line.strip()}\r\n"
+        ")\r\n"
         'del /F /Q "%~f0" >NUL 2>&1\r\n'
     )
     with open(script_path, "w", encoding="utf-8", newline="") as f:

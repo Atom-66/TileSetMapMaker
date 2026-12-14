@@ -37,6 +37,7 @@ from tileset_map_maker.core.updater.manifest import (
     TRUSTED_REPO,
     UPDATE_PUBLIC_KEY_HEX,
     classify_asset_filename,
+    classify_asset_variant,
     compute_file_sha256,
     verify_signed_manifest,
 )
@@ -160,6 +161,11 @@ def main() -> int:
         help="Comma-separated OS list required in manifest (e.g. windows,linux)",
     )
     parser.add_argument(
+        "--require-variants",
+        default="",
+        help="Comma-separated distribution variants required in manifest (e.g. windows_portable,windows_installed,linux_appimage)",
+    )
+    parser.add_argument(
         "--sign-existing",
         default="",
         help="Sign an existing update-manifest.json file without modifying binary packages",
@@ -206,6 +212,7 @@ def main() -> int:
 
     artifacts = []
     seen_os = set()
+    seen_variants = set()
     for entry in sorted(art_dir.iterdir()):
         if not entry.is_file():
             continue
@@ -213,13 +220,17 @@ def main() -> int:
         if classified is None:
             continue
         os_name, arch, pkg_type = classified
+        variant = classify_asset_variant(entry.name) or ""
         seen_os.add(os_name)
+        if variant:
+            seen_variants.add(variant)
         artifacts.append(
             {
                 "filename": entry.name,
                 "os": os_name,
                 "arch": arch,
                 "type": pkg_type,
+                "variant": variant,
                 "size": entry.stat().st_size,
                 "sha256": compute_file_sha256(str(entry)),
             }
@@ -231,6 +242,16 @@ def main() -> int:
         if missing:
             print(
                 f"ERROR: Missing required platform artifacts in {art_dir}: {', '.join(missing)}",
+                file=sys.stderr,
+            )
+            return 1
+
+    if args.require_variants:
+        required_vars = {v.strip().lower() for v in args.require_variants.split(",") if v.strip()}
+        missing_vars = sorted(required_vars - seen_variants)
+        if missing_vars:
+            print(
+                f"ERROR: Missing required distribution variants in {art_dir}: {', '.join(missing_vars)}",
                 file=sys.stderr,
             )
             return 1

@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ...core.localization import get_localization, tr
+from ...core.updater.installer import detect_distribution
 from ...version import (
     APP_AUTHOR,
     APP_COPYRIGHT,
@@ -88,9 +89,11 @@ class AboutDialog(QDialog):
         title_col.setSpacing(2)
         self.lbl_title = QLabel(self)
         self.lbl_version = QLabel(self)
+        self.lbl_distribution = QLabel(self)
         self.lbl_license_badge = QLabel(self)
         title_col.addWidget(self.lbl_title)
         title_col.addWidget(self.lbl_version)
+        title_col.addWidget(self.lbl_distribution)
         title_col.addWidget(self.lbl_license_badge)
         header_row.addLayout(title_col, 1)
         root_layout.addLayout(header_row)
@@ -163,6 +166,10 @@ class AboutDialog(QDialog):
         self.lbl_title.setText(f"<h2 style='margin:0;'>{APP_NAME}</h2>")
         self.lbl_version.setText(
             f"<b>{tr('dialog.about.version')}:</b> {APP_VERSION}"
+        )
+        dist = detect_distribution()
+        self.lbl_distribution.setText(
+            f"<b>{tr('dialog.about.distribution')}:</b> {tr(dist.display_label_key)}"
         )
         self.lbl_license_badge.setText(
             f"<b>{tr('dialog.about.license_label')}:</b> {APP_LICENSE_NAME} ({APP_LICENSE_SPDX})"

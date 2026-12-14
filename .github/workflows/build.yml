@@ -109,11 +109,11 @@ jobs:
           retention-days: 30
 
   build-windows:
-    name: Build Windows EXE (x86_64)
+    name: Build Windows Portable & Installer (x86_64)
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -134,6 +134,21 @@ jobs:
         with:
           workspaces: native
 
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $defaultPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultPath) {
+              Write-Host "Found preinstalled Inno Setup at $defaultPath"
+            } else {
+              Write-Host "Installing Inno Setup via Chocolatey..."
+              choco install innosetup -y --no-progress
+            }
+          }
+
       - name: Build & verify Rust Core (tmm_native)
         env:
           TMM_REQUIRE_NATIVE: "1"
@@ -141,45 +156,47 @@ jobs:
           python build.py --target native
           python -c "from tileset_map_maker.core.native_bridge import get_native_status; st = get_native_status(); print(st); assert st['active']"
 
-      - name: Build Windows EXE
+      - name: Build Windows Portable EXE & Inno Setup Installer
         env:
           TMM_REQUIRE_NATIVE: "1"
-        run: python build.py --target exe
+        run: python build.py --target windows-all
 
-      - name: Package & verify Windows EXE
+      - name: Verify Windows Portable EXE & Setup Installer
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           QT_QPA_PLATFORM: offscreen
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $srcExe = "dist/TileSetMapMaker.exe"
-          $outExe = "dist/TileSetMapMaker-$env:VERSION-Windows-x86_64.exe"
-          if (-not (Test-Path $srcExe)) { throw "Missing built EXE: $srcExe" }
-          Move-Item -Force $srcExe $outExe
+          $portableExe = "dist/TileSetMapMaker-$env:VERSION-Windows-x86_64-Portable.exe"
+          $setupExe = "dist/TileSetMapMaker-$env:VERSION-Windows-x86_64-Setup.exe"
 
-          $size = (Get-Item $outExe).Length
-          Write-Host "Built $outExe ($size bytes)"
-          if ($size -lt 10MB) { throw "EXE appears truncated or incomplete ($size bytes)" }
+          foreach ($bin in @($portableExe, $setupExe)) {
+            if (-not (Test-Path $bin)) { throw "Missing built Windows package: $bin" }
+            $size = (Get-Item $bin).Length
+            Write-Host "Built $bin ($size bytes)"
+            if ($size -lt 10MB) { throw "Package appears truncated or incomplete: $bin ($size bytes)" }
+          }
 
           foreach ($doc in @("dist/LICENSE", "dist/THIRD_PARTY_NOTICES.md", "dist/AUTHORS.md")) {
             if (-not (Test-Path $doc)) { throw "Missing required license file: $doc" }
           }
 
-          $process = Start-Process -FilePath $outExe -ArgumentList "--smoke-test" -PassThru
+          $process = Start-Process -FilePath $portableExe -ArgumentList "--smoke-test" -PassThru
           if (-not $process.WaitForExit(60000)) {
             $process.Kill()
-            throw "EXE smoke test timed out"
+            throw "Windows Portable EXE smoke test timed out"
           }
           if ($process.ExitCode -ne 0) {
-            throw "EXE smoke test failed with exit code $($process.ExitCode)"
+            throw "Windows Portable EXE smoke test failed with exit code $($process.ExitCode)"
           }
 
       - uses: actions/upload-artifact@v4
         with:
           name: TileSetMapMaker-Windows
           path: |
-            dist/TileSetMapMaker-${{ needs.prepare.outputs.version }}-Windows-x86_64.exe
+            dist/TileSetMapMaker-${{ needs.prepare.outputs.version }}-Windows-x86_64-Portable.exe
+            dist/TileSetMapMaker-${{ needs.prepare.outputs.version }}-Windows-x86_64-Setup.exe
             dist/LICENSE
             dist/THIRD_PARTY_NOTICES.md
             dist/AUTHORS.md
@@ -339,15 +356,16 @@ jobs:
           python scripts/generate_release_notes.py --version "$VERSION" --output release-notes.md
 
           cd release-artifacts
-          WIN_FILE="TileSetMapMaker-${VERSION}-Windows-x86_64.exe"
+          WIN_PORTABLE="TileSetMapMaker-${VERSION}-Windows-x86_64-Portable.exe"
+          WIN_SETUP="TileSetMapMaker-${VERSION}-Windows-x86_64-Setup.exe"
           LIN_FILE="TileSetMapMaker-${VERSION}-Linux-x86_64.AppImage"
           SRC_FILE="TileSetMapMaker-${VERSION}-src.tar.gz"
 
-          for f in "$WIN_FILE" "$LIN_FILE" "$SRC_FILE" LICENSE LICENSE.pl.md THIRD_PARTY_NOTICES.md AUTHORS.md; do
+          for f in "$WIN_PORTABLE" "$WIN_SETUP" "$LIN_FILE" "$SRC_FILE" LICENSE LICENSE.pl.md THIRD_PARTY_NOTICES.md AUTHORS.md; do
             test -s "$f" || { echo "ERROR: Missing or empty release file: $f" >&2; exit 1; }
           done
 
-          sha256sum "$WIN_FILE" "$LIN_FILE" "$SRC_FILE" > SHA256SUMS.txt
+          sha256sum "$WIN_PORTABLE" "$WIN_SETUP" "$LIN_FILE" "$SRC_FILE" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
           python ../scripts/generate_update_manifest.py \
@@ -355,6 +373,7 @@ jobs:
             --tag "$TAG" \
             --artifacts-dir . \
             --require-platforms windows,linux \
+            --require-variants windows_portable,windows_installed,linux_appimage \
             --require-signature \
             --require-public-key \
             --verify
@@ -364,7 +383,8 @@ jobs:
           done
 
           RELEASE_FILES=(
-            "$WIN_FILE"
+            "$WIN_PORTABLE"
+            "$WIN_SETUP"
             "$LIN_FILE"
             "$SRC_FILE"
             "SHA256SUMS.txt"
@@ -389,9 +409,9 @@ jobs:
             --notes-file "../release-notes.md" \
             "${EXTRA_FLAGS[@]}"
 
-          # Verify published release completeness (all binaries + signed manifest)
+          # Verify published release completeness (all 3 binary variants + signed manifest)
           PUBLISHED_ASSETS=$(gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')
-          for req in "$WIN_FILE" "$LIN_FILE" "SHA256SUMS.txt" "update-manifest.json" "update-manifest.json.sig"; do
+          for req in "$WIN_PORTABLE" "$WIN_SETUP" "$LIN_FILE" "SHA256SUMS.txt" "update-manifest.json" "update-manifest.json.sig"; do
             echo "$PUBLISHED_ASSETS" | grep -Fxq "$req" || {
               echo "ERROR: Published release $TAG is missing required asset: $req" >&2
               exit 1
@@ -401,7 +421,8 @@ jobs:
           {
             echo "## Published TileSet Map Maker ${TAG} / Opublikowano TileSet Map Maker ${TAG}"
             echo ""
-            echo "- Windows: \`${WIN_FILE}\`"
-            echo "- Linux: \`${LIN_FILE}\`"
+            echo "- Windows Installer: \`${WIN_SETUP}\`"
+            echo "- Windows Portable: \`${WIN_PORTABLE}\`"
+            echo "- Linux AppImage: \`${LIN_FILE}\`"
             echo "- Source (GPL): \`${SRC_FILE}\`"
           } >> "$GITHUB_STEP_SUMMARY"

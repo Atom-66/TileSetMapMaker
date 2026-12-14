@@ -21,16 +21,17 @@ It includes animated autotiles and stamped tiles with shared frame timing, Paths
 
 Pre-built standalone binaries (no Python installation required) are published automatically on [GitHub Releases](https://github.com/Atom-66/TileSetMapMaker/releases):
 
-- **Windows (x86_64):** Download `TileSetMapMaker-<version>-Windows-x86_64.exe` and run it directly.
+- **Windows Installer (x86_64 — Recommended):** Download and run `TileSetMapMaker-<version>-Windows-x86_64-Setup.exe`. Installs per-user by default (no admin/UAC required), creates Start Menu and optional Desktop shortcuts, registers in Windows Apps & Features, upgrades cleanly in-place, and preserves all user projects and settings on uninstall.
+- **Windows Portable (x86_64):** Download `TileSetMapMaker-<version>-Windows-x86_64-Portable.exe` and run it directly without installation.
 - **Linux (x86_64 AppImage — Fedora, Ubuntu, Debian, Arch, openSUSE):**
   ```bash
   chmod +x TileSetMapMaker-<version>-Linux-x86_64.AppImage
   ./TileSetMapMaker-<version>-Linux-x86_64.AppImage
   ```
-- **Integrity verification:** Compare checksums against `SHA256SUMS.txt` attached to every release.
-- **Automatic updates:** Built-in GitHub Releases updater with Ed25519 signature & SHA-256 verification, background resume-capable downloads, atomic Linux AppImage & Windows EXE replacement with rollback, and configurable update modes in **Edit → Preferences → Updates** (or **Help → Check for Updates...**).
+- **Integrity verification:** Compare checksums against `SHA256SUMS.txt` attached to every release. Note: the built-in Ed25519 manifest signature verifies release integrity for the updater and does not replace a Windows Authenticode code-signing certificate (Windows SmartScreen may still prompt for unsigned community builds).
+- **Automatic updates:** Built-in GitHub Releases updater with Ed25519 signature & SHA-256 verification, strict distribution-variant matching (`Windows Installed` updates via `Setup.exe`, `Windows Portable` updates via `Portable.exe` with synchronized versioned filename, `Linux AppImage` updates atomically with synchronized versioned filename), rollback, and configurable update modes in **Edit → Preferences → Updates** (or **Help → Check for Updates...**).
 
-Both packages include full **English** and **Polski** interface translations — switch languages anytime in **Edit → Preferences → General**.
+All three packages include identical functionality (including compiled Rust Core) and full **English** and **Polski** interface translations — switch languages anytime in **Edit → Preferences → General**.
 
 ## Running from Source
 
@@ -96,7 +97,7 @@ Since **v9.0.0**, TileSet Map Maker uses a hybrid architecture:
 
 - **Rust Core (developers running from source, requires Rust/Cargo):** `python3 build.py --target native`
 - **Linux AppImage:** `./build-linux.sh` (or `python3 build.py --target appimage`)
-- **Windows EXE (on Windows):** `build-windows.bat` (or `python build.py --target exe`)
+- **Windows Portable EXE & Installer (on Windows, requires Inno Setup 6 for Setup):** `python build.py --target windows-all` (or `--target exe` / `--target installer`)
 - **Windows EXE (from Linux via Wine):** `bash build-windows.sh`
 - **GPL Source Archive:** `python3 build.py --target source`
 

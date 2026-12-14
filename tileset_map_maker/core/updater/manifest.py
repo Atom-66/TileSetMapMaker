@@ -36,6 +36,11 @@ UPDATE_PUBLIC_KEY_HEX = "71dcb9b1323b2fe7cccd0a5f547638dfc6f6c5063a827e9e97eb7fc
 _SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _SOURCE_ARCHIVE_SUFFIXES = (".tar.gz", ".tar.xz", ".tar.bz2", ".zip", ".src.tar.gz")
 
+VARIANT_LINUX_APPIMAGE = "linux_appimage"
+VARIANT_WINDOWS_PORTABLE = "windows_portable"
+VARIANT_WINDOWS_INSTALLED = "windows_installed"
+VARIANT_SOURCE = "source"
+
 
 @dataclass(frozen=True)
 class UpdateArtifact:
@@ -44,8 +49,9 @@ class UpdateArtifact:
     size_bytes: int
     os_name: str  # "linux" | "windows"
     arch: str  # "x86_64" | "arm64"
-    pkg_type: str  # "appimage" | "exe"
+    pkg_type: str  # "appimage" | "exe" | "installer"
     sha256: str = ""
+    variant: str = ""  # "linux_appimage" | "windows_portable" | "windows_installed"
 
 
 @dataclass(frozen=True)
@@ -105,13 +111,42 @@ def is_trusted_download_url(url: str, *, allow_localhost: bool = False) -> bool:
     return host in TRUSTED_DOWNLOAD_HOSTS
 
 
-def classify_asset_filename(filename: str) -> Optional[Tuple[str, str, str]]:
-    """Classify a release asset into (os_name, arch, pkg_type) or None if not an installable binary."""
+def normalize_distribution_variant(raw: Optional[str]) -> str:
+    """Normalize distribution variant identifiers to canonical names."""
+    val = (raw or "").strip().lower()
+    if val in ("appimage", "linux_appimage", "linux-appimage"):
+        return VARIANT_LINUX_APPIMAGE
+    if val in ("windows_installed", "windows-installed", "windows_installer", "windows_setup", "installer"):
+        return VARIANT_WINDOWS_INSTALLED
+    if val in ("windows_portable", "windows-portable", "windows_exe", "portable"):
+        return VARIANT_WINDOWS_PORTABLE
+    if val == "source":
+        return VARIANT_SOURCE
+    return val
+
+
+def classify_asset_variant(filename: str) -> Optional[str]:
+    """Classify a release asset filename into its canonical distribution variant."""
     if not is_safe_filename(filename):
         return None
     low = filename.lower()
     if low.endswith(_SOURCE_ARCHIVE_SUFFIXES):
         return None
+    if low.endswith(".appimage"):
+        return VARIANT_LINUX_APPIMAGE
+    if low.endswith(".exe"):
+        if "-setup.exe" in low or "_setup.exe" in low or "-installer.exe" in low or "_installer.exe" in low:
+            return VARIANT_WINDOWS_INSTALLED
+        return VARIANT_WINDOWS_PORTABLE
+    return None
+
+
+def classify_asset_filename(filename: str) -> Optional[Tuple[str, str, str]]:
+    """Classify a release asset into (os_name, arch, pkg_type) or None if not an installable binary."""
+    variant = classify_asset_variant(filename)
+    if variant is None:
+        return None
+    low = filename.lower()
 
     arch = "x86_64"
     if "arm64" in low or "aarch64" in low:
@@ -121,9 +156,11 @@ def classify_asset_filename(filename: str) -> Optional[Tuple[str, str, str]]:
     elif "win32" in low or "i686" in low:
         arch = "x86"
 
-    if low.endswith(".appimage"):
+    if variant == VARIANT_LINUX_APPIMAGE:
         return ("linux", arch, "appimage")
-    if low.endswith(".exe"):
+    if variant == VARIANT_WINDOWS_INSTALLED:
+        return ("windows", arch, "installer")
+    if variant == VARIANT_WINDOWS_PORTABLE:
         return ("windows", arch, "exe")
     return None
 
@@ -172,6 +209,7 @@ def parse_github_release(payload: Dict[str, Any]) -> Optional[UpdateRelease]:
         classified = classify_asset_filename(name)
         if classified is not None:
             os_name, arch, pkg_type = classified
+            variant = classify_asset_variant(name) or ""
             artifacts.append(
                 UpdateArtifact(
                     filename=name,
@@ -180,6 +218,7 @@ def parse_github_release(payload: Dict[str, Any]) -> Optional[UpdateRelease]:
                     os_name=os_name,
                     arch=arch,
                     pkg_type=pkg_type,
+                    variant=variant,
                 )
             )
 
@@ -224,35 +263,73 @@ def select_latest_release(
     return candidates[0][1]
 
 
+def _artifact_variant(art: UpdateArtifact) -> str:
+    if art.variant:
+        return normalize_distribution_variant(art.variant)
+    return classify_asset_variant(art.filename) or ""
+
+
 def select_compatible_artifact(
     release: UpdateRelease,
     os_name: Optional[str] = None,
     arch: Optional[str] = None,
+    variant: Optional[str] = None,
 ) -> Optional[UpdateArtifact]:
-    """Return the matching binary package for the current OS & CPU architecture, or None."""
+    """Return the matching binary package for the current OS, CPU arch, and distribution variant.
+
+    When `variant` is specified (and not 'source'), strictly enforces exact variant matching:
+    never returns a Windows Installer for a Portable instance, or Portable for an Installed instance.
+    """
     target_os = normalize_os_name(os_name)
     target_arch = normalize_arch(arch)
-    for art in release.artifacts:
-        if art.os_name == target_os and art.arch == target_arch:
+    target_variant = normalize_distribution_variant(variant) if variant else ""
+
+    matches = [
+        art
+        for art in release.artifacts
+        if art.os_name == target_os and art.arch == target_arch
+    ]
+    if not matches:
+        return None
+
+    if target_variant and target_variant != VARIANT_SOURCE:
+        for art in matches:
+            if _artifact_variant(art) == target_variant:
+                return art
+        return None
+
+    # No specific variant requested (e.g. running from source): prefer standard portable/AppImage
+    preferred = VARIANT_LINUX_APPIMAGE if target_os == "linux" else VARIANT_WINDOWS_PORTABLE
+    for art in matches:
+        if _artifact_variant(art) == preferred:
             return art
-    return None
+    return matches[0]
 
 
 def diagnose_artifact_compatibility(
     release: UpdateRelease,
     os_name: Optional[str] = None,
     arch: Optional[str] = None,
+    variant: Optional[str] = None,
 ) -> Tuple[str, str, str]:
-    """Return (status, norm_os, norm_arch) where status is 'ok', 'incompatible_arch', or 'no_package_os'."""
+    """Return (status, norm_os, norm_arch) where status is 'ok', 'incompatible_variant',
+    'incompatible_arch', or 'no_package_os'."""
     target_os = normalize_os_name(os_name)
     target_arch = normalize_arch(arch)
+    target_variant = normalize_distribution_variant(variant) if variant else ""
+
     os_matches = [art for art in release.artifacts if art.os_name == target_os]
     if not os_matches:
         return ("no_package_os", target_os, target_arch)
-    for art in os_matches:
-        if art.arch == target_arch:
-            return ("ok", target_os, target_arch)
-    return ("incompatible_arch", target_os, target_arch)
+    arch_matches = [art for art in os_matches if art.arch == target_arch]
+    if not arch_matches:
+        return ("incompatible_arch", target_os, target_arch)
+    if target_variant and target_variant != VARIANT_SOURCE:
+        for art in arch_matches:
+            if _artifact_variant(art) == target_variant:
+                return ("ok", target_os, target_arch)
+        return ("incompatible_variant", target_os, target_arch)
+    return ("ok", target_os, target_arch)
 
 
 def parse_sha256sums(text: str) -> Dict[str, str]:

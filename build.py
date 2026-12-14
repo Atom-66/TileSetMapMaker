@@ -137,6 +137,7 @@ def build_source_archive() -> Path:
         "native",
         "benchmarks",
         "icons",
+        "packaging",
         "schema",
         "scripts",
         "tests",
@@ -213,13 +214,65 @@ def _generate_windows_icon(target_ico: Path) -> Optional[Path]:
         return None
 
 
-def build_executable() -> None:
+def _write_windows_version_file(target_path: Path) -> Path:
+    """Generate a PyInstaller VSVersionInfo file for the current APP_VERSION."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    numeric_parts = [p.split("-", 1)[0] for p in APP_VERSION.split(".")][:3]
+    while len(numeric_parts) < 3:
+        numeric_parts.append("0")
+    ver_tuple = ", ".join(numeric_parts)
+    target_path.write_text(
+        "VSVersionInfo(\n"
+        "  ffi=FixedFileInfo(\n"
+        f"    filevers=({ver_tuple}, 0),\n"
+        f"    prodvers=({ver_tuple}, 0),\n"
+        "    mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0,\n"
+        "    date=(0, 0)),\n"
+        "  kids=[StringFileInfo([StringTable('040904E4', [\n"
+        "    StringStruct('ProductName', 'TileSet Map Maker'),\n"
+        f"    StringStruct('ProductVersion', '{APP_VERSION}'),\n"
+        f"    StringStruct('FileVersion', '{APP_VERSION}'),\n"
+        f"    StringStruct('CompanyName', '{APP_AUTHOR}'),\n"
+        f"    StringStruct('LegalCopyright', '{APP_COPYRIGHT}. Licensed under {APP_LICENSE_SPDX} (bundled with PyQt6 under GPL-3.0).'),\n"
+        "    StringStruct('FileDescription', 'TileSet Map Maker')])]),\n"
+        "    VarFileInfo([VarStruct('Translation', [0x409, 1252])])]\n"
+        ")\n",
+        encoding="utf-8",
+    )
+    return target_path
+
+
+def _find_inno_setup_iscc() -> Optional[str]:
+    """Locate Inno Setup compiler (ISCC.exe) on Windows."""
+    env_iscc = os.environ.get("INNO_SETUP_ISCC", "").strip()
+    if env_iscc and os.path.isfile(env_iscc):
+        return env_iscc
+    for candidate in ("ISCC", "iscc", "ISCC.exe"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    for pf_env in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        base = os.environ.get(pf_env, "").strip()
+        if not base:
+            continue
+        for rel in (
+            os.path.join("Inno Setup 6", "ISCC.exe"),
+            os.path.join("Programs", "Inno Setup 6", "ISCC.exe"),
+        ):
+            p = os.path.join(base, rel)
+            if os.path.isfile(p):
+                return p
+    return None
+
+
+def build_executable() -> Path:
     if os.name != "nt":
         raise RuntimeError("Plik EXE należy budować w systemie Windows.")
 
     native_path = build_native_core()
     spec_dir = ROOT / "build" / "windows-spec"
     spec_dir.mkdir(parents=True, exist_ok=True)
+    version_file = _write_windows_version_file(spec_dir / "build-version.txt")
     ico_path = _generate_windows_icon(spec_dir / "TileSetMapMaker.ico")
     icon_args = ["--icon", str(ico_path)] if ico_path else []
     subprocess.run(
@@ -238,7 +291,7 @@ def build_executable() -> None:
             "--specpath",
             str(spec_dir),
             "--version-file",
-            str(ROOT / "build-version.txt"),
+            str(version_file),
             *icon_args,
             "--add-data",
             f"{ROOT / 'icons'}{os.pathsep}icons",
@@ -250,7 +303,74 @@ def build_executable() -> None:
         check=True,
     )
     _copy_license_docs(ROOT / "dist")
-    print(f"\nGotowe: {ROOT / 'dist' / f'{APP_NAME}.exe'}")
+    built_exe = ROOT / "dist" / f"{APP_NAME}.exe"
+    print(f"\nGotowe: {built_exe}")
+    return built_exe
+
+
+def build_windows_installer(source_exe: Optional[Path] = None) -> Path:
+    """Compile the Windows Inno Setup installer reusing the built TileSetMapMaker.exe."""
+    if os.name != "nt":
+        raise RuntimeError("Instalator Windows należy budować w systemie Windows.")
+
+    iscc = _find_inno_setup_iscc()
+    if not iscc:
+        raise RuntimeError(
+            "Nie znaleziono kompilatora Inno Setup (ISCC.exe). "
+            "Zainstaluj Inno Setup 6 lub ustaw zmienną INNO_SETUP_ISCC."
+        )
+
+    exe_path = source_exe or (ROOT / "dist" / f"{APP_NAME}.exe")
+    if not exe_path.is_file():
+        exe_path = build_executable()
+
+    iss_path = ROOT / "packaging" / "windows" / "TileSetMapMaker.iss"
+    if not iss_path.is_file():
+        raise RuntimeError(f"Brak skryptu Inno Setup: {iss_path}")
+
+    spec_dir = ROOT / "build" / "windows-spec"
+    ico_path = spec_dir / "TileSetMapMaker.ico"
+    if not ico_path.is_file():
+        generated = _generate_windows_icon(ico_path)
+        if generated is None:
+            raise RuntimeError("Nie udało się wygenerować ikony instalatora Windows (.ico).")
+        ico_path = generated
+
+    installer_staging = ROOT / "build" / "windows-installer"
+    installer_staging.mkdir(parents=True, exist_ok=True)
+    dist_marker = installer_staging / "distribution.json"
+    dist_marker.write_text(
+        '{\n'
+        '  "variant": "windows_installed",\n'
+        '  "installer": "inno_setup",\n'
+        f'  "version": "{APP_VERSION}"\n'
+        '}\n',
+        encoding="utf-8",
+    )
+
+    out_dir = ROOT / "dist"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_base = f"{APP_NAME}-{APP_VERSION}-Windows-x86_64-Setup"
+
+    subprocess.run(
+        [
+            iscc,
+            f"/DMyAppVersion={APP_VERSION}",
+            f"/DMySourceExe={exe_path}",
+            f"/DMyDistributionJson={dist_marker}",
+            f"/DMyIconFile={ico_path}",
+            f"/DMyOutputDir={out_dir}",
+            f"/DMyOutputBaseFilename={out_base}",
+            str(iss_path),
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+    setup_exe = out_dir / f"{out_base}.exe"
+    if not setup_exe.is_file() or setup_exe.stat().st_size == 0:
+        raise RuntimeError(f"Inno Setup nie utworzył instalatora: {setup_exe}")
+    print(f"\nGotowe (instalator Windows): {setup_exe}")
+    return setup_exe
 
 
 def build_appimage() -> None:
@@ -363,35 +483,24 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--target",
-        choices=("appimage", "exe", "source", "native"),
+        choices=("appimage", "exe", "installer", "windows-all", "source", "native"),
         default=default_target,
         required=default_target is None,
         help="format do zbudowania (domyślnie: format bieżącego systemu)",
     )
     args = parser.parse_args()
-    if args.target == "exe":
-        (ROOT / "build-version.txt").write_text(
-            "VSVersionInfo(\n"
-            "  ffi=FixedFileInfo(\n"
-            f"    filevers=({', '.join(APP_VERSION.split('.'))}, 0),\n"
-            f"    prodvers=({', '.join(APP_VERSION.split('.'))}, 0),\n"
-            "    mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0,\n"
-            "    date=(0, 0)),\n"
-            "  kids=[StringFileInfo([StringTable('040904E4', [\n"
-            "    StringStruct('ProductName', 'TileSet Map Maker'),\n"
-            f"    StringStruct('ProductVersion', '{APP_VERSION}'),\n"
-            f"    StringStruct('FileVersion', '{APP_VERSION}'),\n"
-            f"    StringStruct('CompanyName', '{APP_AUTHOR}'),\n"
-            f"    StringStruct('LegalCopyright', '{APP_COPYRIGHT}. Licensed under {APP_LICENSE_SPDX} (bundled with PyQt6 under GPL-3.0).'),\n"
-            "    StringStruct('FileDescription', 'TileSet Map Maker')])]),\n"
-            "    VarFileInfo([VarStruct('Translation', [0x409, 1252])])]\n"
-            ")\n",
-            encoding="utf-8",
-        )
 
     try:
         if args.target == "exe":
             build_executable()
+        elif args.target == "installer":
+            build_windows_installer()
+        elif args.target == "windows-all":
+            built_exe = build_executable()
+            portable_exe = ROOT / "dist" / f"{APP_NAME}-{APP_VERSION}-Windows-x86_64-Portable.exe"
+            shutil.copy2(built_exe, portable_exe)
+            print(f"Gotowe (Windows Portable): {portable_exe}")
+            build_windows_installer(source_exe=built_exe)
         elif args.target == "source":
             build_source_archive()
         elif args.target == "native":

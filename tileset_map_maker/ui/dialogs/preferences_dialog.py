@@ -1693,15 +1693,18 @@ class PreferencesDialog(QDialog):
         stat_form.setSpacing(6)
 
         self.lbl_upd_current_val = QLabel(APP_VERSION)
+        self.lbl_upd_dist_val = QLabel(self._get_distribution_label())
         self.lbl_upd_latest_val = QLabel("—")
         self.lbl_upd_last_check_val = QLabel(tr("updater.settings.never_checked"))
         self.lbl_upd_state_val = QLabel("")
         self.lbl_upd_state_val.setWordWrap(True)
 
         self.lbl_upd_current_hdr = QLabel(tr("updater.current_version"))
+        self.lbl_upd_dist_hdr = QLabel(tr("updater.distribution_label"))
         self.lbl_upd_latest_hdr = QLabel(tr("updater.settings.latest_version"))
         self.lbl_upd_last_check_hdr = QLabel(tr("updater.settings.last_checked"))
         stat_form.addRow(self.lbl_upd_current_hdr, self.lbl_upd_current_val)
+        stat_form.addRow(self.lbl_upd_dist_hdr, self.lbl_upd_dist_val)
         stat_form.addRow(self.lbl_upd_latest_hdr, self.lbl_upd_latest_val)
         stat_form.addRow(self.lbl_upd_last_check_hdr, self.lbl_upd_last_check_val)
         stat_form.addRow(self.lbl_upd_state_val)
@@ -1746,6 +1749,8 @@ class PreferencesDialog(QDialog):
         self.chk_update_prereleases.setText(tr("updater.settings.include_prereleases"))
         self.grp_update_status.setTitle(tr("updater.settings.section_status"))
         self.lbl_upd_current_hdr.setText(tr("updater.current_version"))
+        self.lbl_upd_dist_hdr.setText(tr("updater.distribution_label"))
+        self.lbl_upd_dist_val.setText(self._get_distribution_label())
         self.lbl_upd_latest_hdr.setText(tr("updater.settings.latest_version"))
         self.lbl_upd_last_check_hdr.setText(tr("updater.settings.last_checked"))
         self.btn_upd_check_now.setText(tr("updater.btn_check_now"))
@@ -1753,9 +1758,17 @@ class PreferencesDialog(QDialog):
         self.btn_upd_cancel_dl.setText(tr("updater.btn_cancel_download"))
         self._refresh_updates_tab_status()
 
+    def _get_distribution_label(self) -> str:
+        if self.update_manager is not None and hasattr(self.update_manager, "distribution"):
+            return tr(self.update_manager.distribution.display_label_key)
+        from tileset_map_maker.core.updater.installer import detect_distribution
+        return tr(detect_distribution().display_label_key)
+
     def _refresh_updates_tab_status(self) -> None:
         if not hasattr(self, "lbl_upd_latest_val"):
             return
+        if hasattr(self, "lbl_upd_dist_val"):
+            self.lbl_upd_dist_val.setText(self._get_distribution_label())
         latest = str(self.config_manager.get_app_setting("update_latest_version", "") or "").strip()
         last_check = str(self.config_manager.get_app_setting("update_last_check", "") or "").strip()
         self.lbl_upd_latest_val.setText(latest or "—")

@@ -21,16 +21,17 @@ Edytor obsługuje animowane autotile i kafelki stempli ze wspólnym zegarem klat
 
 Gotowe, samodzielne paczki (bez konieczności instalowania Pythona) są publikowane automatycznie w [GitHub Releases](https://github.com/Atom-66/TileSetMapMaker/releases):
 
-- **Windows (x86_64):** Pobierz `TileSetMapMaker-<wersja>-Windows-x86_64.exe` i uruchom plik.
+- **Windows Instalator (x86_64 — zalecany):** Pobierz i uruchom `TileSetMapMaker-<wersja>-Windows-x86_64-Setup.exe`. Domyślnie instaluje się dla bieżącego użytkownika (bez uprawnień administratora/UAC), tworzy skróty w Menu Start i opcjonalnie na Pulpicie, rejestruje się w *Aplikacjach i funkcjach* Windows, aktualizuje się w miejscu i zachowuje wszystkie projekty oraz ustawienia użytkownika podczas odinstalowania.
+- **Windows Portable (x86_64):** Pobierz `TileSetMapMaker-<wersja>-Windows-x86_64-Portable.exe` i uruchom bezpośrednio bez instalacji.
 - **Linux (x86_64 AppImage — Fedora, Ubuntu, Debian, Arch, openSUSE):**
   ```bash
   chmod +x TileSetMapMaker-<wersja>-Linux-x86_64.AppImage
   ./TileSetMapMaker-<wersja>-Linux-x86_64.AppImage
   ```
-- **Weryfikacja integralności:** Porównaj sumy kontrolne z plikiem `SHA256SUMS.txt` dołączanym do każdego wydania.
-- **Automatyczne aktualizacje:** Wbudowany system aktualizacji z GitHub Releases z weryfikacją podpisu Ed25519 i sum kontrolnych SHA-256, pobieraniem w tle ze wznawianiem, atomową podmianą Linux AppImage i Windows EXE z rollbackiem oraz konfiguracją trybów w **Edycja → Preferencje → Aktualizacje** (lub **Pomoc → Sprawdź aktualizacje...**).
+- **Weryfikacja integralności:** Porównaj sumy kontrolne z plikiem `SHA256SUMS.txt` dołączanym do każdego wydania. Uwaga: wbudowany podpis Ed25519 manifestu weryfikuje integralność paczek w aktualizatorze, ale nie zastępuje certyfikatu Windows Authenticode (Windows SmartScreen może nadal wyświetlać ostrzeżenie dla niepodpisanych certyfikatem wydań społecznościowych).
+- **Automatyczne aktualizacje:** Wbudowany system aktualizacji z GitHub Releases z weryfikacją podpisu Ed25519 i sum kontrolnych SHA-256, ścisłym dopasowaniem wariantu dystrybucji (`Windows (zainstalowany)` aktualizuje się przez `Setup.exe`, `Windows Portable` przez `Portable.exe` z synchronizacją nazwy pliku, `Linux AppImage` atomowo z synchronizacją nazwy pliku), rollbackiem oraz konfiguracją trybów w **Edycja → Preferencje → Aktualizacje** (lub **Pomoc → Sprawdź aktualizacje...**).
 
-Każda paczka zawiera pełne tłumaczenie **English** i **Polski** — język można przełączyć w dowolnym momencie w **Edycja → Preferencje → Ogólne**.
+Wszystkie trzy warianty zawierają identyczną funkcjonalność (w tym skompilowany Rust Core) oraz pełne tłumaczenie **English** i **Polski** — język można przełączyć w dowolnym momencie w **Edycja → Preferencje → Ogólne**.
 
 ## Uruchamianie ze źródeł
 
@@ -96,7 +97,7 @@ Od wersji **v9.0.0** TileSet Map Maker wykorzystuje architekturę hybrydową:
 
 - **Rust Core (dla deweloperów uruchamiających ze źródeł, wymaga Rust/Cargo):** `python3 build.py --target native`
 - **Linux AppImage:** `./build-linux.sh` (lub `python3 build.py --target appimage`)
-- **Windows EXE (na Windowsie):** `build-windows.bat` (lub `python build.py --target exe`)
+- **Windows Portable EXE i Instalator (na Windowsie, wymaga Inno Setup 6 dla Setup):** `python build.py --target windows-all` (lub `--target exe` / `--target installer`)
 - **Windows EXE (z Linuxa przez Wine):** `bash build-windows.sh`
 - **Archiwum źródłowe GPL:** `python3 build.py --target source`
 

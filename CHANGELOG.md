@@ -4,6 +4,21 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.11.0] - 2026-12-14
+
+### Added — Windows Installer (Inno Setup), 3 Official Distribution Variants & Variant-Aware Updates
+- **Windows Inno Setup Installer (`packaging/windows/TileSetMapMaker.iss`, `build.py`):**
+  - Added a professional Inno Setup 6 installer (`TileSetMapMaker-{version}-Windows-x86_64-Setup.exe`) built directly from the same PyInstaller + Rust Core executable as Windows Portable (zero duplicate app builds).
+  - Features per-user default installation (`PrivilegesRequired=lowest`, optional all-users dialog), stable `AppId` for clean in-place upgrades, fixed installed executable name `TileSetMapMaker.exe`, bilingual English/Polish installer UI, GPL-2.0-or-later license display, Start Menu & optional Desktop shortcuts, app icon, Windows Apps & Features registration, and clean uninstallation that strictly preserves user projects and settings.
+  - Writes a `distribution.json` marker next to `TileSetMapMaker.exe` so the app and auto-updater reliably detect `Windows Installed`.
+- **Variant-Aware Automatic Updates (`manifest.py`, `installer.py`, `manager.py`, `generate_update_manifest.py`):**
+  - Standardized all three official release packages: `TileSetMapMaker-{version}-Windows-x86_64-Portable.exe`, `TileSetMapMaker-{version}-Windows-x86_64-Setup.exe`, and `TileSetMapMaker-{version}-Linux-x86_64.AppImage`, while preserving full backward compatibility with legacy Windows `.exe` filenames.
+  - Added strict variant matching (`windows_installed`, `windows_portable`, `linux_appimage`) so Portable never cross-updates with Setup and Installed never cross-updates with Portable.
+  - Added silent Inno Setup upgrade execution for `Windows Installed` (preserving install directory, shortcuts, and user configuration without bypassing UAC) and synchronized versioned filename updates for `Windows Portable` and `Linux AppImage`.
+  - Extended `update-manifest.json` with per-artifact `"variant"` metadata and `--require-variants` verification in `.github/workflows/build.yml`.
+- **UI Distribution Indicator (`about_dialog.py`, `preferences_dialog.py`, `update_dialog.py`, `localization.py`):**
+  - Displayed the active distribution variant (`Windows Installed` / `Windows Portable` / `Linux AppImage` / `Source`) in the About dialog, Preferences → Updates tab, and Software Update dialog in both English and Polish.
+
 ## [9.10.6] - 2026-12-14
 
 ### Fixed — Synchronized Executable Filenames After Automatic Updates

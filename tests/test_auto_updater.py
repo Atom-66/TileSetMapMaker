@@ -1088,6 +1088,262 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
         self.assertEqual(reloaded_cfg.get_app_setting("language"), "en")
         self.assertEqual(reloaded_cfg.get_app_setting("brush_size"), 4)
 
+    def test_distribution_variants_detection_matching_and_inno_setup(self) -> None:
+        """Verify Windows Installed vs Portable vs Linux AppImage detection, strict matching,
+        Inno Setup upgrade command generation, manifest --require-variants, and .iss integrity."""
+        from pathlib import Path
+        from tileset_map_maker.core.updater import (
+            VARIANT_LINUX_APPIMAGE,
+            VARIANT_WINDOWS_INSTALLED,
+            VARIANT_WINDOWS_PORTABLE,
+            build_windows_installer_command,
+            classify_asset_filename,
+            classify_asset_variant,
+            create_windows_installer_helper_script,
+            detect_distribution,
+            diagnose_artifact_compatibility,
+        )
+
+        # 1. Distribution detection: windows_installed (marker & unins000.exe) vs windows_portable vs appimage vs source
+        inst_dir = os.path.join(self.tmp.name, "win_installed")
+        os.makedirs(inst_dir, exist_ok=True)
+        inst_exe = os.path.join(inst_dir, "TileSetMapMaker.exe")
+        with open(inst_exe, "wb") as f:
+            f.write(b"MZ")
+        with open(os.path.join(inst_dir, "distribution.json"), "w", encoding="utf-8") as f:
+            json.dump({"variant": "windows_installed", "installer": "inno_setup"}, f)
+
+        d_inst = detect_distribution(env={}, platform_name="win32", frozen=True, executable=inst_exe)
+        self.assertEqual(d_inst.kind, "windows_installed")
+        self.assertEqual(d_inst.variant, VARIANT_WINDOWS_INSTALLED)
+
+        # Fallback heuristic via unins000.exe when distribution.json is absent
+        inst_dir2 = os.path.join(self.tmp.name, "win_installed_unins")
+        os.makedirs(inst_dir2, exist_ok=True)
+        inst_exe2 = os.path.join(inst_dir2, "TileSetMapMaker.exe")
+        with open(inst_exe2, "wb") as f:
+            f.write(b"MZ")
+        with open(os.path.join(inst_dir2, "unins000.exe"), "wb") as f:
+            f.write(b"MZ")
+        d_inst2 = detect_distribution(env={}, platform_name="win32", frozen=True, executable=inst_exe2)
+        self.assertEqual(d_inst2.kind, "windows_installed")
+
+        # Windows Portable (no marker, no unins000.exe)
+        port_dir = os.path.join(self.tmp.name, "win_portable")
+        os.makedirs(port_dir, exist_ok=True)
+        port_exe = os.path.join(port_dir, "TileSetMapMaker-9.11.0-Windows-x86_64-Portable.exe")
+        with open(port_exe, "wb") as f:
+            f.write(b"MZ")
+        d_port = detect_distribution(env={}, platform_name="win32", frozen=True, executable=port_exe)
+        self.assertEqual(d_port.kind, "windows_portable")
+        self.assertEqual(d_port.variant, VARIANT_WINDOWS_PORTABLE)
+
+        # Linux AppImage & Source
+        appimg = os.path.join(self.tmp.name, "TileSetMapMaker-9.11.0-Linux-x86_64.AppImage")
+        d_lin = detect_distribution(env={"APPIMAGE": appimg}, platform_name="linux", frozen=True, executable="/usr/bin/python3")
+        self.assertEqual(d_lin.kind, "appimage")
+        self.assertEqual(d_lin.variant, VARIANT_LINUX_APPIMAGE)
+        d_src = detect_distribution(env={}, platform_name="linux", frozen=False, executable="/usr/bin/python3")
+        self.assertEqual(d_src.kind, "source")
+        self.assertEqual(d_src.variant, "source")
+
+        # 2. Asset classification & backward compatibility with legacy Windows EXE filename
+        self.assertEqual(
+            classify_asset_variant("TileSetMapMaker-9.11.0-Windows-x86_64-Portable.exe"),
+            VARIANT_WINDOWS_PORTABLE,
+        )
+        self.assertEqual(
+            classify_asset_variant("TileSetMapMaker-9.11.0-Windows-x86_64-Setup.exe"),
+            VARIANT_WINDOWS_INSTALLED,
+        )
+        self.assertEqual(
+            classify_asset_variant("TileSetMapMaker-9.10.6-Windows-x86_64.exe"),
+            VARIANT_WINDOWS_PORTABLE,
+        )
+        self.assertEqual(
+            classify_asset_variant("TileSetMapMaker-9.11.0-Linux-x86_64.AppImage"),
+            VARIANT_LINUX_APPIMAGE,
+        )
+        self.assertEqual(
+            classify_asset_filename("TileSetMapMaker-9.11.0-Windows-x86_64-Setup.exe"),
+            ("windows", "x86_64", "installer"),
+        )
+
+        # 3. Strict cross-variant matching & rejection
+        rel_all = parse_github_release(
+            {
+                "tag_name": "v9.11.0",
+                "assets": [
+                    {
+                        "name": "TileSetMapMaker-9.11.0-Windows-x86_64-Portable.exe",
+                        "browser_download_url": "https://github.com/Atom-66/TileSetMapMaker/releases/download/v9.11.0/TileSetMapMaker-9.11.0-Windows-x86_64-Portable.exe",
+                        "size": 5000,
+                    },
+                    {
+                        "name": "TileSetMapMaker-9.11.0-Windows-x86_64-Setup.exe",
+                        "browser_download_url": "https://github.com/Atom-66/TileSetMapMaker/releases/download/v9.11.0/TileSetMapMaker-9.11.0-Windows-x86_64-Setup.exe",
+                        "size": 6000,
+                    },
+                    {
+                        "name": "TileSetMapMaker-9.11.0-Linux-x86_64.AppImage",
+                        "browser_download_url": "https://github.com/Atom-66/TileSetMapMaker/releases/download/v9.11.0/TileSetMapMaker-9.11.0-Linux-x86_64.AppImage",
+                        "size": 7000,
+                    },
+                ],
+            }
+        )
+        self.assertIsNotNone(rel_all)
+        art_port = select_compatible_artifact(rel_all, os_name="windows", arch="x86_64", variant=VARIANT_WINDOWS_PORTABLE)
+        art_inst = select_compatible_artifact(rel_all, os_name="windows", arch="x86_64", variant=VARIANT_WINDOWS_INSTALLED)
+        art_lin = select_compatible_artifact(rel_all, os_name="linux", arch="x86_64", variant=VARIANT_LINUX_APPIMAGE)
+        self.assertTrue(art_port.filename.endswith("-Portable.exe"))
+        self.assertTrue(art_inst.filename.endswith("-Setup.exe"))
+        self.assertTrue(art_lin.filename.endswith(".AppImage"))
+
+        # Release with ONLY Portable must NOT match Windows Installed!
+        rel_portable_only = parse_github_release(
+            {
+                "tag_name": "v9.11.0",
+                "assets": [
+                    {
+                        "name": "TileSetMapMaker-9.11.0-Windows-x86_64-Portable.exe",
+                        "browser_download_url": "https://github.com/Atom-66/TileSetMapMaker/releases/download/v9.11.0/TileSetMapMaker-9.11.0-Windows-x86_64-Portable.exe",
+                        "size": 5000,
+                    }
+                ],
+            }
+        )
+        self.assertIsNone(
+            select_compatible_artifact(rel_portable_only, os_name="windows", arch="x86_64", variant=VARIANT_WINDOWS_INSTALLED)
+        )
+        self.assertEqual(
+            diagnose_artifact_compatibility(rel_portable_only, os_name="windows", arch="x86_64", variant=VARIANT_WINDOWS_INSTALLED)[0],
+            "incompatible_variant",
+        )
+
+        # 4. Inno Setup upgrade command & helper script
+        cmd = build_windows_installer_command(
+            r"C:\Temp\TileSetMapMaker-9.11.0-Windows-x86_64-Setup.exe",
+            install_dir=r"C:\Users\Test\AppData\Local\Programs\TileSet Map Maker",
+            silent=True,
+            relaunch=True,
+        )
+        self.assertIn("/VERYSILENT", cmd)
+        self.assertIn("/SUPPRESSMSGBOXES", cmd)
+        self.assertIn("/NORESTART", cmd)
+        self.assertIn("/CLOSEAPPLICATIONS", cmd)
+        self.assertIn("/RESTARTAPPLICATIONS", cmd)
+        self.assertIn(r"/DIR=C:\Users\Test\AppData\Local\Programs\TileSet Map Maker", cmd)
+
+        helper_cmd = create_windows_installer_helper_script(
+            r"C:\Temp\TileSetMapMaker-9.11.0-Windows-x86_64-Setup.exe",
+            9876,
+            install_dir=r"C:\Users\Test\AppData\Local\Programs\TileSet Map Maker",
+            script_dir=self.upd_dir,
+        )
+        with open(helper_cmd, encoding="utf-8") as f:
+            helper_text = f.read()
+        self.assertIn("set PID=9876", helper_text)
+        self.assertIn("/VERYSILENT", helper_text)
+        self.assertIn("TileSetMapMaker.exe", helper_text)
+
+        # 5. Validate Inno Setup script (packaging/windows/TileSetMapMaker.iss)
+        repo_root = Path(__file__).resolve().parents[1]
+        iss_path = repo_root / "packaging" / "windows" / "TileSetMapMaker.iss"
+        self.assertTrue(iss_path.is_file(), "Missing Inno Setup script packaging/windows/TileSetMapMaker.iss")
+        iss_text = iss_path.read_text(encoding="utf-8")
+        for expected in (
+            "AppId={{7B6F5C42-8E1D-4A93-B2A5-3F19C8E4D601}}",
+            "PrivilegesRequired=lowest",
+            "PrivilegesRequiredOverridesAllowed=dialog",
+            "compiler:Default.isl",
+            "compiler:Languages\\Polish.isl",
+            'DestName: "{#MyAppExeName}"',
+            'DestName: "distribution.json"',
+            "CloseApplications=yes",
+            "LicenseFile=",
+            "{autoprograms}",
+            "{autodesktop}",
+        ):
+            self.assertIn(expected, iss_text)
+        # Uninstaller must never delete user appdata/config
+        self.assertNotIn("[UninstallDelete]", iss_text)
+
+        # 6. Manifest generation with all 3 variants + --require-variants guard
+        seed, pub = ed25519_generate_keypair()
+        art_dir = os.path.join(self.tmp.name, "rel_3variants")
+        os.makedirs(art_dir, exist_ok=True)
+        for fname in (
+            "TileSetMapMaker-9.11.0-Windows-x86_64-Portable.exe",
+            "TileSetMapMaker-9.11.0-Windows-x86_64-Setup.exe",
+            "TileSetMapMaker-9.11.0-Linux-x86_64.AppImage",
+        ):
+            with open(os.path.join(art_dir, fname), "wb") as f:
+                f.write(fname.encode("utf-8") * 50)
+
+        env = os.environ.copy()
+        env["UPDATE_SIGNING_PRIVATE_KEY"] = seed.hex()
+        gen_script = str(repo_root / "scripts" / "generate_update_manifest.py")
+        res = subprocess.run(
+            [
+                "python3",
+                gen_script,
+                "--version",
+                "9.11.0",
+                "--tag",
+                "v9.11.0",
+                "--artifacts-dir",
+                art_dir,
+                "--require-platforms",
+                "windows,linux",
+                "--require-variants",
+                "windows_portable,windows_installed,linux_appimage",
+                "--require-signature",
+                "--verify",
+                "--public-key",
+                pub.hex(),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, f"Manifest generation failed: {res.stderr}")
+        with open(os.path.join(art_dir, "update-manifest.json"), encoding="utf-8") as f:
+            manifest_data = json.load(f)
+        variants_in_manifest = {a["variant"] for a in manifest_data["artifacts"]}
+        self.assertEqual(
+            variants_in_manifest,
+            {VARIANT_WINDOWS_PORTABLE, VARIANT_WINDOWS_INSTALLED, VARIANT_LINUX_APPIMAGE},
+        )
+
+        # Removing Setup.exe must fail --require-variants
+        os.remove(os.path.join(art_dir, "TileSetMapMaker-9.11.0-Windows-x86_64-Setup.exe"))
+        res_missing = subprocess.run(
+            [
+                "python3",
+                gen_script,
+                "--version",
+                "9.11.0",
+                "--tag",
+                "v9.11.0",
+                "--artifacts-dir",
+                art_dir,
+                "--require-variants",
+                "windows_portable,windows_installed,linux_appimage",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(res_missing.returncode, 0)
+        self.assertIn("windows_installed", res_missing.stderr)
+
+        # 7. UI distribution indicator renders in AboutDialog, PreferencesDialog, UpdateDialog
+        from tileset_map_maker.ui.dialogs.about_dialog import AboutDialog
+        about = AboutDialog()
+        self.assertIn(tr("dialog.about.distribution"), about.lbl_distribution.text())
+        about.close()
+
 
 if __name__ == "__main__":
     unittest.main()

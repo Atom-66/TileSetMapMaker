@@ -42,7 +42,8 @@ On push to `main`, `.github/workflows/build.yml` automatically:
 1. Reads `APP_VERSION` from `tileset_map_maker/version.py`.
 2. Checks whether release `v6.1.0` already exists on GitHub Releases (if it exists, skips building).
 3. Builds in parallel:
-   - `TileSetMapMaker-6.1.0-Windows-x86_64.exe`
+   - `TileSetMapMaker-6.1.0-Windows-x86_64-Portable.exe`
+   - `TileSetMapMaker-6.1.0-Windows-x86_64-Setup.exe` (Inno Setup 6 installer built from the same executable)
    - `TileSetMapMaker-6.1.0-Linux-x86_64.AppImage`
    - `TileSetMapMaker-6.1.0-src.tar.gz`
 4. Runs package integrity verification and `--smoke-test` on both platforms.
@@ -66,7 +67,9 @@ One-time setup by the repository owner:
    ```
 2. Add the **private seed hex** as a GitHub Actions repository secret named `UPDATE_SIGNING_PRIVATE_KEY` (*Settings → Secrets and variables → Actions*).
 3. Paste the **public key hex** into `UPDATE_PUBLIC_KEY_HEX` in `tileset_map_maker/core/updater/manifest.py` and commit it.
-4. From that point onward, `.github/workflows/build.yml` automatically signs `update-manifest.json` during every release and publishes both `update-manifest.json` and `update-manifest.json.sig`.
+4. From that point onward, `.github/workflows/build.yml` automatically signs `update-manifest.json` during every release, verifies that all three variants (`windows_portable`, `windows_installed`, `linux_appimage`) are present, and publishes both `update-manifest.json` and `update-manifest.json.sig`.
+
+> **Note:** Ed25519 manifest signing verifies release integrity inside TileSet Map Maker's updater; it does **not** replace a Windows Authenticode code-signing certificate.
 
 ## 6. Pre-Release Checklist
 

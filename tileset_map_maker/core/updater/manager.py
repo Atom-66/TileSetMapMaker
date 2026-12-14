@@ -29,6 +29,7 @@ from .installer import (
     check_disk_space,
     clear_pending_update,
     confirm_healthy_startup,
+    create_windows_installer_helper_script,
     create_windows_update_script,
     detect_distribution,
     get_updates_dir,
@@ -142,6 +143,7 @@ class _CheckWorker(QThread):
         api_url: str,
         current_version: str,
         include_prereleases: bool,
+        distribution_variant: str = "",
         allow_localhost: bool = False,
         parent: Optional[QObject] = None,
     ):
@@ -149,6 +151,7 @@ class _CheckWorker(QThread):
         self.api_url = api_url
         self.current_version = current_version
         self.include_prereleases = include_prereleases
+        self.distribution_variant = distribution_variant
         self.allow_localhost = allow_localhost
 
     def run(self) -> None:
@@ -167,7 +170,7 @@ class _CheckWorker(QThread):
             if latest is None:
                 self.completed.emit(None, None, "")
                 return
-            artifact = select_compatible_artifact(latest)
+            artifact = select_compatible_artifact(latest, variant=self.distribution_variant or None)
             self.completed.emit(latest, artifact, "")
         except HTTPError as exc:
             if exc.code in (403, 429):
@@ -461,6 +464,7 @@ class UpdateManager(QObject):
             self.api_url,
             self.current_version,
             self.get_include_prereleases(),
+            distribution_variant=self.distribution.variant,
             allow_localhost=self.allow_localhost,
             parent=self,
         )
@@ -500,16 +504,19 @@ class UpdateManager(QObject):
         self.latest_artifact = artifact
         self.config_manager.set_app_setting("update_latest_version", release.version)
 
-        # Reuse an already-downloaded and verified package for this exact version (never re-download!)
+        # Reuse an already-downloaded and verified package for this exact version & variant
         pending = load_pending_update(self.updates_dir)
+        staged_candidate = str(pending.get("staged_file") or "") if pending else ""
         if (
             pending
+            and artifact is not None
             and pending.get("status") == "staged"
             and pending.get("target_version") == release.version
-            and pending.get("staged_file")
-            and os.path.isfile(str(pending.get("staged_file")))
+            and staged_candidate
+            and os.path.basename(staged_candidate) == artifact.filename
+            and os.path.isfile(staged_candidate)
         ):
-            self.staged_file_path = str(pending["staged_file"])
+            self.staged_file_path = staged_candidate
             self._set_state("ready")
             self.update_available.emit(release, artifact)
             self.download_ready.emit(self.staged_file_path)
@@ -539,8 +546,16 @@ class UpdateManager(QObject):
             self.error_occurred.emit(tr("updater.err_no_compatible_pkg"))
             return False
         if not self.latest_artifact:
-            status, norm_os, norm_arch = diagnose_artifact_compatibility(self.latest_release)
-            if status == "incompatible_arch":
+            status, norm_os, norm_arch = diagnose_artifact_compatibility(
+                self.latest_release,
+                variant=self.distribution.variant,
+            )
+            if status == "incompatible_variant":
+                msg = tr(
+                    "updater.err_incompatible_variant",
+                    variant=tr(self.distribution.display_label_key),
+                )
+            elif status == "incompatible_arch":
                 msg = tr("updater.err_incompatible_arch", os=norm_os, arch=norm_arch)
             else:
                 msg = tr("updater.err_no_package_os", os=norm_os)
@@ -656,7 +671,7 @@ class UpdateManager(QObject):
         if dist.kind == "source":
             return False, tr("updater.err_source_install", path=staged)
 
-        if not dist.writable:
+        if dist.kind != "windows_installed" and not dist.writable:
             return False, tr("updater.err_no_write_permission", path=dist.executable_path)
 
         if dist.kind == "appimage":
@@ -696,8 +711,46 @@ class UpdateManager(QObject):
             )
             return True, ""
 
-        if dist.kind == "windows_exe":
-            new_target = resolve_update_target_path(dist.executable_path, staged, "windows_exe")
+        if dist.kind == "windows_installed":
+            self._set_state("installing")
+            install_dir = os.path.dirname(os.path.abspath(dist.executable_path))
+            script = create_windows_installer_helper_script(
+                staged,
+                os.getpid(),
+                install_dir=install_dir,
+                silent=True,
+                relaunch=relaunch,
+                script_dir=self.updates_dir,
+            )
+            save_pending_update(
+                {
+                    "status": "applied",
+                    "target_version": self.latest_release.version if self.latest_release else "",
+                    "previous_version": self.current_version,
+                    "backup_path": "",
+                    "previous_path": dist.executable_path,
+                    "target_path": dist.executable_path,
+                    "staged_file": staged,
+                    "variant": "windows_installed",
+                },
+                self.updates_dir,
+            )
+            try:
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+                    subprocess, "DETACHED_PROCESS", 0
+                )
+                subprocess.Popen(
+                    ["cmd.exe", "/C", script],
+                    creationflags=creationflags,
+                    close_fds=True,
+                )
+                return True, ""
+            except Exception as exc:
+                self._set_state("error")
+                return False, tr("updater.err_install_failed", detail=str(exc))
+
+        if dist.kind in ("windows_portable", "windows_exe"):
+            new_target = resolve_update_target_path(dist.executable_path, staged, dist.kind)
             is_versioned = os.path.normcase(new_target) != os.path.normcase(dist.executable_path)
             script = create_windows_update_script(
                 staged,
@@ -716,6 +769,7 @@ class UpdateManager(QObject):
                     "previous_path": dist.executable_path,
                     "target_path": new_target,
                     "staged_file": staged,
+                    "variant": "windows_portable",
                 },
                 self.updates_dir,
             )
