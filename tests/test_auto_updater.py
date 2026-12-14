@@ -605,6 +605,118 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
         win.project.is_modified = False
         win.close()
 
+    def test_auto_download_toast_reuse_staged_and_markdown_rendering(self) -> None:
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QTextBrowser, QWidget
+        from tileset_map_maker.ui.widgets.update_toast import UpdateToastWidget
+
+        seed, pub = ed25519_generate_keypair()
+        v2_bytes = b"#!/bin/sh\necho 9.8.0\n" + (b"# data\n" * 300)
+        routes, asset_name = self._build_signed_release_routes(
+            version="9.8.0", payload_bytes=v2_bytes, seed=seed
+        )
+        with _RangeHTTPServer(routes) as srv:
+            routes["/api/releases"] = json.dumps(
+                [
+                    {
+                        "tag_name": "v9.8.0",
+                        "prerelease": False,
+                        "draft": False,
+                        "published_at": "2026-12-14T15:00:00Z",
+                        "body": "## English\n### Added\n- **Toast notifications** with `progress` bar\n\n## Polski\n### Dodano\n- **Powiadomienia** z paskiem `postępu`",
+                        "assets": [
+                            {
+                                "name": asset_name,
+                                "browser_download_url": f"{srv.base_url}/download/{asset_name}",
+                                "size": len(v2_bytes),
+                            },
+                            {
+                                "name": "update-manifest.json",
+                                "browser_download_url": f"{srv.base_url}/download/update-manifest.json",
+                                "size": len(routes["/download/update-manifest.json"]),
+                            },
+                            {
+                                "name": "update-manifest.json.sig",
+                                "browser_download_url": f"{srv.base_url}/download/update-manifest.json.sig",
+                                "size": len(routes["/download/update-manifest.json.sig"]),
+                            },
+                        ],
+                    }
+                ]
+            ).encode("utf-8")
+
+            host = QWidget()
+            host.resize(900, 650)
+            host.show()
+            self.config.set_app_setting("update_mode", MODE_AUTO_NEXT_LAUNCH)
+            mgr = UpdateManager(
+                self.config,
+                api_url=f"{srv.base_url}/api/releases",
+                current_version="9.7.6",
+                public_key_hex=pub.hex(),
+                updates_dir=self.upd_dir,
+                allow_localhost=True,
+            )
+            toast = UpdateToastWidget(mgr, parent=host)
+            self.assertEqual(toast.focusPolicy(), Qt.FocusPolicy.NoFocus)
+            self.assertTrue(toast.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating))
+
+            seen_states = []
+            mgr.state_changed.connect(seen_states.append)
+
+            # 1. Background check in auto_install_next_launch MUST auto-start download & reach ready!
+            mgr.check_for_updates(user_initiated=False)
+            self.assertTrue(_pump_until(lambda: mgr.state == "ready", timeout_ms=8000))
+            self.assertIn("downloading", seen_states)
+            self.assertIn("verifying", seen_states)
+            self.assertTrue(toast.isVisible())
+            self.assertEqual(toast._mode_state, "ready")
+
+            # 2. Markdown rendering in UpdateDialog (safe QTextBrowser, formatted HTML, no raw ##)
+            get_localization().set_language("en")
+            dlg = UpdateDialog(mgr)
+            self.assertIsInstance(dlg.txt_notes, QTextBrowser)
+            self.assertFalse(dlg.txt_notes.openExternalLinks())
+            html = dlg.txt_notes.toHtml()
+            self.assertIn("Toast notifications", html)
+            self.assertIn("monospace", html)
+            self.assertNotIn("## English", dlg.txt_notes.toPlainText())
+            dlg.close()
+
+            # 3. Closing toast during download hides toast ONLY without cancelling
+            toast._mode_state = "downloading"
+            mgr.state = "downloading"
+            toast._on_close_clicked()
+            self.assertFalse(toast.isVisible())
+            self.assertTrue(toast._user_closed_during_download)
+            mgr.state = "ready"
+
+            # 4. Re-checking the same already-staged version MUST reuse staged file (no re-download!)
+            seen_states.clear()
+            mgr.check_for_updates(user_initiated=False)
+            self.assertTrue(_pump_until(lambda: mgr.state == "ready", timeout_ms=5000))
+            self.assertNotIn("downloading", seen_states)
+
+            # 5. Notify-only mode shows available toast with Download button; Later suppresses repeat
+            mgr.set_update_mode(MODE_NOTIFY_ONLY)
+            mgr.staged_file_path = None
+            from tileset_map_maker.core.updater.installer import clear_pending_update
+            clear_pending_update(self.upd_dir)
+            toast.setVisible(False)
+            toast._mode_state = "hidden"
+            mgr.check_for_updates(user_initiated=False)
+            self.assertTrue(_pump_until(lambda: mgr.state == "available", timeout_ms=5000))
+            self.assertTrue(toast.isVisible())
+            self.assertEqual(toast._mode_state, "available")
+            toast._on_later_clicked()
+            self.assertFalse(toast.isVisible())
+            # Same version should not nag again in this session
+            toast._on_update_available(mgr.latest_release, mgr.latest_artifact)
+            self.assertFalse(toast.isVisible())
+
+            mgr.shutdown()
+            host.close()
+
 
 if __name__ == "__main__":
     unittest.main()

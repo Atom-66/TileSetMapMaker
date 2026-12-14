@@ -4,6 +4,22 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.8.0] - 2026-12-14
+
+### Naprawiono — Responsywność okna Software Update i cykl automatycznego pobierania
+- **Odblokowanie okna `UpdateDialog` otwieranego z Ustawień (`main_window.py`, `preferences_dialog.py`):**
+  - Naprawiono konflikt modalności, przez który otwarcie okna `Software Update` z modalnego `PreferencesDialog` przypinało niemodalne okno aktualizacji do `MainWindow`, wskutek czego Qt blokowało wszystkie kliknięcia i zdarzenia w `UpdateDialog`. Okno aktualizacji jest teraz prawidłowo wiązane z oknem wywołującym z Ustawień i pozostaje niemodalne przy otwarciu z głównego okna.
+- **Bezpieczne formatowanie Markdown w Release Notes (`update_dialog.py`):**
+  - Zastąpiono surowe `QPlainTextEdit` bezpiecznym `QTextBrowser` (`setMarkdown()`, `openExternalLinks=False`, `openLinks=False`), renderującym nagłówki, listy, pogrubienia i fragmenty kodu bez wykonywania skryptów i bez ładowania zewnętrznych zasobów.
+- **Spójna 8-stanowa maszyna i ponowne użycie pobranej paczki (`manager.py`):**
+  - Uzupełniono stany `verifying` i `installing` (`idle`, `checking`, `available`, `downloading`, `verifying`, `ready`, `installing`, `error`), zapamiętywanie postępu `last_progress` przy ponownym otwieraniu okna oraz ponowne używanie już pobranej i zweryfikowanej paczki bez jej wielokrotnego pobierania.
+
+### Dodano — Nieblokujące powiadomienia toast o aktualizacjach w prawym dolnym rogu
+- **Nakładka toast w głównym oknie (`tileset_map_maker/ui/widgets/update_toast.py`, `main_window.py`):**
+  - Dodano dwujęzyczne (`EN`/`PL`), dopasowane do motywów i nieprzejmujące fokusu (`NoFocus`, `WA_ShowWithoutActivating`) powiadomienie w prawym dolnym rogu `MainWindow`, które nie blokuje malowania mapy, odłączonych paneli ani cache renderera.
+  - Obsługuje stany: pobieranie w tle (zielony pasek postępu, `%`, pobrane/całkowite dane, prędkość, ETA oraz tryb nieokreślony przy braku rozmiaru z serwera), dostępna aktualizacja (*Pobierz* / *Później* bez ponownego powiadamiania w tej samej sesji), gotowość do instalacji z zieloną ikoną potwierdzenia (*Uruchom ponownie i zainstaluj* z ochroną niezapisanych projektów / *Później*) oraz błędy z opcją *Ponów*.
+  - Zamknięcie powiadomienia przyciskiem `X` podczas pobierania jedynie ukrywa powiadomienie, pozostawiając pobieranie aktywne w tle.
+
 ## [9.7.6] - 2026-12-14
 
 ### Ulepszono — Wydajność Map Canvas na Windows (skalowanie DPI i myszy 500–1000 Hz)

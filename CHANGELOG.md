@@ -4,6 +4,22 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.8.0] - 2026-12-14
+
+### Fixed — Responsive Software Update Dialog & Automatic Download Lifecycle
+- **Unfrozen `UpdateDialog` Opened from Preferences (`main_window.py`, `preferences_dialog.py`):**
+  - Fixed a modality conflict where opening `Software Update` from the application-modal `PreferencesDialog` parented the non-modal `UpdateDialog` to `MainWindow`, causing Qt to block all mouse/keyboard clicks on `UpdateDialog` while `PreferencesDialog.exec()` held the modal grab. `UpdateDialog` now parents to the invoking modal dialog when opened from Preferences and stays non-modal when opened from `MainWindow`.
+- **Safe Formatted Markdown Release Notes (`update_dialog.py`):**
+  - Replaced raw `QPlainTextEdit` release notes with a sandboxed `QTextBrowser` (`setMarkdown()`, `openExternalLinks=False`, `openLinks=False`), rendering headings, lists, bold text, and code blocks cleanly without executing scripts or loading external resources.
+- **Unified 8-State Updater & Staged Package Reuse (`manager.py`):**
+  - Completed explicit `verifying` and `installing` states (`idle`, `checking`, `available`, `downloading`, `verifying`, `ready`, `installing`, `error`), persisted live `last_progress` across dialog reopens, supported both list and dict manifest artifact maps, and reused already-verified staged packages on disk so the same version is never re-downloaded.
+
+### Added — Non-Blocking Bottom-Right Update Toast Notifications
+- **In-Window Overlay Toast (`tileset_map_maker/ui/widgets/update_toast.py`, `main_window.py`):**
+  - Added a theme-aware, bilingual (`EN`/`PL`), non-focus-stealing (`NoFocus`, `WA_ShowWithoutActivating`) toast anchored to the bottom-right corner of `MainWindow` that never blocks map painting, floating docks, or `MapCanvas` caches.
+  - Displays live background download progress (green progress bar, `%`, downloaded/total, speed, ETA, indeterminate mode when server omits size), available update prompts (*Download* / *Later* with per-session nag suppression), ready-to-install confirmation with green check icon (*Restart & Install* with unsaved-project protection / *Later*), and error retry notices.
+  - Clicking `X` during an active download hides only the toast while keeping the background download running seamlessly.
+
 ## [9.7.6] - 2026-12-14
 
 ### Improved — Cross-Platform Map Canvas Performance (High-DPI & High-Polling-Rate Mice)

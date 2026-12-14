@@ -1131,7 +1131,7 @@ class PreferencesDialog(QDialog):
     def _on_updates_open_dialog(self) -> None:
         parent = self.parent()
         if parent is not None and hasattr(parent, "open_update_dialog"):
-            parent.open_update_dialog(check_now=False)
+            parent.open_update_dialog(check_now=False, owner=self)
 
     def _on_updates_cancel_download(self) -> None:
         if self.update_manager is not None:

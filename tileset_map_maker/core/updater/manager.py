@@ -185,6 +185,7 @@ class _CheckWorker(QThread):
 
 class _DownloadWorker(QThread):
     progress = pyqtSignal(int, int, float, float)  # downloaded, total, speed_bps, eta_sec
+    verifying = pyqtSignal()
     finished_ok = pyqtSignal(str)  # verified staged file path
     failed = pyqtSignal(str)  # error message
     cancelled = pyqtSignal()
@@ -246,10 +247,16 @@ class _DownloadWorker(QThread):
                 return
 
             expected_sha = ""
-            for entry in manifest.get("artifacts") or []:
-                if isinstance(entry, dict) and entry.get("filename") == self.artifact.filename:
+            raw_artifacts = manifest.get("artifacts")
+            if isinstance(raw_artifacts, dict):
+                entry = raw_artifacts.get(self.artifact.filename)
+                if isinstance(entry, dict):
                     expected_sha = str(entry.get("sha256") or "").lower()
-                    break
+            elif isinstance(raw_artifacts, list):
+                for entry in raw_artifacts:
+                    if isinstance(entry, dict) and entry.get("filename") == self.artifact.filename:
+                        expected_sha = str(entry.get("sha256") or "").lower()
+                        break
             if not expected_sha and self.release.checksums_url:
                 sums_raw, _ = _http_get_bytes(
                     self.release.checksums_url, allow_localhost=self.allow_localhost
@@ -314,6 +321,7 @@ class _DownloadWorker(QThread):
                 return
 
             # 5. Verify SHA-256 of downloaded file
+            self.verifying.emit()
             if not verify_file_sha256(part_path, expected_sha):
                 try:
                     os.remove(part_path)
@@ -347,10 +355,11 @@ class UpdateManager(QObject):
     check_started = pyqtSignal()
     update_available = pyqtSignal(object, object)  # (UpdateRelease, Optional[UpdateArtifact])
     up_to_date = pyqtSignal(str)  # current_version
+    download_started = pyqtSignal(object, object)  # (UpdateRelease, UpdateArtifact)
     download_progress = pyqtSignal(int, int, float, float)  # downloaded, total, speed, eta
     download_ready = pyqtSignal(str)  # staged_path
     error_occurred = pyqtSignal(str)
-    state_changed = pyqtSignal(str)  # idle | checking | available | downloading | ready | error
+    state_changed = pyqtSignal(str)  # idle | checking | available | downloading | verifying | ready | installing | error
 
     def __init__(
         self,
@@ -379,6 +388,7 @@ class UpdateManager(QObject):
         self.staged_file_path: Optional[str] = None
         self.state: str = "idle"
         self.last_error: str = ""
+        self.last_progress: Tuple[int, int, float, float] = (0, 0, 0.0, 0.0)
 
         self._check_worker: Optional[_CheckWorker] = None
         self._download_worker: Optional[_DownloadWorker] = None
@@ -482,6 +492,22 @@ class UpdateManager(QObject):
         self.latest_release = release
         self.latest_artifact = artifact
         self.config_manager.set_app_setting("update_latest_version", release.version)
+
+        # Reuse an already-downloaded and verified package for this exact version (never re-download!)
+        pending = load_pending_update(self.updates_dir)
+        if (
+            pending
+            and pending.get("status") == "staged"
+            and pending.get("target_version") == release.version
+            and pending.get("staged_file")
+            and os.path.isfile(str(pending.get("staged_file")))
+        ):
+            self.staged_file_path = str(pending["staged_file"])
+            self._set_state("ready")
+            self.update_available.emit(release, artifact)
+            self.download_ready.emit(self.staged_file_path)
+            return
+
         self._set_state("available")
         self.update_available.emit(release, artifact)
 
@@ -494,18 +520,32 @@ class UpdateManager(QObject):
             self.start_download()
 
     # --- Downloading ---
+    def _on_worker_progress(self, downloaded: int, total: int, speed: float, eta: float) -> None:
+        self.last_progress = (downloaded, total, speed, eta)
+        self.download_progress.emit(downloaded, total, speed, eta)
+
     def start_download(self) -> bool:
         if self._download_worker is not None and self._download_worker.isRunning():
             return False
         if not self.latest_release or not self.latest_artifact:
             self.error_occurred.emit(tr("updater.err_no_compatible_pkg"))
             return False
+        # Reuse existing verified staged file for the same version if already present
+        if (
+            self.staged_file_path
+            and os.path.isfile(self.staged_file_path)
+            and self.state == "ready"
+        ):
+            self.download_ready.emit(self.staged_file_path)
+            return True
         if not self._lock.acquire():
             self.error_occurred.emit(tr("updater.err_concurrent"))
             return False
 
         self.last_error = ""
+        self.last_progress = (0, self.latest_artifact.size_bytes, 0.0, 0.0)
         self._set_state("downloading")
+        self.download_started.emit(self.latest_release, self.latest_artifact)
         worker = _DownloadWorker(
             self.latest_release,
             self.latest_artifact,
@@ -514,7 +554,8 @@ class UpdateManager(QObject):
             allow_localhost=self.allow_localhost,
             parent=self,
         )
-        worker.progress.connect(self.download_progress.emit)
+        worker.progress.connect(self._on_worker_progress)
+        worker.verifying.connect(lambda: self._set_state("verifying"))
         worker.finished_ok.connect(self._on_download_finished)
         worker.failed.connect(self._on_download_failed)
         worker.cancelled.connect(self._on_download_cancelled)
@@ -583,8 +624,10 @@ class UpdateManager(QObject):
             return False, tr("updater.err_no_write_permission", path=dist.executable_path)
 
         if dist.kind == "appimage":
+            self._set_state("installing")
             ok, bak, err = apply_appimage_update(staged, dist.executable_path)
             if not ok:
+                self._set_state("error")
                 if err == "permission_denied":
                     return False, tr("updater.err_no_write_permission", path=dist.executable_path)
                 return False, tr("updater.err_install_failed", detail=err)

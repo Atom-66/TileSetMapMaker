@@ -57,6 +57,7 @@ from .tool_panel import ToolPanel, CompactToolDockTitleBar
 from .brush_options_bar import BrushOptionsBar
 from .widgets.context_tool_bar import ContextToolBar
 from .widgets.switch_toggle import SwitchToggle
+from .widgets.update_toast import UpdateToastWidget
 from .toolbar_manager import ToolbarManager, CustomizableToolBar, ToolbarEditModeBanner
 from .minimap_widget import MinimapWidget
 from .dialogs import MapSettingsDialog, ExportDialog, ShortcutsDialog, PreferencesDialog, UpdateDialog
@@ -472,6 +473,12 @@ class MainWindow(QMainWindow):
         self.status_bar.addPermanentWidget(self.btn_update_badge)
         self.update_manager.update_available.connect(self._on_update_available)
         self.update_manager.download_ready.connect(self._on_update_download_ready)
+        self.update_toast = UpdateToastWidget(
+            self.update_manager,
+            on_restart_requested=self._request_restart_and_update,
+            on_open_details=lambda: self.open_update_dialog(check_now=False),
+            parent=self,
+        )
         if (
             os.environ.get("TMM_DISABLE_UPDATE_CHECK") != "1"
             and "--smoke-test" not in sys.argv
@@ -3412,6 +3419,8 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "toolbar"):
             self.toolbar._sync_container()
+        if hasattr(self, "update_toast") and self.update_toast.isVisible():
+            self.update_toast.reposition()
         if hasattr(self, "act_check_updates"):
             self.act_check_updates.setText(tr("action.check_updates"))
         if hasattr(self, "btn_update_badge") and self.btn_update_badge.isVisible():
@@ -3503,16 +3512,35 @@ class MainWindow(QMainWindow):
         self.btn_update_badge.setToolTip(tr("updater.status_ready_install", version=ver))
         self.btn_update_badge.setVisible(True)
 
-    def open_update_dialog(self, check_now: bool = False) -> None:
+    def open_update_dialog(self, check_now: bool = False, owner: Optional[QWidget] = None) -> None:
+        if owner is not None and owner is not self:
+            # Opened from a modal dialog (e.g. PreferencesDialog): parent it to `owner`
+            # and run exec() so Qt delivers mouse/keyboard events instead of blocking them
+            # behind the active modal grab!
+            def _restart_from_owner() -> None:
+                owner.close()
+                self._request_restart_and_update()
+
+            dlg = UpdateDialog(
+                self.update_manager,
+                on_restart_requested=_restart_from_owner,
+                parent=owner,
+            )
+            if check_now and self.update_manager.state not in ("checking", "downloading", "verifying"):
+                self.update_manager.check_for_updates(user_initiated=True)
+            dlg.exec()
+            return
+
         if self._update_dialog is None:
             self._update_dialog = UpdateDialog(
                 self.update_manager,
                 on_restart_requested=self._request_restart_and_update,
                 parent=self,
             )
+            self._update_dialog.setWindowModality(Qt.WindowModality.NonModal)
         else:
             self._update_dialog.refresh_from_manager()
-        if check_now and self.update_manager.state not in ("checking", "downloading"):
+        if check_now and self.update_manager.state not in ("checking", "downloading", "verifying"):
             self.update_manager.check_for_updates(user_initiated=True)
         self._update_dialog.show()
         self._update_dialog.raise_()

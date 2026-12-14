@@ -13,9 +13,9 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
-    QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -96,15 +96,22 @@ class UpdateDialog(QDialog):
         self.lbl_notes_hdr.setStyleSheet("font-weight: 600;")
         layout.addWidget(self.lbl_notes_hdr)
 
-        self.txt_notes = QPlainTextEdit(self)
+        self.txt_notes = QTextBrowser(self)
         self.txt_notes.setReadOnly(True)
-        self.txt_notes.setMinimumHeight(140)
+        self.txt_notes.setOpenExternalLinks(False)
+        self.txt_notes.setOpenLinks(False)
+        self.txt_notes.setMinimumHeight(160)
         layout.addWidget(self.txt_notes, 1)
 
         self.progress_bar = QProgressBar(self)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(False)
+        self.progress_bar.setStyleSheet(
+            "QProgressBar { border: 1px solid rgba(128,128,128,0.35); border-radius: 4px; "
+            "text-align: center; min-height: 16px; } "
+            "QProgressBar::chunk { background-color: #22c55e; border-radius: 3px; }"
+        )
         layout.addWidget(self.progress_bar)
 
         self.lbl_status = QLabel("", self)
@@ -174,9 +181,22 @@ class UpdateDialog(QDialog):
             self.lbl_status.setText(tr("updater.status_checking"))
         elif um.state == "downloading":
             self.progress_bar.setVisible(True)
-            self.lbl_status.setText(tr("updater.status_downloading"))
+            done, total, speed, eta = um.last_progress
+            if done > 0 or total > 0:
+                self._on_download_progress(done, total, speed, eta)
+            else:
+                self.lbl_status.setText(tr("updater.status_downloading"))
+        elif um.state == "verifying":
+            self.progress_bar.setVisible(True)
+            self.progress_bar.setRange(0, 0)
+            self.lbl_status.setText(tr("updater.status_verifying"))
+        elif um.state == "installing":
+            self.progress_bar.setVisible(True)
+            self.progress_bar.setRange(0, 0)
+            self.lbl_status.setText(tr("updater.status_installing"))
         elif um.state == "ready":
             self.progress_bar.setVisible(True)
+            self.progress_bar.setRange(0, 100)
             self.progress_bar.setValue(100)
             self.lbl_status.setText(tr("updater.status_ready"))
         elif um.state == "error" and um.last_error:
@@ -196,17 +216,25 @@ class UpdateDialog(QDialog):
             self.lbl_size.setText(tr("updater.no_compatible_pkg_short"))
         lang = get_localization().get_language()
         notes = extract_localized_release_notes(release.body_markdown, lang)
-        self.txt_notes.setPlainText(notes or tr("updater.no_release_notes"))
+        self.txt_notes.setMarkdown(notes or tr("updater.no_release_notes"))
 
     def _update_buttons(self) -> None:
         st = self.update_manager.state
         has_art = self.update_manager.latest_artifact is not None
-        self.btn_check.setEnabled(st not in ("checking", "downloading"))
+        self.btn_check.setEnabled(st not in ("checking", "downloading", "verifying", "installing"))
         self.btn_download.setVisible(st == "available" and has_art)
         self.btn_cancel.setVisible(st == "downloading")
         self.btn_retry.setVisible(st == "error")
         self.btn_restart.setVisible(st == "ready")
         self.btn_next_launch.setVisible(st == "ready")
+        if st == "verifying":
+            self.progress_bar.setVisible(True)
+            self.progress_bar.setRange(0, 0)
+            self.lbl_status.setText(tr("updater.status_verifying"))
+        elif st == "installing":
+            self.progress_bar.setVisible(True)
+            self.progress_bar.setRange(0, 0)
+            self.lbl_status.setText(tr("updater.status_installing"))
 
     def _on_check_started(self) -> None:
         self.progress_bar.setVisible(False)
