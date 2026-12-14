@@ -203,11 +203,10 @@ jobs:
           $setupExe = (Resolve-Path "dist/TileSetMapMaker-$version-Windows-x86_64-Setup.exe").Path
 
           # 1. Run cross-platform & Windows-specific updater unit tests natively on Windows
+          # (Avoid mixing QApplication+offscreen with Python threading/subprocess threads on Windows CI)
           python -m unittest `
             tests.test_auto_updater.TestAutoUpdaterCore `
-            tests.test_auto_updater.TestAutoUpdaterEndToEnd.test_distribution_variants_detection_matching_and_inno_setup `
-            tests.test_auto_updater.TestAutoUpdaterEndToEnd.test_windows_setup_and_portable_update_hardening `
-            tests.test_auto_updater.TestAutoUpdaterEndToEnd.test_manifest_script_signing_verification_and_failure_guards -v
+            tests.test_auto_updater.TestAutoUpdaterEndToEnd.test_windows_setup_and_portable_update_hardening -v
 
           $testRoot = Join-Path $env:RUNNER_TEMP "TileSet Test Ścieżka"
           $installDir = Join-Path $testRoot "Installed App"
