@@ -714,6 +714,9 @@ class PathGeneratorDialog(QDialog):
         accent_pressed = colors.get("accent_pressed", accent)
         text_primary = colors.get("text_primary", self.palette().windowText().color().name())
         text_muted = colors.get("text_muted", self.palette().placeholderText().color().name())
+        is_dark = QColor(panel_bg).lightnessF() < 0.5
+        self._semantic_ok_color = "#4ade80" if is_dark else "#15803d"
+        self._semantic_warn_color = "#fbbf24" if is_dark else "#b45309"
 
         self.setStyleSheet(f"""
             QLabel#sectionTitle {{
@@ -727,8 +730,9 @@ class PathGeneratorDialog(QDialog):
             }}
             QLabel#detectedBadge {{
                 background-color: {ws_bg};
-                color: {accent};
+                color: {text_primary};
                 border: 1px solid {border};
+                border-left: 3px solid {accent};
                 border-radius: 4px;
                 padding: 2px 8px;
                 font-size: 11px;
@@ -937,23 +941,28 @@ class PathGeneratorDialog(QDialog):
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.Shape.NoFrame)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        left_scroll.setMinimumWidth(380)
+        self._left_scroll = left_scroll
 
         left_container = QWidget()
         left_layout = QVBoxLayout(left_container)
         left_layout.setContentsMargins(12, 10, 10, 10)
         left_layout.setSpacing(8)
 
+        def _configure_responsive_combo(combo: QComboBox) -> None:
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(10)
+            combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
         # --- Section 1: Source Material ---
-        src_hdr = QHBoxLayout()
-        src_hdr.setContentsMargins(0, 0, 0, 0)
         self.lbl_source_title = QLabel(tr("path_gen.sec_source"), left_container)
         self.lbl_source_title.setObjectName("sectionTitle")
-        src_hdr.addWidget(self.lbl_source_title)
-        src_hdr.addStretch(1)
+        left_layout.addWidget(self.lbl_source_title)
+
         self.lbl_tileset_info = QLabel("", left_container)
         self.lbl_tileset_info.setObjectName("mutedLabel")
-        src_hdr.addWidget(self.lbl_tileset_info)
-        left_layout.addLayout(src_hdr)
+        self.lbl_tileset_info.setWordWrap(True)
+        left_layout.addWidget(self.lbl_tileset_info)
 
         ts_row = QHBoxLayout()
         ts_row.setContentsMargins(0, 0, 0, 0)
@@ -961,12 +970,14 @@ class PathGeneratorDialog(QDialog):
         self.txt_tileset_search = QLineEdit(left_container)
         self.txt_tileset_search.setPlaceholderText(tr("path_gen.tileset_search_placeholder"))
         self.txt_tileset_search.setClearButtonEnabled(True)
-        self.txt_tileset_search.setFixedWidth(135)
+        self.txt_tileset_search.setMinimumWidth(90)
+        self.txt_tileset_search.setMaximumWidth(150)
         self.txt_tileset_search.textChanged.connect(self._filter_tileset_combo)
         ts_row.addWidget(self.txt_tileset_search)
 
         self.cmb_tileset = QComboBox(left_container)
         self.cmb_tileset.setMinimumHeight(26)
+        _configure_responsive_combo(self.cmb_tileset)
         self.cmb_tileset.currentIndexChanged.connect(self._on_tileset_changed)
         ts_row.addWidget(self.cmb_tileset, 1)
         left_layout.addLayout(ts_row)
@@ -994,6 +1005,7 @@ class PathGeneratorDialog(QDialog):
 
         self.lbl_tile_coords = QLabel(tr("path_gen.select_tile_prompt"), left_container)
         self.lbl_tile_coords.setObjectName("mutedLabel")
+        self.lbl_tile_coords.setWordWrap(True)
         sel_bar.addWidget(self.lbl_tile_coords, 1)
 
         self.btn_zoom_out = QToolButton(left_container)
@@ -1034,20 +1046,21 @@ class PathGeneratorDialog(QDialog):
         self.btn_analyze_sheet = QPushButton(tr("path_gen.btn_analyze"), left_container)
         self.btn_analyze_sheet.setIcon(IconFactory.get_icon("search", 14))
         self.btn_analyze_sheet.setToolTip(tr("path_gen.btn_analyze_tooltip"))
-        self.btn_analyze_sheet.setFixedHeight(28)
+        self.btn_analyze_sheet.setMinimumHeight(28)
         self.btn_analyze_sheet.clicked.connect(lambda: self._auto_analyze_sheet(synchronous=False))
         analyze_row.addWidget(self.btn_analyze_sheet, 1)
 
         self.btn_analyze_selection = QPushButton(tr("path_gen.btn_analyze_selection"), left_container)
         self.btn_analyze_selection.setIcon(IconFactory.get_icon("wand", 14))
         self.btn_analyze_selection.setToolTip(tr("path_gen.btn_analyze_selection_tooltip"))
-        self.btn_analyze_selection.setFixedHeight(28)
+        self.btn_analyze_selection.setMinimumHeight(28)
         self.btn_analyze_selection.clicked.connect(self._analyze_current_selection)
         analyze_row.addWidget(self.btn_analyze_selection, 1)
         left_layout.addLayout(analyze_row)
 
         self.cmb_material_groups = QComboBox(left_container)
         self.cmb_material_groups.setIconSize(QSize(20, 20))
+        _configure_responsive_combo(self.cmb_material_groups)
         self.cmb_material_groups.setVisible(False)
         self.cmb_material_groups.currentIndexChanged.connect(self._on_material_group_chosen)
         left_layout.addWidget(self.cmb_material_groups)
@@ -1064,9 +1077,11 @@ class PathGeneratorDialog(QDialog):
         core_form = QFormLayout()
         core_form.setContentsMargins(0, 0, 0, 0)
         core_form.setSpacing(6)
-        core_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        core_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        core_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         self.cmb_mode = QComboBox(left_container)
+        _configure_responsive_combo(self.cmb_mode)
         self.cmb_mode.addItem(tr("path_gen.mode_auto"), "auto")
         self.cmb_mode.addItem(tr("path_gen.mode_prebuilt"), "prebuilt_analysis")
         self.cmb_mode.addItem(tr("path_gen.mode_single"), "single_tile")
@@ -1094,9 +1109,11 @@ class PathGeneratorDialog(QDialog):
         adv_form = QFormLayout()
         adv_form.setContentsMargins(0, 0, 0, 0)
         adv_form.setSpacing(6)
-        adv_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        adv_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        adv_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         self.cmb_orientation = QComboBox(self.sec_advanced.content)
+        _configure_responsive_combo(self.cmb_orientation)
         self.cmb_orientation.addItem(tr("path_gen.ori_auto"), "auto")
         self.cmb_orientation.addItem(tr("path_gen.ori_horizontal"), "horizontal")
         self.cmb_orientation.addItem(tr("path_gen.ori_vertical"), "vertical")
@@ -1105,6 +1122,7 @@ class PathGeneratorDialog(QDialog):
         self._row_orientation = self._add_form_row(adv_form, "path_gen.orientation_label", self.cmb_orientation)
 
         self.cmb_rim_balance = QComboBox(self.sec_advanced.content)
+        _configure_responsive_combo(self.cmb_rim_balance)
         self.cmb_rim_balance.addItem(tr("path_gen.surface_narrow"), 0.56)
         self.cmb_rim_balance.addItem(tr("path_gen.surface_balanced"), 0.40)
         self.cmb_rim_balance.addItem(tr("path_gen.surface_wide"), 0.28)
@@ -1113,6 +1131,7 @@ class PathGeneratorDialog(QDialog):
         self._row_surface = self._add_form_row(adv_form, "path_gen.surface_label", self.cmb_rim_balance)
 
         self.cmb_style = QComboBox(self.sec_advanced.content)
+        _configure_responsive_combo(self.cmb_style)
         self.cmb_style.addItem(tr("path_gen.ori_auto"), "auto")
         self.cmb_style.addItem(tr("path_gen.style_organic"), "organic")
         self.cmb_style.addItem(tr("path_gen.style_flat"), "flat")
@@ -1121,6 +1140,7 @@ class PathGeneratorDialog(QDialog):
         self._row_style = self._add_form_row(adv_form, "path_gen.style_label", self.cmb_style)
 
         self.cmb_terrain = QComboBox(self.sec_advanced.content)
+        _configure_responsive_combo(self.cmb_terrain)
         for terrain, key in (
             ("path", "path_gen.terrain_path"),
             ("dirt", "path_gen.terrain_dirt"),
@@ -1160,11 +1180,19 @@ class PathGeneratorDialog(QDialog):
         self.chk_animation.setChecked(False)
         animation_layout.addWidget(self.chk_animation)
 
+        self._anim_details_widget = QWidget(self.sec_animation.content)
+        anim_details_layout = QVBoxLayout(self._anim_details_widget)
+        anim_details_layout.setContentsMargins(0, 0, 0, 0)
+        anim_details_layout.setSpacing(6)
+
         animation_form = QFormLayout()
         animation_form.setContentsMargins(0, 0, 0, 0)
         animation_form.setSpacing(6)
+        animation_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        animation_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
-        self.cmb_frame_layout = QComboBox(self.sec_animation.content)
+        self.cmb_frame_layout = QComboBox(self._anim_details_widget)
+        _configure_responsive_combo(self.cmb_frame_layout)
         self.cmb_frame_layout.addItem(tr("anim.layout_auto"), "auto")
         self.cmb_frame_layout.addItem(tr("path_gen.animation_layout_horizontal"), "horizontal")
         self.cmb_frame_layout.addItem(tr("path_gen.animation_layout_vertical"), "vertical")
@@ -1176,91 +1204,94 @@ class PathGeneratorDialog(QDialog):
         fsize_row = QHBoxLayout()
         fsize_row.setContentsMargins(0, 0, 0, 0)
         fsize_row.setSpacing(4)
-        self.spin_anim_frame_w = QSpinBox(self.sec_animation.content)
+        self.spin_anim_frame_w = QSpinBox(self._anim_details_widget)
         self.spin_anim_frame_w.setRange(1, 32)
         self.spin_anim_frame_w.setValue(1)
-        self.spin_anim_frame_h = QSpinBox(self.sec_animation.content)
+        self.spin_anim_frame_h = QSpinBox(self._anim_details_widget)
         self.spin_anim_frame_h.setRange(1, 32)
         self.spin_anim_frame_h.setValue(1)
-        self.chk_anim_auto_size = QCheckBox(tr("anim.auto_detect_size"), self.sec_animation.content)
+        self.chk_anim_auto_size = QCheckBox(tr("anim.auto_detect_size"), self._anim_details_widget)
         self.chk_anim_auto_size.setChecked(True)
         fsize_row.addWidget(self.spin_anim_frame_w)
-        fsize_row.addWidget(QLabel("×", self.sec_animation.content))
+        fsize_row.addWidget(QLabel("×", self._anim_details_widget))
         fsize_row.addWidget(self.spin_anim_frame_h)
         fsize_row.addWidget(self.chk_anim_auto_size)
         fsize_row.addStretch(1)
         animation_form.addRow(tr("anim.frame_size"), fsize_row)
 
-        self.spin_animation_frames = QSpinBox(self.sec_animation.content)
+        self.spin_animation_frames = QSpinBox(self._anim_details_widget)
         self.spin_animation_frames.setRange(1, 64)
         self.spin_animation_frames.setValue(4)
         animation_form.addRow(tr("path_gen.animation_frame_count"), self.spin_animation_frames)
 
-        self.cmb_playback_mode = QComboBox(self.sec_animation.content)
+        self.cmb_playback_mode = QComboBox(self._anim_details_widget)
+        _configure_responsive_combo(self.cmb_playback_mode)
         self.cmb_playback_mode.addItem(tr("path_gen.animation_loop"), "loop")
         self.cmb_playback_mode.addItem(tr("path_gen.animation_once"), "once")
         self.cmb_playback_mode.addItem(tr("path_gen.animation_ping_pong"), "ping_pong")
         self.cmb_playback_mode.addItem(tr("anim.playback_reverse"), "reverse")
         animation_form.addRow(tr("path_gen.animation_playback"), self.cmb_playback_mode)
 
-        self.spin_uniform_duration = QSpinBox(self.sec_animation.content)
+        self.spin_uniform_duration = QSpinBox(self._anim_details_widget)
         self.spin_uniform_duration.setRange(1, 60000)
         self.spin_uniform_duration.setValue(250)
         self.spin_uniform_duration.setSuffix(" ms")
         animation_form.addRow(tr("path_gen.animation_duration"), self.spin_uniform_duration)
 
-        self.spin_animation_speed = QDoubleSpinBox(self.sec_animation.content)
+        self.spin_animation_speed = QDoubleSpinBox(self._anim_details_widget)
         self.spin_animation_speed.setRange(0.05, 10.0)
         self.spin_animation_speed.setSingleStep(0.25)
         self.spin_animation_speed.setValue(1.0)
         animation_form.addRow(tr("path_gen.animation_speed"), self.spin_animation_speed)
 
-        self.spin_preview_speed = QDoubleSpinBox(self.sec_animation.content)
+        self.spin_preview_speed = QDoubleSpinBox(self._anim_details_widget)
         self.spin_preview_speed.setRange(0.05, 10.0)
         self.spin_preview_speed.setSingleStep(0.25)
         self.spin_preview_speed.setValue(1.0)
         self.spin_preview_speed.setToolTip(tr("anim.preview_speed_tooltip"))
         animation_form.addRow(tr("anim.preview_speed"), self.spin_preview_speed)
 
-        self.cmb_sync_mode = QComboBox(self.sec_animation.content)
+        self.cmb_sync_mode = QComboBox(self._anim_details_widget)
+        _configure_responsive_combo(self.cmb_sync_mode)
         self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_global"), "global")
         self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_preset"), "preset")
         self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_area"), "area")
         self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_independent"), "independent")
         self.cmb_sync_mode.addItem(tr("path_gen.animation_sync_phase"), "phase")
         animation_form.addRow(tr("path_gen.animation_sync"), self.cmb_sync_mode)
-        animation_layout.addLayout(animation_form)
+        anim_details_layout.addLayout(animation_form)
 
         # Validation / Summary banner + Apply Suggested button
         val_row = QHBoxLayout()
         val_row.setContentsMargins(0, 0, 0, 0)
         val_row.setSpacing(6)
-        self.lbl_anim_validation = QLabel("", self.sec_animation.content)
+        self.lbl_anim_validation = QLabel("", self._anim_details_widget)
         self.lbl_anim_validation.setWordWrap(True)
         self.lbl_anim_validation.setStyleSheet("font-size: 11px;")
         self.btn_anim_apply_suggested = QPushButton(
-            tr("anim.apply_suggested"), self.sec_animation.content
+            tr("anim.apply_suggested"), self._anim_details_widget
         )
         self.btn_anim_apply_suggested.setVisible(False)
         self.btn_anim_apply_suggested.clicked.connect(self._apply_suggested_animation_layout)
         val_row.addWidget(self.lbl_anim_validation, 1)
         val_row.addWidget(self.btn_anim_apply_suggested)
-        animation_layout.addLayout(val_row)
+        anim_details_layout.addLayout(val_row)
 
         # Compact Animation Timeline filmstrip
-        self.anim_timeline = AnimationTimelineWidget(self.asset_manager, self.sec_animation.content)
+        self.anim_timeline = AnimationTimelineWidget(self.asset_manager, self._anim_details_widget)
         self.anim_timeline.frame_selected.connect(self._on_timeline_frame_selected)
         self.anim_timeline.frames_changed.connect(self._on_timeline_frames_edited)
         self.anim_timeline.add_frame_requested.connect(self._on_timeline_add_frame)
-        animation_layout.addWidget(self.anim_timeline)
+        anim_details_layout.addWidget(self.anim_timeline)
 
         controls = QHBoxLayout()
         controls.setContentsMargins(0, 0, 0, 0)
-        self.btn_animation_play = QPushButton(tr("path_gen.animation_play"))
-        self.btn_animation_pause = QPushButton(tr("path_gen.animation_pause"))
-        self.btn_animation_stop = QPushButton(tr("path_gen.animation_stop"))
-        self.btn_animation_prev = QPushButton(tr("path_gen.animation_previous"))
-        self.btn_animation_next = QPushButton(tr("path_gen.animation_next"))
+        controls.setSpacing(4)
+        self.btn_animation_play = QPushButton(tr("path_gen.animation_play"), self._anim_details_widget)
+        self.btn_animation_pause = QPushButton(tr("path_gen.animation_pause"), self._anim_details_widget)
+        self.btn_animation_stop = QPushButton(tr("path_gen.animation_stop"), self._anim_details_widget)
+        self.btn_animation_prev = QPushButton(tr("path_gen.animation_previous"), self._anim_details_widget)
+        self.btn_animation_next = QPushButton(tr("path_gen.animation_next"), self._anim_details_widget)
         for button in (
             self.btn_animation_play,
             self.btn_animation_pause,
@@ -1268,9 +1299,14 @@ class PathGeneratorDialog(QDialog):
             self.btn_animation_prev,
             self.btn_animation_next,
         ):
+            button.setMinimumWidth(0)
+            button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             controls.addWidget(button)
         controls.addStretch(1)
-        animation_layout.addLayout(controls)
+        anim_details_layout.addLayout(controls)
+
+        self._anim_details_widget.setVisible(False)
+        animation_layout.addWidget(self._anim_details_widget)
 
         self.btn_animation_play.clicked.connect(self.sandbox_play_animation)
         self.btn_animation_pause.clicked.connect(self.sandbox_pause_animation)
@@ -1566,7 +1602,10 @@ class PathGeneratorDialog(QDialog):
 
         right_layout.addWidget(self.sec_variants)
 
+        right_widget.setMinimumWidth(420)
         splitter.addWidget(right_widget)
+        splitter.setCollapsible(0, False)
+        splitter.setCollapsible(1, False)
         splitter.setSizes([490, 650])
         splitter.setStretchFactor(0, 4)
         splitter.setStretchFactor(1, 5)
@@ -1583,7 +1622,10 @@ class PathGeneratorDialog(QDialog):
 
         # Compact preset loader (replaces duplicated library panel)
         self.cmb_saved = QComboBox(bottom_bar)
-        self.cmb_saved.setFixedWidth(185)
+        self.cmb_saved.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_saved.setMinimumContentsLength(10)
+        self.cmb_saved.setMinimumWidth(140)
+        self.cmb_saved.setMaximumWidth(220)
         self.cmb_saved.setToolTip(tr("path_gen.load_preset_tooltip"))
         self.cmb_saved.currentIndexChanged.connect(self._on_saved_autotile_selected)
         bb_layout.addWidget(self.cmb_saved)
@@ -1594,24 +1636,24 @@ class PathGeneratorDialog(QDialog):
 
         self.edit_name = QLineEdit(bottom_bar)
         self.edit_name.setPlaceholderText(tr("path_gen.name_placeholder"))
-        self.edit_name.setMinimumWidth(180)
+        self.edit_name.setMinimumWidth(140)
         bb_layout.addWidget(self.edit_name, 1)
 
         self.btn_cancel = QPushButton(tr("common.cancel"), bottom_bar)
-        self.btn_cancel.setFixedHeight(32)
+        self.btn_cancel.setMinimumHeight(32)
         self.btn_cancel.clicked.connect(self.reject)
         bb_layout.addWidget(self.btn_cancel)
 
         self.btn_save_only = QPushButton(tr("path_gen.btn_save_only"), bottom_bar)
         self.btn_save_only.setIcon(IconFactory.get_icon("save", 15))
-        self.btn_save_only.setFixedHeight(32)
+        self.btn_save_only.setMinimumHeight(32)
         self.btn_save_only.clicked.connect(self._save_path_only)
         bb_layout.addWidget(self.btn_save_only)
 
         self.btn_accept = QPushButton(tr("path_gen.btn_save_paint"), bottom_bar)
         self.btn_accept.setObjectName("primaryAccentBtn")
         self.btn_accept.setIcon(IconFactory.get_icon("brush", 15))
-        self.btn_accept.setFixedHeight(32)
+        self.btn_accept.setMinimumHeight(32)
         self.btn_accept.setDefault(True)
         self.btn_accept.clicked.connect(self._accept_and_paint)
         bb_layout.addWidget(self.btn_accept)
@@ -1794,6 +1836,12 @@ class PathGeneratorDialog(QDialog):
     def _on_tileset_changed(self, index: int) -> None:
         self._group_cells = None
         self._selected_group_key = None
+        self._analysis_request = None
+        self._analysis_key = None
+        self._variant_analysis_key = None
+        self._synthesis_key = None
+        self._prebuilt_result = None
+        self._loaded_region = None
         if index < 0:
             self.selected_asset = None
             self._detected_groups = []
@@ -1838,7 +1886,7 @@ class PathGeneratorDialog(QDialog):
                     th=th,
                     cols=cols,
                     rows=rows,
-                    total=cols * rows,
+                    count=cols * rows,
                 )
             )
             self.selected_col = min(self.selected_col, max(0, cols - 1))
@@ -1856,6 +1904,12 @@ class PathGeneratorDialog(QDialog):
     def _on_tile_clicked(self, col: int, row: int) -> None:
         self._group_cells = None
         self._selected_group_key = None
+        self._loaded_region = None
+        self._analysis_request = None
+        if self.cmb_material_groups.count() > 0:
+            self.cmb_material_groups.blockSignals(True)
+            self.cmb_material_groups.setCurrentIndex(0)
+            self.cmb_material_groups.blockSignals(False)
         self.selected_col = col
         self.selected_row = row
         self.selected_w_tiles = 1
@@ -1869,6 +1923,12 @@ class PathGeneratorDialog(QDialog):
     def _on_region_selected(self, col: int, row: int, w_tiles: int, h_tiles: int) -> None:
         self._group_cells = None
         self._selected_group_key = None
+        self._loaded_region = None
+        self._analysis_request = None
+        if self.cmb_material_groups.count() > 0:
+            self.cmb_material_groups.blockSignals(True)
+            self.cmb_material_groups.setCurrentIndex(0)
+            self.cmb_material_groups.blockSignals(False)
         self.selected_col = col
         self.selected_row = row
         self.selected_w_tiles = max(1, int(w_tiles))
@@ -2503,6 +2563,8 @@ class PathGeneratorDialog(QDialog):
         self._on_animation_settings_changed()
 
     def _on_animation_settings_changed(self, *args) -> None:
+        if hasattr(self, "_anim_details_widget"):
+            self._anim_details_widget.setVisible(bool(self.chk_animation.isChecked()))
         if self._anim_syncing:
             return
         auto_sz = bool(self.chk_anim_auto_size.isChecked())
@@ -2603,7 +2665,8 @@ class PathGeneratorDialog(QDialog):
                     self.lbl_anim_validation.setText("")
                     self.btn_anim_apply_suggested.setVisible(False)
                 elif valid and frames:
-                    self.lbl_anim_validation.setStyleSheet("font-size: 11px; color: #22c55e;")
+                    ok_col = getattr(self, "_semantic_ok_color", "#4ade80")
+                    self.lbl_anim_validation.setStyleSheet(f"font-size: 11px; color: {ok_col};")
                     self.lbl_anim_validation.setText(
                         tr(
                             "anim.slice_summary",
@@ -2623,7 +2686,8 @@ class PathGeneratorDialog(QDialog):
                         self.spin_animation_frames.setValue(len(frames))
                         self._anim_syncing = False
                 else:
-                    self.lbl_anim_validation.setStyleSheet("font-size: 11px; color: #f59e0b;")
+                    warn_col = getattr(self, "_semantic_warn_color", "#fbbf24")
+                    self.lbl_anim_validation.setStyleSheet(f"font-size: 11px; color: {warn_col};")
                     self.lbl_anim_validation.setText(tr(sl.error_key, **sl.error_params))
                     self.btn_anim_apply_suggested.setVisible(sl.suggested_layout is not None)
             if hasattr(self, "anim_timeline") and not use_timeline_frames:

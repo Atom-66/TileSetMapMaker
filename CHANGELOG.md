@@ -4,6 +4,19 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.10] - 2026-12-14
+
+### Fixed — Paths Generator UI, Selection Sync & Global Numeric Spinbox Arrows
+- **Global `QSpinBox` / `QDoubleSpinBox` Up/Down Arrows (`theme_manager.py`):**
+  - Replaced the broken CSS border-triangle hack (`width: 0px; border-left/right: transparent`) in `build_qss()` — which Qt QSS rendered as small solid squares across Brush Size, Path Width, Animation controls, and Settings — with cached 24×24 antialiased PNG triangle icons rendered via `QPainter` and colored from active theme tokens (`text_primary`, `text_disabled`, `icon_active`), preserving Windows 10/11 step-button sizing and HiDPI clarity without external SVG plugin dependencies.
+- **Paths Generator Dialog Responsiveness, Placeholders & Contrast (`path_generator_dialog.py`):**
+  - Fixed unformatted `{w}`, `{h}`, `{tw}`, `{th}`, `{cols}`, `{rows}`, `{count}` placeholders in `lbl_tileset_info` caused by passing `total=` instead of `count=` to `tr("path_gen.tileset_info", ...)`.
+  - Eliminated left-pane label/control clipping by moving `lbl_tileset_info` onto its own word-wrapped row, enforcing `minimumWidth(380)` on the left scroll pane and non-collapsible splitter panes, left-aligning `QFormLayout` labels with `ExpandingFieldsGrow`, setting `AdjustToMinimumContentsLengthWithIcon` on all left-pane `QComboBox` controls, and hiding inactive animation sub-controls when animation is unchecked.
+  - Improved diagnostic readability across dark and light themes by using `text_primary` + accent left border on `detectedBadge` and theme-luminance-aware semantic colors on animation validation labels.
+- **Paths Generator Selection Synchronization (`path_generator_dialog.py`):**
+  - Cleared stale analysis/synthesis/variant caches and reset the detected-group selector whenever switching tilesets or selecting a new tile/region, ensuring the generator always synthesizes from the currently selected graphic.
+  - Added regression tests in `tests/test_paths_ui_and_spinbox_arrows.py`.
+
 ## [9.6.9] - 2026-12-14
 
 ### Fixed — Universal Paths Generator 2×2 Cohesive Directional/Periodic Synthesis

@@ -15,11 +15,12 @@ import json
 import logging
 import os
 import re
+import tempfile
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QObject, QSettings, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
+from PyQt6.QtCore import QObject, QPointF, QSettings, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPainter, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QApplication
 
 logger = logging.getLogger("tileset_map_maker.theme_manager")
@@ -775,6 +776,62 @@ def apply_accent_override(theme: ThemeDefinition, accent_hex: str) -> ThemeDefin
     return out
 
 
+_SPINBOX_ARROW_CACHE: Dict[Tuple[str, str], str] = {}
+
+
+def _ensure_spinbox_arrow_icon(direction: str, color_value: str) -> str:
+    """Render and cache a crisp HiDPI-ready PNG triangle icon for QSpinBox arrows.
+
+    Qt QSS does not render CSS border-triangle hacks (`width: 0; border-*: transparent`),
+    which previously produced small solid squares on QSpinBox / QDoubleSpinBox step buttons.
+    Using a 24x24 antialiased PNG scales cleanly at 100%-200% DPI and works on all Qt6 builds
+    (Linux, Windows, Wayland, X11, PyInstaller) without requiring QtSvg imageformat plugins.
+    """
+    color = QColor(color_value)
+    if not color.isValid():
+        color = QColor("#e6edf3")
+    rgba_key = f"{color.red():02x}{color.green():02x}{color.blue():02x}{color.alpha():02x}"
+    cache_key = (direction, rgba_key)
+    cached = _SPINBOX_ARROW_CACHE.get(cache_key)
+    if cached and os.path.isfile(cached):
+        return cached
+
+    icon_dir = os.path.join(tempfile.gettempdir(), "tmm_qss_icons")
+    try:
+        os.makedirs(icon_dir, exist_ok=True)
+    except OSError:
+        return ""
+
+    file_path = os.path.join(icon_dir, f"spin_arrow_{direction}_{rgba_key}.png")
+    if not os.path.isfile(file_path):
+        img = QImage(24, 24, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(img)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        if direction == "up":
+            poly = QPolygonF([
+                QPointF(12.0, 5.5),
+                QPointF(20.5, 17.5),
+                QPointF(3.5, 17.5),
+            ])
+        else:
+            poly = QPolygonF([
+                QPointF(3.5, 6.5),
+                QPointF(20.5, 6.5),
+                QPointF(12.0, 18.5),
+            ])
+        painter.drawPolygon(poly)
+        painter.end()
+        if not img.save(file_path, "PNG"):
+            return ""
+
+    posix_path = file_path.replace("\\", "/")
+    _SPINBOX_ARROW_CACHE[cache_key] = posix_path
+    return posix_path
+
+
 def build_qss(theme: ThemeDefinition, font_size_pt: int = DEFAULT_UI_FONT_SIZE_PT) -> str:
     """
     Generate a single, consistent desktop-grade Qt stylesheet from a ThemeDefinition
@@ -787,6 +844,18 @@ def build_qss(theme: ThemeDefinition, font_size_pt: int = DEFAULT_UI_FONT_SIZE_P
     small_px = max(9, body_px - 1)
     pad_v = max(3, int(round((body_px - 8) * 0.6)))
     status_h = max(22, body_px + 10)
+    up_arrow_url = _ensure_spinbox_arrow_icon("up", t["text_primary"])
+    down_arrow_url = _ensure_spinbox_arrow_icon("down", t["text_primary"])
+    up_arrow_disabled_url = _ensure_spinbox_arrow_icon("up", t["text_disabled"])
+    down_arrow_disabled_url = _ensure_spinbox_arrow_icon("down", t["text_disabled"])
+    up_arrow_pressed_url = _ensure_spinbox_arrow_icon("up", t["icon_active"])
+    down_arrow_pressed_url = _ensure_spinbox_arrow_icon("down", t["icon_active"])
+    up_arrow_img = f'image: url("{up_arrow_url}");' if up_arrow_url else ""
+    down_arrow_img = f'image: url("{down_arrow_url}");' if down_arrow_url else ""
+    up_arrow_disabled_img = f'image: url("{up_arrow_disabled_url}");' if up_arrow_disabled_url else ""
+    down_arrow_disabled_img = f'image: url("{down_arrow_disabled_url}");' if down_arrow_disabled_url else ""
+    up_arrow_pressed_img = f'image: url("{up_arrow_pressed_url}");' if up_arrow_pressed_url else ""
+    down_arrow_pressed_img = f'image: url("{down_arrow_pressed_url}");' if down_arrow_pressed_url else ""
     return f"""
 QMainWindow {{
     background-color: {t["app_bg"]};
@@ -1351,27 +1420,35 @@ QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {{
 }}
 
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
-    width: 0px;
-    height: 0px;
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-bottom: 5px solid {t["text_primary"]};
+    {up_arrow_img}
+    width: 9px;
+    height: 9px;
+    border: none;
+    background: transparent;
 }}
 
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
-    width: 0px;
-    height: 0px;
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-top: 5px solid {t["text_primary"]};
+    {down_arrow_img}
+    width: 9px;
+    height: 9px;
+    border: none;
+    background: transparent;
 }}
 
 QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled {{
-    border-bottom-color: {t["text_disabled"]};
+    {up_arrow_disabled_img}
 }}
 
 QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled {{
-    border-top-color: {t["text_disabled"]};
+    {down_arrow_disabled_img}
+}}
+
+QSpinBox::up-arrow:pressed, QDoubleSpinBox::up-arrow:pressed {{
+    {up_arrow_pressed_img}
+}}
+
+QSpinBox::down-arrow:pressed, QDoubleSpinBox::down-arrow:pressed {{
+    {down_arrow_pressed_img}
 }}
 
 QComboBox QAbstractItemView {{

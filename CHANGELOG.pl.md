@@ -4,6 +4,19 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.10] - 2026-12-14
+
+### Naprawiono — Interfejs generatora Paths, synchronizacja zaznaczenia i strzałki kontrolek numerycznych
+- **Globalne strzałki `QSpinBox` / `QDoubleSpinBox` (`theme_manager.py`):**
+  - Zastąpiono nieobsługiwany przez Qt QSS trik z obramowaniami CSS (`width: 0px; border-left/right: transparent`) — który powodował wyświetlanie małych kwadratów zamiast strzałek góra/dół w kontrolkach Brush Size, Path Width, ustawieniach animacji i oknie Ustawień — cache'owanymi, wygładzonymi ikonami trójkątów PNG 24×24 renderowanymi przez `QPainter` w kolorach aktywnego motywu (`text_primary`, `text_disabled`, `icon_active`), z zachowaniem poprawnych wymiarów na Windowsie 10/11 i ostrości HiDPI bez zależności od wtyczki QtSvg.
+- **Responsywność, placeholdery i kontrast okna Paths Generator (`path_generator_dialog.py`):**
+  - Naprawiono nieuzupełnione zmienne `{w}`, `{h}`, `{tw}`, `{th}`, `{cols}`, `{rows}`, `{count}` w `lbl_tileset_info` (przekazywano `total=` zamiast `count=` do `tr("path_gen.tileset_info", ...)`).
+  - Wyeliminowano ucinanie etykiet i kontrolek po lewej stronie poprzez przeniesienie `lbl_tileset_info` do osobnego zawijanego wiersza, ustawienie minimalnej szerokości lewego panelu (`380 px`) i zablokowanie zwijania paneli splittera, wyrównanie etykiet `QFormLayout` do lewej z `ExpandingFieldsGrow`, ustawienie `AdjustToMinimumContentsLengthWithIcon` na wszystkich listach `QComboBox` w lewym panelu oraz ukrywanie szczegółów animacji, gdy animacja jest wyłączona.
+  - Poprawiono kontrast tekstów diagnostycznych w ciemnych i jasnych motywach (`text_primary` + akcentowa lewa krawędź w `detectedBadge` oraz kolory semantyczne dostosowane do jasności motywu w etykietach walidacji animacji).
+- **Synchronizacja zaznaczenia w generatorze Paths (`path_generator_dialog.py`):**
+  - Zapewniono pełne czyszczenie nieaktualnego cache analizy/syntezy/wariantów i reset wyboru wykrytej grupy przy zmianie tilesetu lub zaznaczenia, dzięki czemu generator zawsze pracuje na aktualnie zaznaczonej grafice.
+  - Dodano testy regresji w `tests/test_paths_ui_and_spinbox_arrows.py`.
+
 ## [9.6.9] - 2026-12-14
 
 ### Naprawiono — Uniwersalny generator Paths dla spójnych obszarów 2×2
