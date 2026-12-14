@@ -28,6 +28,7 @@ Pre-built standalone binaries (no Python installation required) are published au
   ./TileSetMapMaker-<version>-Linux-x86_64.AppImage
   ```
 - **Integrity verification:** Compare checksums against `SHA256SUMS.txt` attached to every release.
+- **Automatic updates:** Built-in GitHub Releases updater with Ed25519 signature & SHA-256 verification, background resume-capable downloads, atomic Linux AppImage & Windows EXE replacement with rollback, and configurable update modes in **Edit → Preferences → Updates** (or **Help → Check for Updates...**).
 
 Both packages include full **English** and **Polski** interface translations — switch languages anytime in **Edit → Preferences → Appearance**.
 

@@ -1,0 +1,623 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
+"""Asynchronous Qt UpdateManager for checking, downloading, verifying, and installing updates."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import ssl
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
+
+from tileset_map_maker.core.localization import tr
+from tileset_map_maker.version import APP_NAME, APP_VERSION
+
+from .installer import (
+    DistributionInfo,
+    UpdateLock,
+    apply_appimage_update,
+    check_disk_space,
+    clear_pending_update,
+    confirm_healthy_startup,
+    create_windows_update_script,
+    detect_distribution,
+    get_updates_dir,
+    launch_detached_executable,
+    load_pending_update,
+    rollback_update,
+    save_pending_update,
+)
+from .manifest import (
+    GITHUB_API_RELEASES_URL,
+    UPDATE_PUBLIC_KEY_HEX,
+    UpdateArtifact,
+    UpdateRelease,
+    is_trusted_download_url,
+    parse_github_release,
+    parse_sha256sums,
+    select_compatible_artifact,
+    select_latest_release,
+    verify_file_sha256,
+    verify_signed_manifest,
+)
+
+logger = logging.getLogger("tileset_map_maker.updater.manager")
+
+MODE_AUTO_NEXT_LAUNCH = "auto_install_next_launch"
+MODE_AUTO_DOWNLOAD_ASK = "auto_download_ask"
+MODE_NOTIFY_ONLY = "notify_only"
+MODE_MANUAL = "manual"
+VALID_UPDATE_MODES = (
+    MODE_AUTO_NEXT_LAUNCH,
+    MODE_AUTO_DOWNLOAD_ASK,
+    MODE_NOTIFY_ONLY,
+    MODE_MANUAL,
+)
+
+DEFAULT_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000  # 6 hours
+
+
+def _make_ssl_context() -> ssl.SSLContext:
+    return ssl.create_default_context()
+
+
+def _http_get_bytes(
+    url: str,
+    *,
+    timeout: float = 15.0,
+    allow_localhost: bool = False,
+) -> Tuple[bytes, Dict[str, str]]:
+    if not is_trusted_download_url(url, allow_localhost=allow_localhost):
+        raise ValueError(f"Untrusted URL blocked: {url}")
+    req = Request(
+        url,
+        headers={
+            "User-Agent": f"{APP_NAME}/{APP_VERSION}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    ctx = _make_ssl_context() if url.startswith("https://") else None
+    with urlopen(req, timeout=timeout, context=ctx) as resp:
+        headers = {k.lower(): v for k, v in resp.headers.items()}
+        return resp.read(), headers
+
+
+class _CheckWorker(QThread):
+    completed = pyqtSignal(object, object, str)  # (release_or_None, artifact_or_None, error_msg)
+
+    def __init__(
+        self,
+        api_url: str,
+        current_version: str,
+        include_prereleases: bool,
+        allow_localhost: bool = False,
+        parent: Optional[QObject] = None,
+    ):
+        super().__init__(parent)
+        self.api_url = api_url
+        self.current_version = current_version
+        self.include_prereleases = include_prereleases
+        self.allow_localhost = allow_localhost
+
+    def run(self) -> None:
+        try:
+            raw, _ = _http_get_bytes(
+                self.api_url, timeout=15.0, allow_localhost=self.allow_localhost
+            )
+            payload = json.loads(raw.decode("utf-8"))
+            items = payload if isinstance(payload, list) else [payload]
+            releases = [r for item in items if (r := parse_github_release(item)) is not None]
+            latest = select_latest_release(
+                releases,
+                self.current_version,
+                include_prereleases=self.include_prereleases,
+            )
+            if latest is None:
+                self.completed.emit(None, None, "")
+                return
+            artifact = select_compatible_artifact(latest)
+            self.completed.emit(latest, artifact, "")
+        except HTTPError as exc:
+            if exc.code in (403, 429):
+                self.completed.emit(None, None, tr("updater.err_rate_limit"))
+            else:
+                self.completed.emit(None, None, tr("updater.err_http", code=exc.code))
+        except URLError:
+            self.completed.emit(None, None, tr("updater.err_offline"))
+        except TimeoutError:
+            self.completed.emit(None, None, tr("updater.err_timeout"))
+        except Exception as exc:
+            self.completed.emit(None, None, tr("updater.err_generic", detail=str(exc)))
+
+
+class _DownloadWorker(QThread):
+    progress = pyqtSignal(int, int, float, float)  # downloaded, total, speed_bps, eta_sec
+    finished_ok = pyqtSignal(str)  # verified staged file path
+    failed = pyqtSignal(str)  # error message
+    cancelled = pyqtSignal()
+
+    def __init__(
+        self,
+        release: UpdateRelease,
+        artifact: UpdateArtifact,
+        updates_dir: str,
+        public_key_hex: str,
+        allow_localhost: bool = False,
+        parent: Optional[QObject] = None,
+    ):
+        super().__init__(parent)
+        self.release = release
+        self.artifact = artifact
+        self.updates_dir = updates_dir
+        self.public_key_hex = public_key_hex
+        self.allow_localhost = allow_localhost
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+
+    def run(self) -> None:
+        staging_dir = os.path.join(self.updates_dir, "staging")
+        os.makedirs(staging_dir, exist_ok=True)
+        part_path = os.path.join(staging_dir, f"{self.artifact.filename}.part")
+        final_path = os.path.join(staging_dir, self.artifact.filename)
+
+        try:
+            # 1. Verify disk space before downloading
+            ok_space, _ = check_disk_space(staging_dir, max(self.artifact.size_bytes, 1))
+            if not ok_space:
+                self.failed.emit(tr("updater.err_disk_space"))
+                return
+
+            # 2. Fetch and cryptographically verify signed manifest BEFORE trusting download
+            if not self.release.manifest_url or not self.release.manifest_sig_url:
+                self.failed.emit(tr("updater.err_missing_signature"))
+                return
+            manifest_bytes, _ = _http_get_bytes(
+                self.release.manifest_url, allow_localhost=self.allow_localhost
+            )
+            sig_bytes, _ = _http_get_bytes(
+                self.release.manifest_sig_url, allow_localhost=self.allow_localhost
+            )
+            ok_sig, manifest, err_code = verify_signed_manifest(
+                manifest_bytes,
+                sig_bytes,
+                public_key_hex=self.public_key_hex,
+                expected_version=self.release.version,
+            )
+            if not ok_sig or manifest is None:
+                if err_code == "missing_public_key":
+                    self.failed.emit(tr("updater.err_unconfigured_key"))
+                else:
+                    self.failed.emit(tr("updater.err_invalid_signature"))
+                return
+
+            expected_sha = ""
+            for entry in manifest.get("artifacts") or []:
+                if isinstance(entry, dict) and entry.get("filename") == self.artifact.filename:
+                    expected_sha = str(entry.get("sha256") or "").lower()
+                    break
+            if not expected_sha and self.release.checksums_url:
+                sums_raw, _ = _http_get_bytes(
+                    self.release.checksums_url, allow_localhost=self.allow_localhost
+                )
+                expected_sha = parse_sha256sums(sums_raw.decode("utf-8", errors="replace")).get(
+                    self.artifact.filename, ""
+                )
+            if len(expected_sha) != 64:
+                self.failed.emit(tr("updater.err_missing_checksum"))
+                return
+
+            # 3. Validate download URL
+            if not is_trusted_download_url(self.artifact.url, allow_localhost=self.allow_localhost):
+                self.failed.emit(tr("updater.err_untrusted_url"))
+                return
+
+            # 4. Streaming download with HTTP Range resume support
+            existing_bytes = os.path.getsize(part_path) if os.path.isfile(part_path) else 0
+            headers = {"User-Agent": f"{APP_NAME}/{APP_VERSION}"}
+            if existing_bytes > 0:
+                headers["Range"] = f"bytes={existing_bytes}-"
+            req = Request(self.artifact.url, headers=headers)
+            ctx = _make_ssl_context() if self.artifact.url.startswith("https://") else None
+
+            with urlopen(req, timeout=30.0, context=ctx) as resp:
+                status = getattr(resp, "status", 200)
+                if status == 206 and existing_bytes > 0:
+                    mode = "ab"
+                    downloaded = existing_bytes
+                    content_len = int(resp.headers.get("Content-Length") or 0)
+                    total = existing_bytes + content_len if content_len > 0 else self.artifact.size_bytes
+                else:
+                    mode = "wb"
+                    downloaded = 0
+                    content_len = int(resp.headers.get("Content-Length") or 0)
+                    total = content_len if content_len > 0 else self.artifact.size_bytes
+
+                start_t = time.monotonic()
+                session_bytes = 0
+                last_emit = 0.0
+                with open(part_path, mode) as out_f:
+                    while True:
+                        if self._cancel_event.is_set():
+                            self.cancelled.emit()
+                            return
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+                        downloaded += len(chunk)
+                        session_bytes += len(chunk)
+                        now = time.monotonic()
+                        if now - last_emit >= 0.1 or (total > 0 and downloaded >= total):
+                            elapsed = max(0.001, now - start_t)
+                            speed = session_bytes / elapsed
+                            eta = max(0.0, (total - downloaded) / speed) if (total > 0 and speed > 1.0) else 0.0
+                            self.progress.emit(downloaded, total, speed, eta)
+                            last_emit = now
+
+            if self._cancel_event.is_set():
+                self.cancelled.emit()
+                return
+
+            # 5. Verify SHA-256 of downloaded file
+            if not verify_file_sha256(part_path, expected_sha):
+                try:
+                    os.remove(part_path)
+                except OSError:
+                    pass
+                self.failed.emit(tr("updater.err_checksum_mismatch"))
+                return
+
+            os.replace(part_path, final_path)
+            self.finished_ok.emit(final_path)
+        except HTTPError as exc:
+            if exc.code in (403, 429):
+                self.failed.emit(tr("updater.err_rate_limit"))
+            else:
+                self.failed.emit(tr("updater.err_http", code=exc.code))
+        except URLError:
+            self.failed.emit(tr("updater.err_offline"))
+        except TimeoutError:
+            self.failed.emit(tr("updater.err_timeout"))
+        except Exception as exc:
+            self.failed.emit(tr("updater.err_generic", detail=str(exc)))
+
+
+class UpdateManager(QObject):
+    """Central manager coordinating automatic checks, background downloads, and installation."""
+
+    check_started = pyqtSignal()
+    update_available = pyqtSignal(object, object)  # (UpdateRelease, Optional[UpdateArtifact])
+    up_to_date = pyqtSignal(str)  # current_version
+    download_progress = pyqtSignal(int, int, float, float)  # downloaded, total, speed, eta
+    download_ready = pyqtSignal(str)  # staged_path
+    error_occurred = pyqtSignal(str)
+    state_changed = pyqtSignal(str)  # idle | checking | available | downloading | ready | error
+
+    def __init__(
+        self,
+        config_manager: Any,
+        *,
+        api_url: str = GITHUB_API_RELEASES_URL,
+        current_version: str = APP_VERSION,
+        public_key_hex: Optional[str] = None,
+        updates_dir: Optional[str] = None,
+        allow_localhost: bool = False,
+        parent: Optional[QObject] = None,
+    ):
+        super().__init__(parent)
+        self.config_manager = config_manager
+        self.api_url = api_url
+        self.current_version = current_version
+        self.public_key_hex = (
+            UPDATE_PUBLIC_KEY_HEX if public_key_hex is None else public_key_hex
+        )
+        self.updates_dir = updates_dir or get_updates_dir()
+        self.allow_localhost = allow_localhost
+        self.distribution: DistributionInfo = detect_distribution()
+
+        self.latest_release: Optional[UpdateRelease] = None
+        self.latest_artifact: Optional[UpdateArtifact] = None
+        self.staged_file_path: Optional[str] = None
+        self.state: str = "idle"
+        self.last_error: str = ""
+
+        self._check_worker: Optional[_CheckWorker] = None
+        self._download_worker: Optional[_DownloadWorker] = None
+        self._lock = UpdateLock(self.updates_dir)
+        self._periodic_timer = QTimer(self)
+        self._periodic_timer.setInterval(DEFAULT_CHECK_INTERVAL_MS)
+        self._periodic_timer.timeout.connect(self._on_periodic_check)
+
+        # Confirm healthy startup if an update was just applied
+        confirm_healthy_startup(self.current_version, self.updates_dir)
+
+    # --- Preferences ---
+    def get_update_mode(self) -> str:
+        mode = str(self.config_manager.get_app_setting("update_mode", MODE_AUTO_NEXT_LAUNCH))
+        return mode if mode in VALID_UPDATE_MODES else MODE_AUTO_NEXT_LAUNCH
+
+    def set_update_mode(self, mode: str) -> None:
+        if mode not in VALID_UPDATE_MODES:
+            mode = MODE_AUTO_NEXT_LAUNCH
+        self.config_manager.set_app_setting("update_mode", mode)
+        self._sync_timer()
+
+    def get_include_prereleases(self) -> bool:
+        return bool(self.config_manager.get_app_setting("update_include_prereleases", False))
+
+    def set_include_prereleases(self, enabled: bool) -> None:
+        self.config_manager.set_app_setting("update_include_prereleases", bool(enabled))
+
+    def get_last_check_iso(self) -> str:
+        return str(self.config_manager.get_app_setting("update_last_check", ""))
+
+    def get_latest_known_version(self) -> str:
+        return str(self.config_manager.get_app_setting("update_latest_version", ""))
+
+    def _set_state(self, new_state: str) -> None:
+        self.state = new_state
+        self.state_changed.emit(new_state)
+
+    def start_background_schedule(self) -> None:
+        """Start periodic checks and schedule a delayed startup check if mode allows."""
+        self._sync_timer()
+        if self.get_update_mode() != MODE_MANUAL:
+            QTimer.singleShot(5000, lambda: self.check_for_updates(user_initiated=False))
+
+    def _sync_timer(self) -> None:
+        if self.get_update_mode() == MODE_MANUAL:
+            self._periodic_timer.stop()
+        elif not self._periodic_timer.isActive():
+            self._periodic_timer.start()
+
+    def _on_periodic_check(self) -> None:
+        if self.get_update_mode() != MODE_MANUAL and self.state in ("idle", "error"):
+            self.check_for_updates(user_initiated=False)
+
+    # --- Checking ---
+    def check_for_updates(self, *, user_initiated: bool = True) -> None:
+        if self._check_worker is not None and self._check_worker.isRunning():
+            return
+        self.last_error = ""
+        self._set_state("checking")
+        self.check_started.emit()
+
+        worker = _CheckWorker(
+            self.api_url,
+            self.current_version,
+            self.get_include_prereleases(),
+            allow_localhost=self.allow_localhost,
+            parent=self,
+        )
+        worker.completed.connect(
+            lambda rel, art, err: self._on_check_completed(rel, art, err, user_initiated)
+        )
+        self._check_worker = worker
+        worker.start()
+
+    def _on_check_completed(
+        self,
+        release: Optional[UpdateRelease],
+        artifact: Optional[UpdateArtifact],
+        error: str,
+        user_initiated: bool,
+    ) -> None:
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        self.config_manager.set_app_setting("update_last_check", now_iso)
+
+        if error:
+            self.last_error = error
+            self._set_state("error")
+            if user_initiated:
+                self.error_occurred.emit(error)
+            return
+
+        if release is None:
+            self.latest_release = None
+            self.latest_artifact = None
+            self.config_manager.set_app_setting("update_latest_version", self.current_version)
+            self._set_state("idle")
+            self.up_to_date.emit(self.current_version)
+            return
+
+        self.latest_release = release
+        self.latest_artifact = artifact
+        self.config_manager.set_app_setting("update_latest_version", release.version)
+        self._set_state("available")
+        self.update_available.emit(release, artifact)
+
+        mode = self.get_update_mode()
+        if (
+            not user_initiated
+            and artifact is not None
+            and mode in (MODE_AUTO_NEXT_LAUNCH, MODE_AUTO_DOWNLOAD_ASK)
+        ):
+            self.start_download()
+
+    # --- Downloading ---
+    def start_download(self) -> bool:
+        if self._download_worker is not None and self._download_worker.isRunning():
+            return False
+        if not self.latest_release or not self.latest_artifact:
+            self.error_occurred.emit(tr("updater.err_no_compatible_pkg"))
+            return False
+        if not self._lock.acquire():
+            self.error_occurred.emit(tr("updater.err_concurrent"))
+            return False
+
+        self.last_error = ""
+        self._set_state("downloading")
+        worker = _DownloadWorker(
+            self.latest_release,
+            self.latest_artifact,
+            self.updates_dir,
+            self.public_key_hex,
+            allow_localhost=self.allow_localhost,
+            parent=self,
+        )
+        worker.progress.connect(self.download_progress.emit)
+        worker.finished_ok.connect(self._on_download_finished)
+        worker.failed.connect(self._on_download_failed)
+        worker.cancelled.connect(self._on_download_cancelled)
+        self._download_worker = worker
+        worker.start()
+        return True
+
+    def cancel_download(self) -> None:
+        if self._download_worker is not None and self._download_worker.isRunning():
+            self._download_worker.cancel()
+
+    def _on_download_finished(self, staged_path: str) -> None:
+        self._lock.release()
+        self.staged_file_path = staged_path
+        self._set_state("ready")
+        if self.latest_release is not None:
+            save_pending_update(
+                {
+                    "status": "staged",
+                    "target_version": self.latest_release.version,
+                    "previous_version": self.current_version,
+                    "staged_file": staged_path,
+                    "install_on_next_launch": self.get_update_mode() == MODE_AUTO_NEXT_LAUNCH,
+                },
+                self.updates_dir,
+            )
+        self.download_ready.emit(staged_path)
+
+    def _on_download_failed(self, error_msg: str) -> None:
+        self._lock.release()
+        self.last_error = error_msg
+        self._set_state("error")
+        self.error_occurred.emit(error_msg)
+
+    def _on_download_cancelled(self) -> None:
+        self._lock.release()
+        self._set_state("available" if self.latest_release else "idle")
+
+    # --- Installation & Rollback ---
+    def schedule_install_on_next_launch(self) -> bool:
+        if not self.staged_file_path or not os.path.isfile(self.staged_file_path):
+            return False
+        save_pending_update(
+            {
+                "status": "staged",
+                "target_version": self.latest_release.version if self.latest_release else "",
+                "previous_version": self.current_version,
+                "staged_file": self.staged_file_path,
+                "install_on_next_launch": True,
+            },
+            self.updates_dir,
+        )
+        return True
+
+    def install_now(self, *, relaunch: bool = True) -> Tuple[bool, str]:
+        """Apply a verified staged update for the active distribution (AppImage / Windows EXE)."""
+        staged = self.staged_file_path
+        if not staged or not os.path.isfile(staged):
+            return False, tr("updater.err_missing_staged")
+
+        dist = self.distribution
+        if dist.kind == "source":
+            return False, tr("updater.err_source_install", path=staged)
+
+        if not dist.writable:
+            return False, tr("updater.err_no_write_permission", path=dist.executable_path)
+
+        if dist.kind == "appimage":
+            ok, bak, err = apply_appimage_update(staged, dist.executable_path)
+            if not ok:
+                if err == "permission_denied":
+                    return False, tr("updater.err_no_write_permission", path=dist.executable_path)
+                return False, tr("updater.err_install_failed", detail=err)
+            save_pending_update(
+                {
+                    "status": "applied",
+                    "target_version": self.latest_release.version if self.latest_release else "",
+                    "previous_version": self.current_version,
+                    "backup_path": bak,
+                    "target_path": dist.executable_path,
+                },
+                self.updates_dir,
+            )
+            if relaunch:
+                launch_detached_executable(dist.executable_path)
+            return True, ""
+
+        if dist.kind == "windows_exe":
+            script = create_windows_update_script(
+                staged,
+                dist.executable_path,
+                os.getpid(),
+                relaunch=relaunch,
+                script_dir=self.updates_dir,
+            )
+            save_pending_update(
+                {
+                    "status": "applied",
+                    "target_version": self.latest_release.version if self.latest_release else "",
+                    "previous_version": self.current_version,
+                    "backup_path": dist.executable_path + ".bak",
+                    "target_path": dist.executable_path,
+                },
+                self.updates_dir,
+            )
+            try:
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+                    subprocess, "DETACHED_PROCESS", 0
+                )
+                subprocess.Popen(
+                    ["cmd.exe", "/C", script],
+                    creationflags=creationflags,
+                    close_fds=True,
+                )
+                return True, ""
+            except Exception as exc:
+                return False, tr("updater.err_install_failed", detail=str(exc))
+
+        return False, tr("updater.err_no_compatible_pkg")
+
+    def apply_staged_on_exit_if_scheduled(self) -> None:
+        """Apply a staged update on application exit when scheduled for next launch."""
+        state = load_pending_update(self.updates_dir)
+        if not state or state.get("status") != "staged" or not state.get("install_on_next_launch"):
+            return
+        staged = str(state.get("staged_file") or "")
+        if not staged or not os.path.isfile(staged):
+            clear_pending_update(self.updates_dir)
+            return
+        self.staged_file_path = staged
+        self.install_now(relaunch=False)
+
+    def rollback_last_update(self) -> Tuple[bool, str]:
+        state = load_pending_update(self.updates_dir)
+        if not state:
+            return False, tr("updater.err_no_backup")
+        target = str(state.get("target_path") or "")
+        bak = str(state.get("backup_path") or "")
+        if not target or not bak:
+            return False, tr("updater.err_no_backup")
+        ok, err = rollback_update(target, bak)
+        if ok:
+            clear_pending_update(self.updates_dir)
+        return ok, err
+
+    def shutdown(self) -> None:
+        self._periodic_timer.stop()
+        if self._download_worker is not None and self._download_worker.isRunning():
+            self._download_worker.cancel()
+            self._download_worker.wait(1000)
+        if self._check_worker is not None and self._check_worker.isRunning():
+            self._check_worker.wait(1000)
+        self._lock.release()

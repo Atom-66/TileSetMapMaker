@@ -1,0 +1,600 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
+"""Comprehensive unit and end-to-end tests for the TileSet Map Maker Auto-Updater."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Dict, Optional
+from unittest.mock import patch
+
+from PyQt6.QtCore import QCoreApplication, QEventLoop, QTimer
+from PyQt6.QtWidgets import QApplication, QMessageBox
+
+from tileset_map_maker.core.config_manager import ConfigManager
+from tileset_map_maker.core.localization import get_localization, tr
+from tileset_map_maker.core.updater import (
+    MODE_AUTO_DOWNLOAD_ASK,
+    MODE_AUTO_NEXT_LAUNCH,
+    MODE_MANUAL,
+    MODE_NOTIFY_ONLY,
+    DistributionInfo,
+    SemVer,
+    UpdateLock,
+    UpdateManager,
+    apply_appimage_update,
+    check_disk_space,
+    confirm_healthy_startup,
+    create_windows_update_script,
+    extract_localized_release_notes,
+    generate_keypair as ed25519_generate_keypair,
+    is_newer_version,
+    is_trusted_download_url,
+    parse_github_release,
+    public_key_from_seed as ed25519_public_key_from_seed,
+    rollback_update,
+    select_compatible_artifact,
+    select_latest_release,
+    sign_ed25519 as ed25519_sign,
+    verify_ed25519 as ed25519_verify,
+    verify_signed_manifest,
+)
+from tileset_map_maker.ui.dialogs import PreferencesDialog, UpdateDialog
+
+
+_QAPP_REF: Optional[QApplication] = None
+
+
+def _ensure_qapp() -> QApplication:
+    global _QAPP_REF
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    _QAPP_REF = app
+    return app
+
+
+def _pump_until(predicate, timeout_ms: int = 8000) -> bool:
+    deadline = time.monotonic() + (timeout_ms / 1000.0)
+    while time.monotonic() < deadline:
+        QCoreApplication.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return bool(predicate())
+
+
+class _RangeHTTPServer:
+    """Local HTTP server simulating GitHub Releases API + Range-capable asset downloads."""
+
+    def __init__(self, routes: Dict[str, bytes], status_overrides: Optional[Dict[str, int]] = None):
+        self.routes = routes
+        self.status_overrides = status_overrides or {}
+        self.range_requests_seen = 0
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                return
+
+            def do_GET(self):  # noqa: N802
+                if self.path in outer.status_overrides:
+                    code = outer.status_overrides[self.path]
+                    self.send_response(code)
+                    self.end_headers()
+                    self.wfile.write(b'{"message":"rate limit"}')
+                    return
+
+                data = outer.routes.get(self.path)
+                if data is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+
+                rng = self.headers.get("Range")
+                if rng and rng.startswith("bytes="):
+                    outer.range_requests_seen += 1
+                    spec = rng[len("bytes="):].split(",")[0]
+                    start_s, _, end_s = spec.partition("-")
+                    start = int(start_s) if start_s else 0
+                    end = int(end_s) if end_s else len(data) - 1
+                    chunk = data[start : end + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+                    self.send_header("Content-Length", str(len(chunk)))
+                    self.end_headers()
+                    self.wfile.write(chunk)
+                    return
+
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self._httpd.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+
+    def __enter__(self) -> "_RangeHTTPServer":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_args) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        self._thread.join(timeout=2.0)
+
+
+class TestAutoUpdaterCore(unittest.TestCase):
+    def test_ed25519_rfc8032_vector_1(self) -> None:
+        # RFC 8032 Section 7.1 TEST 1 (empty message)
+        seed = bytes.fromhex(
+            "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+        )
+        expected_pub = bytes.fromhex(
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        )
+        expected_sig = bytes.fromhex(
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+            "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+        )
+        pub = ed25519_public_key_from_seed(seed)
+        self.assertEqual(pub, expected_pub)
+        sig = ed25519_sign(seed, b"")
+        self.assertEqual(sig, expected_sig)
+        self.assertTrue(ed25519_verify(pub, b"", sig))
+        self.assertFalse(ed25519_verify(pub, b"tampered", sig))
+        bad_sig = bytes([sig[0] ^ 0xFF]) + sig[1:]
+        self.assertFalse(ed25519_verify(pub, b"", bad_sig))
+
+    def test_semver_comparison(self) -> None:
+        self.assertTrue(is_newer_version("9.10.0", "9.9.0"))
+        self.assertTrue(is_newer_version("10.0.0", "9.99.99"))
+        self.assertTrue(is_newer_version("9.7.0", "9.7.0-rc.1"))
+        self.assertTrue(is_newer_version("9.7.0-beta.2", "9.7.0-beta.1"))
+        self.assertFalse(is_newer_version("9.7.0", "9.7.0"))
+        self.assertFalse(is_newer_version("9.6.19", "9.7.0"))
+        sv = SemVer.parse("v9.7.0")
+        self.assertEqual((sv.major, sv.minor, sv.patch), (9, 7, 0))
+
+    def test_trusted_url_policy(self) -> None:
+        self.assertTrue(
+            is_trusted_download_url(
+                "https://github.com/Atom-66/TileSetMapMaker/releases/download/v9.7.0/app.AppImage"
+            )
+        )
+        self.assertTrue(
+            is_trusted_download_url(
+                "https://objects.githubusercontent.com/github-production-release-asset/123"
+            )
+        )
+        self.assertFalse(is_trusted_download_url("http://github.com/Atom-66/TileSetMapMaker"))
+        self.assertFalse(is_trusted_download_url("https://evil.example.com/app.AppImage"))
+        self.assertFalse(is_trusted_download_url("http://127.0.0.1:8080/a", allow_localhost=False))
+        self.assertTrue(is_trusted_download_url("http://127.0.0.1:8080/a", allow_localhost=True))
+
+    def test_artifact_selection_and_prerelease_filtering(self) -> None:
+        payload = [
+            {
+                "tag_name": "v9.8.0-beta.1",
+                "prerelease": True,
+                "draft": False,
+                "published_at": "2026-12-15T10:00:00Z",
+                "body": "Beta notes",
+                "assets": [
+                    {
+                        "name": "TileSetMapMaker-9.8.0-beta.1-Linux-x86_64.AppImage",
+                        "browser_download_url": "https://github.com/Atom-66/TileSetMapMaker/releases/download/v9.8.0-beta.1/TileSetMapMaker-9.8.0-beta.1-Linux-x86_64.AppImage",
+                        "size": 1000,
+                    }
+                ],
+            },
+            {
+                "tag_name": "v9.7.1",
+                "prerelease": False,
+                "draft": False,
+                "published_at": "2026-12-14T10:00:00Z",
+                "body": "## English\n- Feature A\n\n## Polski\n- Funkcja A",
+                "assets": [
+                    {
+                        "name": "TileSetMapMaker-9.7.1-src.tar.gz",
+                        "browser_download_url": "https://github.com/Atom-66/TileSetMapMaker/releases/download/v9.7.1/TileSetMapMaker-9.7.1-src.tar.gz",
+                        "size": 500,
+                    },
+                    {
+                        "name": "TileSetMapMaker-9.7.1-Windows-x86_64.exe",
+                        "browser_download_url": "https://github.com/Atom-66/TileSetMapMaker/releases/download/v9.7.1/TileSetMapMaker-9.7.1-Windows-x86_64.exe",
+                        "size": 2000,
+                    },
+                    {
+                        "name": "TileSetMapMaker-9.7.1-Linux-x86_64.AppImage",
+                        "browser_download_url": "https://github.com/Atom-66/TileSetMapMaker/releases/download/v9.7.1/TileSetMapMaker-9.7.1-Linux-x86_64.AppImage",
+                        "size": 3000,
+                    },
+                ],
+            },
+        ]
+        releases = [parse_github_release(item) for item in payload]
+        releases = [r for r in releases if r is not None]
+
+        stable = select_latest_release(releases, "9.7.0", include_prereleases=False)
+        self.assertIsNotNone(stable)
+        self.assertEqual(stable.version, "9.7.1")
+
+        beta = select_latest_release(releases, "9.7.0", include_prereleases=True)
+        self.assertIsNotNone(beta)
+        self.assertEqual(beta.version, "9.8.0-beta.1")
+
+        lin_art = select_compatible_artifact(stable, os_name="linux", arch="x86_64")
+        win_art = select_compatible_artifact(stable, os_name="windows", arch="x86_64")
+        arm_art = select_compatible_artifact(stable, os_name="linux", arch="arm64")
+        self.assertEqual(lin_art.pkg_type, "appimage")
+        self.assertEqual(win_art.pkg_type, "exe")
+        self.assertIsNone(arm_art)
+
+        self.assertIn("Feature A", extract_localized_release_notes(stable.body_markdown, "en"))
+        self.assertIn("Funkcja A", extract_localized_release_notes(stable.body_markdown, "pl"))
+
+    def test_update_lock_and_disk_space(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            lock1 = UpdateLock(tmp)
+            lock2 = UpdateLock(tmp)
+            self.assertTrue(lock1.acquire())
+            self.assertFalse(lock2.acquire())
+            lock1.release()
+            self.assertTrue(lock2.acquire())
+            lock2.release()
+
+            ok_small, _ = check_disk_space(tmp, 1024)
+            ok_huge, _ = check_disk_space(tmp, 10**18)
+            self.assertTrue(ok_small)
+            self.assertFalse(ok_huge)
+
+    def test_windows_update_script_generation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            script_path = create_windows_update_script(
+                staged_exe=r"C:\Temp\TileSetMapMaker-9.7.1.exe",
+                target_exe=r"C:\Apps\TileSetMapMaker.exe",
+                pid=4242,
+                relaunch=True,
+                script_dir=tmp,
+            )
+            self.assertTrue(os.path.isfile(script_path))
+            with open(script_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            self.assertIn("4242", content)
+            self.assertIn(".bak", content)
+            self.assertIn('copy /Y "%BACKUP%" "%TARGET%"', content)
+            self.assertIn('start ""', content)
+
+
+class TestAutoUpdaterEndToEnd(unittest.TestCase):
+    def setUp(self) -> None:
+        self.app = _ensure_qapp()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg_dir = os.path.join(self.tmp.name, "cfg")
+        self.upd_dir = os.path.join(self.tmp.name, "updates")
+        os.makedirs(self.cfg_dir, exist_ok=True)
+        os.makedirs(self.upd_dir, exist_ok=True)
+        self.config = ConfigManager(config_path=os.path.join(self.cfg_dir, "config.json"))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _build_signed_release_routes(
+        self,
+        *,
+        version: str,
+        payload_bytes: bytes,
+        seed: bytes,
+        tamper_manifest: bool = False,
+        tamper_sha: bool = False,
+        omit_sig: bool = False,
+    ) -> tuple[Dict[str, bytes], str]:
+        asset_name = f"TileSetMapMaker-{version}-Linux-x86_64.AppImage"
+        sha = hashlib.sha256(payload_bytes).hexdigest()
+        if tamper_sha:
+            sha = "0" * 64
+        manifest = {
+            "schema_version": 1,
+            "version": version,
+            "tag": f"v{version}",
+            "artifacts": {
+                asset_name: {"sha256": sha, "size": len(payload_bytes)},
+            },
+        }
+        manifest_bytes = json.dumps(manifest, sort_keys=True).encode("utf-8")
+        sig_hex = ed25519_sign(seed, manifest_bytes).hex().encode("ascii")
+        if tamper_manifest:
+            manifest_bytes = manifest_bytes + b" "
+
+        routes: Dict[str, bytes] = {
+            f"/download/{asset_name}": payload_bytes,
+            "/download/SHA256SUMS.txt": f"{sha}  {asset_name}\n".encode("utf-8"),
+            "/download/update-manifest.json": manifest_bytes,
+        }
+        if not omit_sig:
+            routes["/download/update-manifest.json.sig"] = sig_hex
+        return routes, asset_name
+
+    def test_e2e_check_resume_download_verify_apply_rollback_and_confirm(self) -> None:
+        seed, pub = ed25519_generate_keypair()
+        v1_bin = os.path.join(self.tmp.name, "TileSetMapMaker.AppImage")
+        v1_script = b"#!/bin/sh\necho TileSetMapMaker-9.7.0\n"
+        with open(v1_bin, "wb") as f:
+            f.write(v1_script)
+        os.chmod(v1_bin, 0o755)
+
+        v2_script = b"#!/bin/sh\necho TileSetMapMaker-9.7.1\n" + (b"# padding\n" * 400)
+        routes, asset_name = self._build_signed_release_routes(
+            version="9.7.1", payload_bytes=v2_script, seed=seed
+        )
+
+        # Pre-seed partial download in staging/ to verify HTTP Range resume
+        staging_dir = os.path.join(self.upd_dir, "staging")
+        os.makedirs(staging_dir, exist_ok=True)
+        part_path = os.path.join(staging_dir, f"{asset_name}.part")
+        with open(part_path, "wb") as f:
+            f.write(v2_script[:512])
+
+        with _RangeHTTPServer(routes) as srv:
+            api_payload = [
+                {
+                    "tag_name": "v9.7.1",
+                    "prerelease": False,
+                    "draft": False,
+                    "published_at": "2026-12-14T12:00:00Z",
+                    "body": "## English\n- Auto-update verified\n\n## Polski\n- Automatyczna aktualizacja",
+                    "assets": [
+                        {
+                            "name": asset_name,
+                            "browser_download_url": f"{srv.base_url}/download/{asset_name}",
+                            "size": len(v2_script),
+                        },
+                        {
+                            "name": "SHA256SUMS.txt",
+                            "browser_download_url": f"{srv.base_url}/download/SHA256SUMS.txt",
+                            "size": len(routes["/download/SHA256SUMS.txt"]),
+                        },
+                        {
+                            "name": "update-manifest.json",
+                            "browser_download_url": f"{srv.base_url}/download/update-manifest.json",
+                            "size": len(routes["/download/update-manifest.json"]),
+                        },
+                        {
+                            "name": "update-manifest.json.sig",
+                            "browser_download_url": f"{srv.base_url}/download/update-manifest.json.sig",
+                            "size": len(routes["/download/update-manifest.json.sig"]),
+                        },
+                    ],
+                }
+            ]
+            routes["/api/releases"] = json.dumps(api_payload).encode("utf-8")
+
+            self.config.set_app_setting("update_mode", MODE_NOTIFY_ONLY)
+            mgr = UpdateManager(
+                self.config,
+                api_url=f"{srv.base_url}/api/releases",
+                current_version="9.7.0",
+                public_key_hex=pub.hex(),
+                updates_dir=self.upd_dir,
+                allow_localhost=True,
+            )
+            mgr.distribution = DistributionInfo(
+                kind="appimage",
+                executable_path=v1_bin,
+                writable=True,
+            )
+
+            seen_available = []
+            seen_ready = []
+            seen_errors = []
+            mgr.update_available.connect(lambda rel, art: seen_available.append((rel, art)))
+            mgr.download_ready.connect(lambda p: seen_ready.append(p))
+            mgr.error_occurred.connect(lambda e: seen_errors.append(e))
+
+            mgr.check_for_updates(user_initiated=True)
+            self.assertTrue(_pump_until(lambda: bool(seen_available) or bool(seen_errors)))
+            self.assertEqual(seen_errors, [])
+            self.assertEqual(seen_available[0][0].version, "9.7.1")
+
+            mgr.start_download()
+            self.assertTrue(_pump_until(lambda: bool(seen_ready) or bool(seen_errors)))
+            self.assertEqual(seen_errors, [])
+            self.assertGreaterEqual(srv.range_requests_seen, 1)
+            staged_path = seen_ready[0]
+            self.assertTrue(os.path.isfile(staged_path))
+
+            # Apply atomic Linux AppImage replacement
+            ok, err = mgr.install_now(relaunch=False)
+            self.assertTrue(ok, err)
+            out_v2 = subprocess.check_output([v1_bin], text=True).strip()
+            self.assertEqual(out_v2, "TileSetMapMaker-9.7.1")
+            bak_path = f"{v1_bin}.bak"
+            self.assertTrue(os.path.isfile(bak_path))
+
+            # Verify rollback restores v1
+            rb_ok, rb_err = rollback_update(v1_bin, bak_path)
+            self.assertTrue(rb_ok, rb_err)
+            out_v1 = subprocess.check_output([v1_bin], text=True).strip()
+            self.assertEqual(out_v1, "TileSetMapMaker-9.7.0")
+
+            # Re-apply and verify healthy startup prunes backup
+            staged_copy = os.path.join(self.upd_dir, "reapply.AppImage")
+            with open(staged_copy, "wb") as f:
+                f.write(v2_script)
+            ok2, bak2, err2 = apply_appimage_update(staged_copy, v1_bin)
+            self.assertTrue(ok2, err2)
+            self.assertTrue(os.path.isfile(bak2))
+            from tileset_map_maker.core.updater.installer import save_pending_update
+            save_pending_update(
+                {
+                    "status": "applied",
+                    "target_version": "9.7.1",
+                    "target_path": v1_bin,
+                    "backup_path": bak2,
+                },
+                self.upd_dir,
+            )
+            self.assertEqual(confirm_healthy_startup("9.7.1", self.upd_dir), "9.7.1")
+            self.assertFalse(os.path.exists(bak2))
+
+            mgr.shutdown()
+
+    def test_security_rejections_bad_signature_missing_sig_bad_sha_and_rate_limit(self) -> None:
+        seed, pub = ed25519_generate_keypair()
+        payload = b"fake-binary-content"
+
+        # 1. Tampered manifest signature rejected
+        routes, asset_name = self._build_signed_release_routes(
+            version="9.7.1", payload_bytes=payload, seed=seed, tamper_manifest=True
+        )
+        ok, _manifest, err = verify_signed_manifest(
+            routes["/download/update-manifest.json"],
+            routes["/download/update-manifest.json.sig"],
+            pub.hex(),
+        )
+        self.assertFalse(ok)
+        self.assertIn("signature", err.lower())
+
+        # 2. Missing signature rejected in full download flow
+        routes_nosig, asset_name = self._build_signed_release_routes(
+            version="9.7.1", payload_bytes=payload, seed=seed, omit_sig=True
+        )
+        with _RangeHTTPServer(routes_nosig) as srv:
+            routes_nosig["/api/releases"] = json.dumps(
+                [
+                    {
+                        "tag_name": "v9.7.1",
+                        "prerelease": False,
+                        "draft": False,
+                        "assets": [
+                            {
+                                "name": asset_name,
+                                "browser_download_url": f"{srv.base_url}/download/{asset_name}",
+                                "size": len(payload),
+                            },
+                            {
+                                "name": "update-manifest.json",
+                                "browser_download_url": f"{srv.base_url}/download/update-manifest.json",
+                                "size": len(routes_nosig["/download/update-manifest.json"]),
+                            },
+                        ],
+                    }
+                ]
+            ).encode("utf-8")
+
+            self.config.set_app_setting("update_mode", MODE_NOTIFY_ONLY)
+            mgr = UpdateManager(
+                self.config,
+                api_url=f"{srv.base_url}/api/releases",
+                current_version="9.7.0",
+                public_key_hex=pub.hex(),
+                updates_dir=self.upd_dir,
+                allow_localhost=True,
+            )
+            errors = []
+            mgr.error_occurred.connect(errors.append)
+            mgr.check_for_updates(user_initiated=True)
+            self.assertTrue(_pump_until(lambda: mgr.latest_release is not None))
+            mgr.start_download()
+            self.assertTrue(_pump_until(lambda: bool(errors)))
+            self.assertIsNone(mgr.staged_file_path)
+            mgr.shutdown()
+
+        # 3. GitHub API 403 rate-limit handled gracefully
+        with _RangeHTTPServer({}, status_overrides={"/api/releases": 403}) as srv:
+            mgr_rl = UpdateManager(
+                self.config,
+                api_url=f"{srv.base_url}/api/releases",
+                current_version="9.7.0",
+                public_key_hex=pub.hex(),
+                updates_dir=self.upd_dir,
+                allow_localhost=True,
+            )
+            errors_rl = []
+            mgr_rl.error_occurred.connect(errors_rl.append)
+            mgr_rl.check_for_updates(user_initiated=True)
+            self.assertTrue(_pump_until(lambda: bool(errors_rl)))
+            self.assertEqual(errors_rl[0], tr("updater.err_rate_limit"))
+            mgr_rl.shutdown()
+
+    def test_readonly_target_dir_refuses_without_sudo(self) -> None:
+        ro_dir = os.path.join(self.tmp.name, "readonly_dir")
+        os.makedirs(ro_dir, exist_ok=True)
+        target = os.path.join(ro_dir, "TileSetMapMaker.AppImage")
+        staged = os.path.join(self.upd_dir, "staged.AppImage")
+        with open(target, "wb") as f:
+            f.write(b"v1")
+        with open(staged, "wb") as f:
+            f.write(b"v2")
+        os.chmod(ro_dir, stat.S_IRUSR | stat.S_IXUSR)
+        try:
+            ok, _bak, err = apply_appimage_update(staged, target)
+            # Skip assertion only if running as root (UID 0 bypasses DAC mode bits)
+            if os.geteuid() != 0:
+                self.assertFalse(ok)
+                self.assertTrue(bool(err))
+        finally:
+            os.chmod(ro_dir, 0o755)
+
+    def test_ui_dialogs_bilingual_and_preferences_persistence(self) -> None:
+        loc = get_localization()
+        loc.set_language("en")
+        mgr = UpdateManager(
+            self.config,
+            current_version="9.7.0",
+            updates_dir=self.upd_dir,
+            allow_localhost=True,
+        )
+        dlg = UpdateDialog(mgr)
+        self.assertEqual(dlg.windowTitle(), tr("updater.dialog_title"))
+        loc.set_language("pl")
+        QCoreApplication.processEvents()
+        self.assertEqual(dlg.windowTitle(), tr("updater.dialog_title"))
+        dlg.close()
+
+        prefs = PreferencesDialog(config_manager=self.config)
+        self.assertEqual(prefs.tab_widget.count(), 6)
+        self.assertEqual(prefs.tab_widget.tabText(5), tr("tab.updates"))
+        idx = prefs.combo_update_mode.findData(MODE_AUTO_DOWNLOAD_ASK)
+        self.assertGreaterEqual(idx, 0)
+        prefs.combo_update_mode.setCurrentIndex(idx)
+        prefs.chk_update_prereleases.setChecked(True)
+        prefs._save_and_accept()
+        self.assertEqual(self.config.get_app_setting("update_mode"), MODE_AUTO_DOWNLOAD_ASK)
+        self.assertTrue(self.config.get_app_setting("update_include_prereleases"))
+
+        loc.set_language("en")
+        mgr.shutdown()
+
+    def test_unsaved_project_cancel_aborts_restart_update(self) -> None:
+        from tileset_map_maker.ui.main_window import MainWindow
+
+        win = MainWindow(config_manager=self.config)
+        win.show()
+        QCoreApplication.processEvents()
+        win.project.is_modified = True
+        with patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel
+        ):
+            win._request_restart_and_update()
+            QCoreApplication.processEvents()
+        self.assertFalse(win._pending_restart_update)
+        self.assertTrue(win.isVisible())
+        win.project.is_modified = False
+        win.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

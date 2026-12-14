@@ -54,7 +54,21 @@ On push to `main`, `.github/workflows/build.yml` automatically:
 - **Artifacts only (no release):** Go to **Actions → Build & Auto-Release Desktop Packages → Run workflow** with `publish_release` set to `false`.
 - **Retrying a failed release:** If either platform build failed, no tag or release is created. Push a fix to `main` or run the workflow manually with `publish_release: true`.
 
-## 5. Pre-Release Checklist
+## 5. Cryptographic Signing for Automatic Updates (Ed25519)
+
+The built-in updater verifies every downloaded release against a signed `update-manifest.json` + `update-manifest.json.sig` (Ed25519) and its SHA-256 checksums.
+
+One-time setup by the repository owner:
+
+1. Generate a fresh Ed25519 key pair locally (never commit the private key):
+   ```bash
+   python3 scripts/generate_update_manifest.py --keygen
+   ```
+2. Add the **private seed hex** as a GitHub Actions repository secret named `UPDATE_SIGNING_PRIVATE_KEY` (*Settings → Secrets and variables → Actions*).
+3. Paste the **public key hex** into `UPDATE_PUBLIC_KEY_HEX` in `tileset_map_maker/core/updater/manifest.py` and commit it.
+4. From that point onward, `.github/workflows/build.yml` automatically signs `update-manifest.json` during every release and publishes both `update-manifest.json` and `update-manifest.json.sig`.
+
+## 6. Pre-Release Checklist
 
 - [ ] Updated `APP_VERSION` in `tileset_map_maker/version.py`.
 - [ ] Updated `version` in `pyproject.toml` to the exact same value.

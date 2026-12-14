@@ -325,6 +325,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -349,20 +350,33 @@ jobs:
           sha256sum "$WIN_FILE" "$LIN_FILE" "$SRC_FILE" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+          python ../scripts/generate_update_manifest.py \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --artifacts-dir .
+
+          RELEASE_FILES=(
+            "$WIN_FILE"
+            "$LIN_FILE"
+            "$SRC_FILE"
+            "SHA256SUMS.txt"
+            "update-manifest.json"
+            "LICENSE"
+            "LICENSE.pl.md"
+            "THIRD_PARTY_NOTICES.md"
+            "AUTHORS.md"
+          )
+          if [ -s "update-manifest.json.sig" ]; then
+            RELEASE_FILES+=("update-manifest.json.sig")
+          fi
+
           EXTRA_FLAGS=("--latest")
           if [[ "$VERSION" == *-* ]]; then
             EXTRA_FLAGS=("--prerelease")
           fi
 
           gh release create "$TAG" \
-            "$WIN_FILE" \
-            "$LIN_FILE" \
-            "$SRC_FILE" \
-            "SHA256SUMS.txt" \
-            "LICENSE" \
-            "LICENSE.pl.md" \
-            "THIRD_PARTY_NOTICES.md" \
-            "AUTHORS.md" \
+            "${RELEASE_FILES[@]}" \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${GITHUB_SHA}" \
             --title "TileSet Map Maker ${TAG}" \

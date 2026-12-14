@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Atom-66
+"""Automatic update engine for TileSet Map Maker."""
+
+from .ed25519 import generate_keypair, public_key_from_seed, sign_ed25519, verify_ed25519
+from .installer import (
+    DistributionInfo,
+    UpdateLock,
+    apply_appimage_update,
+    check_disk_space,
+    confirm_healthy_startup,
+    create_windows_update_script,
+    detect_distribution,
+    rollback_update,
+)
+from .manifest import (
+    GITHUB_API_RELEASES_URL,
+    TRUSTED_REPO,
+    UPDATE_PUBLIC_KEY_HEX,
+    UpdateArtifact,
+    UpdateRelease,
+    classify_asset_filename,
+    compute_file_sha256,
+    extract_localized_release_notes,
+    is_trusted_download_url,
+    parse_github_release,
+    parse_sha256sums,
+    select_compatible_artifact,
+    select_latest_release,
+    verify_file_sha256,
+    verify_signed_manifest,
+)
+from .manager import (
+    MODE_AUTO_DOWNLOAD_ASK,
+    MODE_AUTO_NEXT_LAUNCH,
+    MODE_MANUAL,
+    MODE_NOTIFY_ONLY,
+    VALID_UPDATE_MODES,
+    UpdateManager,
+)
+from .semver import SemVer, is_newer_version
+
+__all__ = [
+    "DistributionInfo",
+    "GITHUB_API_RELEASES_URL",
+    "MODE_AUTO_DOWNLOAD_ASK",
+    "MODE_AUTO_NEXT_LAUNCH",
+    "MODE_MANUAL",
+    "MODE_NOTIFY_ONLY",
+    "SemVer",
+    "TRUSTED_REPO",
+    "UPDATE_PUBLIC_KEY_HEX",
+    "UpdateArtifact",
+    "UpdateLock",
+    "UpdateManager",
+    "UpdateRelease",
+    "VALID_UPDATE_MODES",
+    "apply_appimage_update",
+    "check_disk_space",
+    "classify_asset_filename",
+    "compute_file_sha256",
+    "confirm_healthy_startup",
+    "create_windows_update_script",
+    "detect_distribution",
+    "extract_localized_release_notes",
+    "generate_keypair",
+    "is_newer_version",
+    "is_trusted_download_url",
+    "parse_github_release",
+    "parse_sha256sums",
+    "public_key_from_seed",
+    "rollback_update",
+    "select_compatible_artifact",
+    "select_latest_release",
+    "sign_ed25519",
+    "verify_ed25519",
+    "verify_file_sha256",
+    "verify_signed_manifest",
+]

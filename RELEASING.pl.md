@@ -56,7 +56,21 @@ Po pushu do gałęzi `main` workflow `.github/workflows/build.yml` automatycznie
 - **Ponowienie nieudanego wydania:**  
   Jeżeli budowanie jednej z platform zakończyło się błędem, tag ani Release nie zostały utworzone. Po naprawie problemu wypchnij nowy commit na `main` lub uruchom workflow ręcznie z opcją `publish_release: true`.
 
-## 5. Szybka checklista przed zmianą wersji
+## 5. Podpisywanie kryptograficzne dla automatycznych aktualizacji (Ed25519)
+
+Wbudowany system automatycznych aktualizacji weryfikuje każde pobrane wydanie za pomocą podpisanego manifestu `update-manifest.json` + `update-manifest.json.sig` (Ed25519) oraz sum kontrolnych SHA-256.
+
+Jednorazowa konfiguracja po stronie właściciela repozytorium:
+
+1. Wygeneruj lokalnie nową parę kluczy Ed25519 (nigdy nie umieszczaj klucza prywatnego w repozytorium):
+   ```bash
+   python3 scripts/generate_update_manifest.py --keygen
+   ```
+2. Dodaj **prywatny klucz (seed hex)** jako sekret GitHub Actions o nazwie `UPDATE_SIGNING_PRIVATE_KEY` (*Settings → Secrets and variables → Actions*).
+3. Wklej **klucz publiczny (public key hex)** do stałej `UPDATE_PUBLIC_KEY_HEX` w pliku `tileset_map_maker/core/updater/manifest.py` i zatwierdź zmianę.
+4. Od tego momentu `.github/workflows/build.yml` automatycznie podpisuje `update-manifest.json` przy każdym wydaniu i publikuje zarówno `update-manifest.json`, jak i `update-manifest.json.sig`.
+
+## 6. Szybka checklista przed zmianą wersji
 
 - [ ] Zaktualizowano `APP_VERSION` w `tileset_map_maker/version.py`.
 - [ ] Zaktualizowano `version` w `pyproject.toml` na dokładnie tę samą wartość.

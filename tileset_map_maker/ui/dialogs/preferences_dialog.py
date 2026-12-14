@@ -36,6 +36,13 @@ from PyQt6.QtWidgets import (
 from ...core.config_manager import ConfigManager
 from ...core.shortcuts import DEFAULT_SHORTCUTS
 from ...core.localization import get_localization, tr
+from ...core.updater import (
+    MODE_AUTO_DOWNLOAD_ASK,
+    MODE_AUTO_NEXT_LAUNCH,
+    MODE_MANUAL,
+    MODE_NOTIFY_ONLY,
+)
+from ...version import APP_VERSION
 from ..widgets.switch_toggle import SwitchToggle
 from ..icons import IconFactory
 from ..styles import apply_application_theme
@@ -117,6 +124,7 @@ class PreferencesDialog(QDialog):
         self.resize(680, default_h)
         self.settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
         self.config_manager = config_manager or getattr(parent, "config_manager", None) or ConfigManager()
+        self.update_manager = getattr(parent, "update_manager", None)
         self.theme_manager = get_theme_manager()
         self._initial_appearance_state = self.theme_manager.snapshot_state()
         self._init_ui()
@@ -130,6 +138,7 @@ class PreferencesDialog(QDialog):
         self.tab_widget.setTabText(2, tr("tab.tools"))
         self.tab_widget.setTabText(3, tr("tab.import"))
         self.tab_widget.setTabText(4, tr("tab.shortcuts"))
+        self.tab_widget.setTabText(5, tr("tab.updates"))
         self.combo_language.blockSignals(True)
         self.combo_language.setItemText(0, tr("language.english"))
         self.combo_language.setItemText(1, tr("language.polish"))
@@ -154,6 +163,7 @@ class PreferencesDialog(QDialog):
         self.tab_widget.setTabText(2, tr("tab.tools"))
         self.tab_widget.setTabText(3, tr("tab.import"))
         self.tab_widget.setTabText(4, tr("tab.shortcuts"))
+        self.tab_widget.setTabText(5, tr("tab.updates"))
         self.chk_show_grid.setText(tr("settings.show_grid"))
         self.chk_show_hud.setText(tr("settings.show_hud"))
         self.chk_checkerboard.setText(tr("settings.checkerboard"))
@@ -176,6 +186,7 @@ class PreferencesDialog(QDialog):
         self.combo_autosave.setItemText(2, tr("autosave.five"))
         self.combo_autosave.setItemText(3, tr("autosave.ten"))
         self.combo_autosave.setItemText(4, tr("autosave.off"))
+        self._retranslate_updates_tab()
 
     def _init_ui(self) -> None:
         main_layout = QVBoxLayout(self)
@@ -520,6 +531,9 @@ class PreferencesDialog(QDialog):
             self.tab_shortcuts, IconFactory.get_icon("shortcuts", 16), tr("tab.shortcuts")
         )
 
+        # Tab 6: Automatic Updates
+        self._build_updates_tab()
+
         main_layout.addWidget(self.tab_widget)
 
         # Bottom Action Buttons
@@ -644,6 +658,15 @@ class PreferencesDialog(QDialog):
         self.spin_imp_spacing_y.setValue(imp_cfg.get("default_spacing_y", 0))
         self.chk_imp_skip_single.setChecked(imp_cfg.get("skip_dialog_on_single", False))
 
+        # Load Update Settings
+        upd_mode = str(self.config_manager.get_app_setting("update_mode", MODE_AUTO_NEXT_LAUNCH))
+        mode_idx = self.combo_update_mode.findData(upd_mode)
+        self.combo_update_mode.setCurrentIndex(mode_idx if mode_idx >= 0 else 0)
+        self.chk_update_prereleases.setChecked(
+            bool(self.config_manager.get_app_setting("update_include_prereleases", False))
+        )
+        self._refresh_updates_tab_status()
+
     def _save_and_accept(self) -> None:
         # Detect shortcut duplicates
         used_shortcuts: Dict[str, str] = {}
@@ -722,6 +745,15 @@ class PreferencesDialog(QDialog):
             spacing_y=self.spin_imp_spacing_y.value(),
             skip_dialog_on_single=self.chk_imp_skip_single.isChecked(),
         )
+
+        # Save Update Settings
+        upd_mode = self.combo_update_mode.currentData() or MODE_AUTO_NEXT_LAUNCH
+        upd_pre = self.chk_update_prereleases.isChecked()
+        self.config_manager.set_app_setting("update_mode", upd_mode)
+        self.config_manager.set_app_setting("update_include_prereleases", upd_pre)
+        if self.update_manager is not None:
+            self.update_manager.set_update_mode(upd_mode)
+            self.update_manager.set_include_prereleases(upd_pre)
 
         self.accept()
 
@@ -946,3 +978,162 @@ class PreferencesDialog(QDialog):
         self.combo_theme.setCurrentIndex(0)
         self.combo_theme.blockSignals(False)
         self._refresh_theme_gallery()
+
+    # ------------------------------------------------------------------
+    # Automatic Updates Tab
+    # ------------------------------------------------------------------
+    def _build_updates_tab(self) -> None:
+        self.tab_updates = QWidget()
+        u_layout = QVBoxLayout(self.tab_updates)
+        u_layout.setContentsMargins(12, 12, 12, 12)
+        u_layout.setSpacing(10)
+
+        self.grp_update_prefs = QGroupBox(tr("updater.settings.section_behavior"))
+        pref_form = QFormLayout(self.grp_update_prefs)
+        pref_form.setSpacing(8)
+
+        self.combo_update_mode = QComboBox()
+        self.combo_update_mode.addItem(
+            tr("updater.mode.auto_install_next_launch"), MODE_AUTO_NEXT_LAUNCH
+        )
+        self.combo_update_mode.addItem(
+            tr("updater.mode.auto_download_ask"), MODE_AUTO_DOWNLOAD_ASK
+        )
+        self.combo_update_mode.addItem(
+            tr("updater.mode.notify_only"), MODE_NOTIFY_ONLY
+        )
+        self.combo_update_mode.addItem(
+            tr("updater.mode.manual"), MODE_MANUAL
+        )
+        self.lbl_update_mode = QLabel(tr("updater.settings.mode_label"))
+        pref_form.addRow(self.lbl_update_mode, self.combo_update_mode)
+
+        self.chk_update_prereleases = SwitchToggle(
+            tr("updater.settings.include_prereleases"), checked=False
+        )
+        pref_form.addRow(self.chk_update_prereleases)
+        u_layout.addWidget(self.grp_update_prefs)
+
+        self.grp_update_status = QGroupBox(tr("updater.settings.section_status"))
+        stat_form = QFormLayout(self.grp_update_status)
+        stat_form.setSpacing(6)
+
+        self.lbl_upd_current_val = QLabel(APP_VERSION)
+        self.lbl_upd_latest_val = QLabel("—")
+        self.lbl_upd_last_check_val = QLabel(tr("updater.settings.never_checked"))
+        self.lbl_upd_state_val = QLabel("")
+        self.lbl_upd_state_val.setWordWrap(True)
+
+        self.lbl_upd_current_hdr = QLabel(tr("updater.current_version"))
+        self.lbl_upd_latest_hdr = QLabel(tr("updater.settings.latest_version"))
+        self.lbl_upd_last_check_hdr = QLabel(tr("updater.settings.last_checked"))
+        stat_form.addRow(self.lbl_upd_current_hdr, self.lbl_upd_current_val)
+        stat_form.addRow(self.lbl_upd_latest_hdr, self.lbl_upd_latest_val)
+        stat_form.addRow(self.lbl_upd_last_check_hdr, self.lbl_upd_last_check_val)
+        stat_form.addRow(self.lbl_upd_state_val)
+        u_layout.addWidget(self.grp_update_status)
+
+        act_row = QHBoxLayout()
+        act_row.setSpacing(8)
+        self.btn_upd_check_now = QPushButton(tr("updater.btn_check_now"))
+        self.btn_upd_check_now.setIcon(IconFactory.get_icon("refresh", 14))
+        self.btn_upd_check_now.clicked.connect(self._on_updates_check_now)
+        act_row.addWidget(self.btn_upd_check_now)
+
+        self.btn_upd_open_dialog = QPushButton(tr("updater.settings.open_details"))
+        self.btn_upd_open_dialog.clicked.connect(self._on_updates_open_dialog)
+        act_row.addWidget(self.btn_upd_open_dialog)
+
+        self.btn_upd_cancel_dl = QPushButton(tr("updater.btn_cancel_download"))
+        self.btn_upd_cancel_dl.setVisible(False)
+        self.btn_upd_cancel_dl.clicked.connect(self._on_updates_cancel_download)
+        act_row.addWidget(self.btn_upd_cancel_dl)
+        act_row.addStretch(1)
+        u_layout.addLayout(act_row)
+
+        u_layout.addStretch(1)
+        self.tab_widget.addTab(
+            self.tab_updates, IconFactory.get_icon("refresh", 16), tr("tab.updates")
+        )
+
+        if self.update_manager is not None:
+            self.update_manager.state_changed.connect(lambda *_: self._refresh_updates_tab_status())
+            self.update_manager.error_occurred.connect(self._on_updates_error_status)
+
+    def _retranslate_updates_tab(self) -> None:
+        if not hasattr(self, "tab_updates"):
+            return
+        self.grp_update_prefs.setTitle(tr("updater.settings.section_behavior"))
+        self.lbl_update_mode.setText(tr("updater.settings.mode_label"))
+        self.combo_update_mode.setItemText(0, tr("updater.mode.auto_install_next_launch"))
+        self.combo_update_mode.setItemText(1, tr("updater.mode.auto_download_ask"))
+        self.combo_update_mode.setItemText(2, tr("updater.mode.notify_only"))
+        self.combo_update_mode.setItemText(3, tr("updater.mode.manual"))
+        self.chk_update_prereleases.setText(tr("updater.settings.include_prereleases"))
+        self.grp_update_status.setTitle(tr("updater.settings.section_status"))
+        self.lbl_upd_current_hdr.setText(tr("updater.current_version"))
+        self.lbl_upd_latest_hdr.setText(tr("updater.settings.latest_version"))
+        self.lbl_upd_last_check_hdr.setText(tr("updater.settings.last_checked"))
+        self.btn_upd_check_now.setText(tr("updater.btn_check_now"))
+        self.btn_upd_open_dialog.setText(tr("updater.settings.open_details"))
+        self.btn_upd_cancel_dl.setText(tr("updater.btn_cancel_download"))
+        self._refresh_updates_tab_status()
+
+    def _refresh_updates_tab_status(self) -> None:
+        if not hasattr(self, "lbl_upd_latest_val"):
+            return
+        latest = str(self.config_manager.get_app_setting("update_latest_version", "") or "").strip()
+        last_check = str(self.config_manager.get_app_setting("update_last_check", "") or "").strip()
+        self.lbl_upd_latest_val.setText(latest or "—")
+        if last_check:
+            self.lbl_upd_last_check_val.setText(last_check)
+        else:
+            self.lbl_upd_last_check_val.setText(tr("updater.settings.never_checked"))
+
+        mgr = self.update_manager
+        if mgr is None:
+            self.btn_upd_check_now.setEnabled(False)
+            self.btn_upd_open_dialog.setEnabled(False)
+            self.btn_upd_cancel_dl.setVisible(False)
+            return
+
+        is_checking = mgr.state == "checking"
+        is_downloading = mgr.state == "downloading"
+        self.btn_upd_check_now.setEnabled(not is_checking and not is_downloading)
+        self.btn_upd_cancel_dl.setVisible(is_downloading)
+        if is_checking:
+            self.lbl_upd_state_val.setText(tr("updater.status_checking"))
+        elif is_downloading:
+            self.lbl_upd_state_val.setText(tr("updater.status_downloading_short"))
+        elif mgr.staged_file_path and mgr.latest_release is not None:
+            self.lbl_upd_state_val.setText(
+                tr("updater.status_ready_install", version=mgr.latest_release.version)
+            )
+        elif mgr.latest_release is not None:
+            self.lbl_upd_state_val.setText(
+                tr("updater.status_update_available", version=mgr.latest_release.version)
+            )
+        else:
+            self.lbl_upd_state_val.setText("")
+
+    def _on_updates_error_status(self, message: str) -> None:
+        self._refresh_updates_tab_status()
+        if hasattr(self, "lbl_upd_state_val"):
+            self.lbl_upd_state_val.setText(message)
+
+    def _on_updates_check_now(self) -> None:
+        if self.update_manager is None:
+            return
+        self.update_manager.set_include_prereleases(self.chk_update_prereleases.isChecked())
+        self.update_manager.check_for_updates(user_initiated=True)
+        self._refresh_updates_tab_status()
+
+    def _on_updates_open_dialog(self) -> None:
+        parent = self.parent()
+        if parent is not None and hasattr(parent, "open_update_dialog"):
+            parent.open_update_dialog(check_now=False)
+
+    def _on_updates_cancel_download(self) -> None:
+        if self.update_manager is not None:
+            self.update_manager.cancel_download()
+            self._refresh_updates_tab_status()

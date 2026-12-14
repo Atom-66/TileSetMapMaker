@@ -6,6 +6,7 @@ from .shortcuts_dialog import ShortcutsDialog
 from .tileset_import_dialog import TilesetImportDialog
 from .preferences_dialog import PreferencesDialog
 from .terrain_generator_dialog import TerrainGeneratorDialog
+from .update_dialog import UpdateDialog
 
 __all__ = [
     "MapSettingsDialog",
@@ -14,4 +15,5 @@ __all__ = [
     "TilesetImportDialog",
     "PreferencesDialog",
     "TerrainGeneratorDialog",
+    "UpdateDialog",
 ]

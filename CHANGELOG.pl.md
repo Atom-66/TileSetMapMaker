@@ -4,6 +4,23 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.7.0] - 2026-12-14
+
+### Dodano — Automatyczne aktualizacje przez GitHub Releases
+- **Silnik automatycznych aktualizacji (`tileset_map_maker/core/updater/`):**
+  - Asynchroniczne sprawdzanie wydań przez GitHub Releases API przy uruchomieniu, cyklicznie (co 6 godzin) oraz ręcznie, z porównywaniem wersji zgodnym z Semantic Versioning 2.0.0, domyślnie tylko stabilne wydania z opcjonalnym włączeniem wersji testowych (pre-release).
+  - Automatyczny dobór pakietu pod system operacyjny i architekturę (`Windows-x86_64.exe`, `Linux-x86_64.AppImage`; pomijanie archiwów źródłowych) z białą listą zaufanych hostów HTTPS, weryfikacją certyfikatów TLS, obsługą trybu offline/timeoutów/limitów API, kontrolą wolnego miejsca na dysku i blokadą PID zapobiegającą równoległym aktualizacjom.
+  - Wbudowana bez zewnętrznych zależności kryptograficzna weryfikacja podpisów **Ed25519** (RFC 8032) dla manifestu `update-manifest.json` + `update-manifest.json.sig` oraz weryfikacja sum kontrolnych **SHA-256** przed każdą instalacją.
+  - Strumieniowe pobieranie w tle z obsługą wznawiania HTTP `Range`, obliczaniem prędkości i ETA, anulowaniem oraz ponawianiem.
+  - Bezpieczna instalacja i rollback zależnie od platformy: na Linuksie atomowa podmiana AppImage (`os.replace`, `chmod 0o755`, jedna kopia `.bak`, komunikat dla katalogów tylko do odczytu bez `sudo`), na Windowsie skrypt pomocniczy `.cmd` czekający na zakończenie PID procesu z kopią `.bak`, rollbackiem i ponownym uruchomieniem, oraz potwierdzanie poprawnego startu czyszczące starą kopię `.bak`.
+- **Interfejs i ochrona niezapisanych projektów (`UpdateDialog`, `PreferencesDialog`, `MainWindow`):**
+  - Dodano zakładkę **Edycja → Preferencje → Aktualizacje** z 4 trybami pracy (*Pobieraj automatycznie i instaluj przy następnym uruchomieniu* [domyślny], *Pobieraj automatycznie i pytaj*, *Tylko powiadamiaj*, *Wyłącznie ręczne*), przełącznikiem wersji pre-release, statusem wersji/ostatniego sprawdzenia oraz ręcznymi akcjami.
+  - Dodano pozycję **Pomoc → Sprawdź aktualizacje...**, nienachalny wskaźnik aktualizacji na pasku stanu oraz dwujęzyczne okno **UpdateDialog** ze zlokalizowaną listą zmian (EN/PL), paskiem postępu, prędkością/ETA i przyciskami akcji.
+  - Natychmiastowe *Uruchom ponownie i zaktualizuj* przechodzi przez `MainWindow.close()`, dzięki czemu chroni niezapisane zmiany w projekcie (anulowanie zamknięcia przerywa restart i aktualizację).
+- **Pipeline wydawniczy i weryfikacja:**
+  - Dodano narzędzie `scripts/generate_update_manifest.py` (`--keygen` oraz generowanie i podpisywanie manifestu w CI) i zintegrowano publikację `update-manifest.json` (+ `.sig`) z `.github/workflows/build.yml`.
+  - Dodano kompleksowe testy jednostkowe i end-to-end z lokalnym serwerem HTTP w `tests/test_auto_updater.py` (wektor RFC 8032 Ed25519, SemVer, wznawianie Range, odrzucanie niepoprawnych podpisów/sum, rate-limit, katalog tylko do odczytu, atomowa aktualizacja/rollback/potwierdzenie AppImage, generowanie skryptu Windows, dwujęzyczne okna dialogowe i ochrona niezapisanego projektu).
+
 ## [9.6.19] - 2026-12-14
 
 ### Naprawiono — Poziome ucięcia brzegów na górnych zakończeniach i zakrętach w Paths 3×3

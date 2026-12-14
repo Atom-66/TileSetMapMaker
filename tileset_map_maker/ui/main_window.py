@@ -35,6 +35,7 @@ from ..core.autosave_manager import AutosaveManager
 from ..core.autotile_engine import AutoTileEngine
 from ..core.set_manager import SetManager
 from ..core.stamp_manager import StampManager
+from ..core.updater import UpdateManager
 from ..core.app_services import DiagnosticService, InterfaceProfileService
 from ..core.shortcuts import ShortcutManager
 from ..models.terrain import TerrainGenerator
@@ -58,7 +59,7 @@ from .widgets.context_tool_bar import ContextToolBar
 from .widgets.switch_toggle import SwitchToggle
 from .toolbar_manager import ToolbarManager, CustomizableToolBar, ToolbarEditModeBanner
 from .minimap_widget import MinimapWidget
-from .dialogs import MapSettingsDialog, ExportDialog, ShortcutsDialog, PreferencesDialog
+from .dialogs import MapSettingsDialog, ExportDialog, ShortcutsDialog, PreferencesDialog, UpdateDialog
 from .dock_manager import DockManager
 from .drag_safety import DragSafetyManager
 from .dialogs.path_generator_dialog import PathGeneratorDialog
@@ -455,6 +456,26 @@ class MainWindow(QMainWindow):
         # Live ThemeManager repaint hook
         self._theme_manager = get_theme_manager()
         self._theme_manager.theme_changed.connect(self._on_theme_changed)
+
+        # Automatic Updater (non-blocking, async GitHub Releases)
+        self._pending_restart_update: bool = False
+        self._update_dialog: Optional[UpdateDialog] = None
+        self.update_manager = UpdateManager(self.config_manager, parent=self)
+        self.btn_update_badge = QToolButton(self.status_bar)
+        self.btn_update_badge.setIcon(IconFactory.get_icon("refresh", 14))
+        self.btn_update_badge.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.btn_update_badge.setVisible(False)
+        self.btn_update_badge.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_update_badge.clicked.connect(lambda: self.open_update_dialog(check_now=False))
+        self.status_bar.addPermanentWidget(self.btn_update_badge)
+        self.update_manager.update_available.connect(self._on_update_available)
+        self.update_manager.download_ready.connect(self._on_update_download_ready)
+        if (
+            os.environ.get("TMM_DISABLE_UPDATE_CHECK") != "1"
+            and "--smoke-test" not in sys.argv
+            and "unittest" not in sys.modules
+        ):
+            self.update_manager.start_background_schedule()
 
     def _on_brush_options_changed(self) -> None:
         self.canvas.update()
@@ -1250,6 +1271,11 @@ class MainWindow(QMainWindow):
         menu_help.addAction(self.act_onboarding)
         menu_help.addAction(self.act_diagnostics)
         menu_help.addSeparator()
+        self.act_check_updates = QAction(
+            IconFactory.get_icon("refresh", 16), tr("action.check_updates"), self
+        )
+        self.act_check_updates.triggered.connect(lambda: self.open_update_dialog(check_now=True))
+        menu_help.addAction(self.act_check_updates)
         self.act_about = QAction(IconFactory.get_icon("about", 16), tr("action.about"), self)
         self.act_about.triggered.connect(self._show_about_dialog)
         menu_help.addAction(self.act_about)
@@ -1680,6 +1706,13 @@ class MainWindow(QMainWindow):
         if hasattr(self, "context_tool_bar") and hasattr(self, "brush_options"):
             self._refresh_context_tool_bar(self.brush_options.active_tool_name)
 
+        if hasattr(self, "act_check_updates"):
+            self.act_check_updates.setText(tr("action.check_updates"))
+        if hasattr(self, "btn_update_badge") and self.btn_update_badge.isVisible():
+            rel = self.update_manager.latest_release
+            if rel is not None:
+                key = "updater.badge_ready" if self.update_manager.staged_file_path else "updater.badge_available"
+                self.btn_update_badge.setText(tr(key, version=rel.version))
         if hasattr(self, "_collapsed_dock_buttons"):
             self._sync_quick_collapse_bar()
         self._update_status_bar()
@@ -3376,6 +3409,13 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "toolbar"):
             self.toolbar._sync_container()
+        if hasattr(self, "act_check_updates"):
+            self.act_check_updates.setText(tr("action.check_updates"))
+        if hasattr(self, "btn_update_badge") and self.btn_update_badge.isVisible():
+            rel = self.update_manager.latest_release
+            if rel is not None:
+                key = "updater.badge_ready" if self.update_manager.staged_file_path else "updater.badge_available"
+                self.btn_update_badge.setText(tr(key, version=rel.version))
         if hasattr(self, "_collapsed_dock_buttons"):
             self._update_quick_restore_style()
         self._polish_dock_tab_bars()
@@ -3392,11 +3432,13 @@ class MainWindow(QMainWindow):
                 QMessageBox.StandardButton.Save,
             )
             if answer == QMessageBox.StandardButton.Cancel:
+                self._pending_restart_update = False
                 event.ignore()
                 return
             if answer == QMessageBox.StandardButton.Save:
                 self.save_project()
                 if self.project.is_modified:
+                    self._pending_restart_update = False
                     event.ignore()
                     return
         self.drag_safety.cancel_all("window closing")
@@ -3433,4 +3475,47 @@ class MainWindow(QMainWindow):
             splitter_b64 = self.tileset_palette.splitter.saveState().toBase64().data().decode("ascii")
         self.config_manager.save_window_state(geom_b64, state_b64, splitter_b64)
 
+        if hasattr(self, "update_manager") and self.update_manager is not None:
+            if self._pending_restart_update:
+                self._pending_restart_update = False
+                self.update_manager.install_now(relaunch=True)
+            else:
+                self.update_manager.apply_staged_on_exit_if_scheduled()
+            self.update_manager.shutdown()
+
         super().closeEvent(event)
+
+    # ------------------------------------------------------------------
+    # Automatic Updates UI Integration
+    # ------------------------------------------------------------------
+    def _on_update_available(self, release, _artifact) -> None:
+        self.btn_update_badge.setText(tr("updater.badge_available", version=release.version))
+        self.btn_update_badge.setToolTip(tr("updater.status_update_available", version=release.version))
+        self.btn_update_badge.setVisible(True)
+
+    def _on_update_download_ready(self, _staged_path: str) -> None:
+        rel = self.update_manager.latest_release
+        ver = rel.version if rel is not None else self.update_manager.get_latest_known_version()
+        self.btn_update_badge.setText(tr("updater.badge_ready", version=ver))
+        self.btn_update_badge.setToolTip(tr("updater.status_ready_install", version=ver))
+        self.btn_update_badge.setVisible(True)
+
+    def open_update_dialog(self, check_now: bool = False) -> None:
+        if self._update_dialog is None:
+            self._update_dialog = UpdateDialog(
+                self.update_manager,
+                on_restart_requested=self._request_restart_and_update,
+                parent=self,
+            )
+        else:
+            self._update_dialog.refresh_from_manager()
+        if check_now and self.update_manager.state not in ("checking", "downloading"):
+            self.update_manager.check_for_updates(user_initiated=True)
+        self._update_dialog.show()
+        self._update_dialog.raise_()
+        self._update_dialog.activateWindow()
+
+    def _request_restart_and_update(self) -> None:
+        """Closes MainWindow safely (respecting unsaved project prompt) before applying update."""
+        self._pending_restart_update = True
+        self.close()

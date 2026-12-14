@@ -60,6 +60,10 @@ def get_default_config() -> Dict[str, Any]:
             "snap_default": False,
             "autosave_interval": 3,
             "last_project_path": "",
+            "update_mode": "auto_install_next_launch",
+            "update_include_prereleases": False,
+            "update_last_check": "",
+            "update_latest_version": "",
         },
         "tileset_library": {
             "assets": [],
@@ -177,6 +181,12 @@ class ConfigManager:
             self.config_data["app_settings"] = {}
         self.config_data["app_settings"].update(updates)
         self.save()
+
+    def get_app_setting(self, key: str, default: Any = None) -> Any:
+        return self.get_app_settings().get(key, default)
+
+    def set_app_setting(self, key: str, value: Any) -> None:
+        self.update_app_settings({key: value})
 
     def get_last_project_path(self) -> str:
         path = self.get_app_settings().get("last_project_path", "")

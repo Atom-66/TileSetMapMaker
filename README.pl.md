@@ -28,6 +28,7 @@ Gotowe, samodzielne paczki (bez konieczności instalowania Pythona) są publikow
   ./TileSetMapMaker-<wersja>-Linux-x86_64.AppImage
   ```
 - **Weryfikacja integralności:** Porównaj sumy kontrolne z plikiem `SHA256SUMS.txt` dołączanym do każdego wydania.
+- **Automatyczne aktualizacje:** Wbudowany system aktualizacji z GitHub Releases z weryfikacją podpisu Ed25519 i sum kontrolnych SHA-256, pobieraniem w tle ze wznawianiem, atomową podmianą Linux AppImage i Windows EXE z rollbackiem oraz konfiguracją trybów w **Edycja → Preferencje → Aktualizacje** (lub **Pomoc → Sprawdź aktualizacje...**).
 
 Każda paczka zawiera pełne tłumaczenie **English** i **Polski** — język można przełączyć w dowolnym momencie w **Edycja → Preferencje → Wygląd**.
 

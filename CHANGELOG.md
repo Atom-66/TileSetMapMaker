@@ -4,6 +4,23 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.7.0] - 2026-12-14
+
+### Added — Automatic Updates via GitHub Releases
+- **Core Updater Engine (`tileset_map_maker/core/updater/`):**
+  - Asynchronous GitHub Releases API checks on startup, periodically (every 6 hours), and on demand, using Semantic Versioning 2.0.0 comparison with stable-only default and opt-in pre-release support.
+  - Automatic OS/architecture/distribution selection (`Windows-x86_64.exe`, `Linux-x86_64.AppImage`; never installs source archives) with trusted HTTPS host allowlisting, TLS certificate validation, offline/timeout/rate-limit handling, disk-space pre-checks, and PID lockfile concurrency protection.
+  - Zero-dependency RFC 8032 **Ed25519** signature verification of `update-manifest.json` + `update-manifest.json.sig` combined with **SHA-256** integrity verification before any installation can proceed.
+  - Streaming background downloader with HTTP `Range` resume, live speed/ETA reporting, cancel, and retry.
+  - Platform-aware atomic installation & rollback: Linux AppImage atomic replacement (`os.replace`, `chmod 0o755`, single rolling `.bak`, read-only directory protection without `sudo`), Windows EXE `.cmd` updater helper waiting for PID exit with `.bak` rollback and relaunch, plus healthy-startup confirmation pruning old backups.
+- **UI & Unsaved-Project Protection (`UpdateDialog`, `PreferencesDialog`, `MainWindow`):**
+  - Added **Edit → Preferences → Updates** tab with 4 configurable modes (*Download & install on next launch* [default], *Download & ask*, *Notify only*, *Manual*), pre-release opt-in, version/last-check status, and manual controls.
+  - Added **Help → Check for Updates...**, a non-intrusive status bar update badge, and the bilingual **UpdateDialog** with localized EN/PL release notes, progress bar, speed/ETA, and action buttons.
+  - Immediate *Restart & Update* routes through `MainWindow.close()`, ensuring unsaved-project save prompts are respected and cancelling close aborts the restart/update.
+- **Release Pipeline & Verification:**
+  - Added `scripts/generate_update_manifest.py` (`--keygen` & CI manifest/signature generator) and integrated signed manifest publishing into `.github/workflows/build.yml`.
+  - Added comprehensive unit and local-HTTP-server end-to-end tests in `tests/test_auto_updater.py` covering RFC 8032 Ed25519, SemVer, Range resume, signature/checksum rejections, rate limiting, read-only dirs, atomic Linux AppImage update/rollback/confirmation, Windows script generation, bilingual dialogs, and unsaved-project cancellation.
+
 ## [9.6.19] - 2026-12-14
 
 ### Fixed — Horizontal Cliff Cuts on Top End-Caps & Bends in 3×3 Paths
