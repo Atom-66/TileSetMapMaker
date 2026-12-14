@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.4] - 2026-12-14
+
+### Wydajność — Płynność głównego obszaru edycji (Map Canvas) i eliminacja thrashingu ChunkCache
+- **Złożony bufor widoku (`MapCanvas._viewport_cache`):**
+  - Oddzielono statyczną zawartość mapy i siatki od elementów interaktywnych (podgląd pędzla, gumki, stempla, zaznaczenie, HUD) za pomocą bufora `QPixmap` z obsługą DPI — skrócono czas klatki podczas poruszania kursorem na mapie 256×256 (5L) z `3,06–232,68 ms` do **`0,22 ms` (>4000 FPS, brak opóźnień na monitorach 144/165 Hz)**.
+- **Ochrona przed thrashingiem `ChunkCache` (`RenderEngine`):**
+  - Zwiększono limit `ChunkCache` z `96 MB` do `256 MB` i dodano wielowarstwową ochronę przed wywłaszczaniem chunków w obrębie jednej klatki — wyeliminowano spadki do 4–11 FPS podczas przesuwania i zoomowania 5-warstwowych map `32×32` i `48×48` (`89,80 ms → 4,92 ms`, **203 FPS** przy pan `0.5×`; `4,43 ms`, **226 FPS** dla tilesetów `48×48`).
+- **Kafelkowany pędzel szachownicy i wsadowa siatka (`RenderEngine`):**
+  - Zastąpiono zagnieżdżoną pętlę Pythona w `draw_checkerboard` (7200–28 800 wywołań `drawRect` przy oddaleniu) jednym wywołaniem `fillRect` z kafelkowanym `QBrush(QPixmap)`, zgrupowano linie siatki w pojedyncze `painter.drawLines()` z pomijaniem gęstej siatki poniżej `4 px/kafelek` oraz ograniczono emisję sygnału `cursor_moved` do zmian kafelka.
+
 ## [9.6.3] - 2026-12-14
 
 ### Naprawiono

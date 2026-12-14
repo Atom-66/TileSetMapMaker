@@ -8,6 +8,7 @@ from PyQt6.QtGui import (
     QColor,
     QPen,
     QBrush,
+    QPixmap,
     QWheelEvent,
     QMouseEvent,
     QKeyEvent,
@@ -95,6 +96,9 @@ class MapCanvas(QWidget):
         self.cursor_tile_row: int = 0
         self.cursor_px_x: float = 0.0
         self.cursor_px_y: float = 0.0
+        self._last_emitted_cursor: Tuple[int, int] = (-999999, -999999)
+        self._viewport_cache: Optional[QPixmap] = None
+        self._viewport_cache_key: Optional[Tuple] = None
 
         self.quick_menu = QuickActionMenu(self)
         self.quick_menu.tool_selected.connect(self.quick_tool_requested.emit)
@@ -268,16 +272,57 @@ class MapCanvas(QWidget):
         ts = self.project.tile_size
         return int(world.x() // ts), int(world.y() // ts)
 
+    def _build_viewport_cache_key(
+        self,
+        theme_index: int,
+        grid_color: QColor,
+        dpr: float,
+    ) -> Tuple:
+        proj = self.project
+        layers_sig = tuple(
+            (
+                layer.id,
+                proj.get_effective_visible(layer),
+                proj.get_effective_opacity(layer),
+                layer.offset_x,
+                layer.offset_y,
+                layer.blend_mode,
+                layer.revision,
+                len(layer.objects),
+                len(layer.collisions),
+            )
+            for layer in proj.layers
+            if not layer.is_group
+        )
+        return (
+            self.width(),
+            self.height(),
+            round(dpr, 3),
+            round(self.pan_offset.x(), 2),
+            round(self.pan_offset.y(), 2),
+            round(self.zoom, 6),
+            theme_index,
+            self.show_grid,
+            grid_color.rgba() if self.show_grid else 0,
+            proj.active_map_id,
+            proj.map_width,
+            proj.map_height,
+            proj.tile_size,
+            proj.background_color,
+            proj.is_bg_transparent,
+            proj.isolated_layer_id,
+            getattr(self.asset_manager, "cache_generation", 0),
+            self.render_engine._chunk_generation,
+            layers_sig,
+        )
+
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         app = QApplication.instance()
         theme_index = int(app.property("theme_index") or 0) if app else 0
         theme_colors = get_canvas_theme_colors(theme_index)
-        painter.fillRect(self.rect(), QColor(theme_colors["background"]))
-
-        painter.save()
-        painter.translate(self.pan_offset)
-        painter.scale(self.zoom, self.zoom)
+        bg_qcolor = QColor(theme_colors["background"])
+        grid_qcolor = self._theme_grid_color(theme_colors["grid"])
 
         previews = []
         effective_tool = self.eraser_tool if self.is_right_erasing else self.active_tool
@@ -288,31 +333,97 @@ class MapCanvas(QWidget):
             previews = effective_tool.get_preview_items(self.tool_context)
 
         sel_rect = selection_tool.selection_rect if selection_tool else getattr(effective_tool, "selection_rect", None)
+        sel_region = (
+            self.tool_context.clipboard_region.translated(self.tool_context.cursor_col, self.tool_context.cursor_row)
+            if selection_tool and selection_tool.pasting
+            else selection_tool._region().translated(*selection_tool.move_preview)
+            if selection_tool and selection_tool.moving_selection
+            else selection_tool._region() if selection_tool else None
+        )
+        sel_cells = (
+            list(self.tool_context.selected_cells)
+            if self.tool_context.selected_cells and not (sel_region and not sel_region.isEmpty())
+            else None
+        )
 
-        options = RenderOptions(
-            show_grid=self.show_grid,
-            grid_color=self._theme_grid_color(theme_colors["grid"]),
+        overlay_options = RenderOptions(
+            show_grid=False,
             show_selection=True,
             selection_rect=sel_rect,
-            selection_cells=list(self.tool_context.selected_cells),
-            selection_region=(
-                self.tool_context.clipboard_region.translated(self.tool_context.cursor_col, self.tool_context.cursor_row)
-                if selection_tool and selection_tool.pasting
-                else selection_tool._region().translated(*selection_tool.move_preview)
-                if selection_tool and selection_tool.moving_selection
-                else selection_tool._region() if selection_tool else None
-            ),
+            selection_cells=sel_cells,
+            selection_region=sel_region,
             selected_object_ids=self.tool_context.selected_object_ids,
             preview_items=previews,
-            render_checkerboard=True,
+            render_checkerboard=False,
         )
 
         top_left = self.screen_to_world(QPointF(0, 0))
         bot_right = self.screen_to_world(QPointF(self.width(), self.height()))
         clip_rect = QRectF(top_left, bot_right)
 
-        self.render_engine.render(painter, self.project, options, clip_rect=clip_rect)
-        self._has_visible_animation = self.render_engine.rendered_animation
+        dpr = self.devicePixelRatioF()
+        can_use_vp_cache = (
+            not self._has_visible_animation
+            and self.width() > 0
+            and self.height() > 0
+            and self.render_engine.chunk_caching_enabled
+        )
+
+        if can_use_vp_cache:
+            vp_key = self._build_viewport_cache_key(theme_index, grid_qcolor, dpr)
+            if self._viewport_cache is None or self._viewport_cache_key != vp_key:
+                pw = max(1, int(round(self.width() * dpr)))
+                ph = max(1, int(round(self.height() * dpr)))
+                if (
+                    self._viewport_cache is None
+                    or self._viewport_cache.width() != pw
+                    or self._viewport_cache.height() != ph
+                ):
+                    self._viewport_cache = QPixmap(pw, ph)
+                    self._viewport_cache.setDevicePixelRatio(dpr)
+                self._viewport_cache.fill(bg_qcolor)
+                vp_painter = QPainter(self._viewport_cache)
+                try:
+                    vp_painter.translate(self.pan_offset)
+                    vp_painter.scale(self.zoom, self.zoom)
+                    static_opts = RenderOptions(
+                        show_grid=self.show_grid,
+                        grid_color=grid_qcolor,
+                        show_selection=False,
+                        preview_items=[],
+                        render_checkerboard=True,
+                    )
+                    self.render_engine.render(
+                        vp_painter, self.project, static_opts, clip_rect=clip_rect
+                    )
+                finally:
+                    vp_painter.end()
+                self._has_visible_animation = self.render_engine.rendered_animation
+                self._viewport_cache_key = None if self._has_visible_animation else vp_key
+            painter.drawPixmap(0, 0, self._viewport_cache)
+            painter.save()
+            painter.translate(self.pan_offset)
+            painter.scale(self.zoom, self.zoom)
+            self.render_engine.render_overlays(painter, self.project, overlay_options)
+        else:
+            self._viewport_cache_key = None
+            painter.fillRect(self.rect(), bg_qcolor)
+            painter.save()
+            painter.translate(self.pan_offset)
+            painter.scale(self.zoom, self.zoom)
+            full_options = RenderOptions(
+                show_grid=self.show_grid,
+                grid_color=grid_qcolor,
+                show_selection=True,
+                selection_rect=sel_rect,
+                selection_cells=sel_cells,
+                selection_region=sel_region,
+                selected_object_ids=self.tool_context.selected_object_ids,
+                preview_items=previews,
+                render_checkerboard=True,
+            )
+            self.render_engine.render(painter, self.project, full_options, clip_rect=clip_rect)
+            self._has_visible_animation = self.render_engine.rendered_animation
 
         # Draw crisp stamp footprint outline (valid accent / invalid warning)
         if (
@@ -580,7 +691,9 @@ class MapCanvas(QWidget):
         self.cursor_tile_row = row
         self.cursor_px_x = world.x()
         self.cursor_px_y = world.y()
-        self.cursor_moved.emit(col, row)
+        if (col, row) != self._last_emitted_cursor:
+            self._last_emitted_cursor = (col, row)
+            self.cursor_moved.emit(col, row)
 
         if self.is_panning:
             diff = pos - self.last_mouse_pos

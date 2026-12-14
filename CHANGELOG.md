@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.4] - 2026-12-14
+
+### Performance — Smooth Interactive Map Canvas & Zero-Thrash ChunkCache
+- **Composite Viewport Backing Cache (`MapCanvas`):**
+  - Separated static map + grid rendering from interactive overlays (brush/eraser/stamp previews, selection marquee, HUD) using a device-pixel-aware `_viewport_cache` `QPixmap` — reducing cursor hover latency on 256×256 (5L) from `3.06–232.68 ms` down to **`0.22 ms` (>4000 FPS, zero lag on 144/165 Hz displays)**.
+- **Non-Thrashing `ChunkCache` (`RenderEngine`):**
+  - Increased `ChunkCache` budget from `96 MB` to `256 MB` and added a multi-layer thrash guard that draws directly when zoomed-out multi-layer working sets exceed the cache budget — eliminating 4–11 FPS panning/zooming stalls on 5-layer `32×32` and `48×48` maps (`89.80 ms → 4.92 ms`, **203 FPS** at 0.5× pan; `4.43 ms`, **226 FPS** on 48×48 tilesets).
+- **Tiled Checkerboard Brush & Batched Cosmetic Grid (`RenderEngine`):**
+  - Replaced the per-frame nested Python `draw_checkerboard` loop (7,200–28,800 `QRectF` calls when zoomed out) with a cached `QPixmap` tiled `QBrush`, batched `draw_grid` into a single `painter.drawLines()` call with sub-pixel culling below `4 px/tile`, and deduplicated `MapCanvas.cursor_moved` emissions to tile boundaries.
+
 ## [9.6.3] - 2026-12-14
 
 ### Fixed

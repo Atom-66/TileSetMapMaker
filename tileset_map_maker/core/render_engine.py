@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Atom-66
 import math
 from collections import OrderedDict
-from typing import Optional, List, Tuple
-from PyQt6.QtCore import QRect, QRectF, QPointF, Qt
+from typing import Dict, Optional, List, Tuple
+from PyQt6.QtCore import QRect, QRectF, QPointF, QLineF, Qt
 from PyQt6.QtGui import (
     QPainter,
     QColor,
@@ -91,7 +91,8 @@ class RenderEngine:
         self.chunk_caching_enabled: bool = True
         self._chunk_cache: OrderedDict[Tuple, Tuple[Optional[QPixmap], int, Tuple[int, int], int, List[MapItem]]] = OrderedDict()
         self._chunk_cache_bytes: int = 0
-        self._chunk_cache_limit_bytes: int = 96 * 1024 * 1024
+        self._chunk_cache_limit_bytes: int = 256 * 1024 * 1024
+        self._checkerboard_brushes: Dict[int, QBrush] = {}
         self._chunk_generation: int = 0
         self._chunk_hits: int = 0
         self._chunk_misses: int = 0
@@ -189,19 +190,20 @@ class RenderEngine:
         return QRect(int(min_x), int(min_y), int(max_x - min_x), int(max_y - min_y))
 
     def draw_checkerboard(self, painter: QPainter, rect: QRectF, square_size: int = 16) -> None:
-        c1 = QColor("#1e1e24")
-        c2 = QColor("#282830")
-        painter.fillRect(rect, c1)
-
-        painter.setBrush(QBrush(c2))
-        painter.setPen(Qt.PenStyle.NoPen)
-        first_y = math.floor(rect.top() / square_size) * square_size
-        first_x = math.floor(rect.left() / square_size) * square_size
-        painter.setClipRect(rect, Qt.ClipOperation.IntersectClip)
-        for y in range(first_y, math.ceil(rect.bottom()), square_size):
-            for x in range(first_x, math.ceil(rect.right()), square_size):
-                if (x // square_size + y // square_size) % 2:
-                    painter.drawRect(QRectF(x, y, square_size, square_size))
+        brush = self._checkerboard_brushes.get(square_size)
+        if brush is None:
+            tile_sz = square_size * 2
+            pm = QPixmap(tile_sz, tile_sz)
+            c1 = QColor("#1e1e24")
+            c2 = QColor("#282830")
+            pm.fill(c1)
+            tp = QPainter(pm)
+            tp.fillRect(square_size, 0, square_size, square_size, c2)
+            tp.fillRect(0, square_size, square_size, square_size, c2)
+            tp.end()
+            brush = QBrush(pm)
+            self._checkerboard_brushes[square_size] = brush
+        painter.fillRect(rect, brush)
 
     def draw_item(self, painter: QPainter, item: MapItem, tile_size: int) -> None:
         self.metrics.count_drawn_item()
@@ -473,6 +475,20 @@ class RenderEngine:
         has_pop_dirty = hasattr(layer, "pop_dirty_cells")
         local_pm_cache: dict = {}
 
+        # Guard against LRU cache thrashing when zoomed far out on huge multi-layer maps:
+        # if visible chunks across all visible layers would exceed the cache budget,
+        # draw visible tiles directly without allocating/evicting throwaway QPixmaps.
+        visible_chunks = (max_cx - min_cx + 1) * (max_cy - min_cy + 1)
+        chunk_bytes = chunk_px * chunk_px * 4
+        layer_mul = max(1, getattr(self, "_active_visible_layer_count", 1))
+        if visible_chunks * chunk_bytes * layer_mul > self._chunk_cache_limit_bytes:
+            for r in range(min_row, max_row + 1):
+                for c in range(min_col, max_col + 1):
+                    item = get_tile((c, r))
+                    if item is not None:
+                        self._draw_static_item_fast(painter, item, ts, 0, 0, local_pm_cache)
+            return
+
         for cy in range(min_cy, max_cy + 1):
             r0 = cy * cs
             r1 = r0 + cs
@@ -733,6 +749,14 @@ class RenderEngine:
             painter.fillRect(visible_rect, bg_color)
 
         # 2. Render Layers in ascending order
+        self._active_visible_layer_count = sum(
+            1
+            for layer in project.layers
+            if not layer.is_group
+            and (project.isolated_layer_id is None or layer.id == project.isolated_layer_id)
+            and (not options.only_layer_ids or layer.id in options.only_layer_ids)
+            and (not options.ignore_hidden_layers or project.get_effective_visible(layer))
+        )
         for layer in project.layers:
             if layer.is_group:
                 continue
@@ -793,6 +817,50 @@ class RenderEngine:
         if options.selected_object_ids:
             self.draw_selected_objects(painter, project, options.selected_object_ids)
 
+    def render_overlays(
+        self,
+        painter: QPainter,
+        project: Project,
+        options: RenderOptions,
+    ) -> None:
+        """Draws only interactive overlays (tool previews, selection marquee, selected object handles)."""
+        # Tool Previews
+        if options.preview_items:
+            painter.save()
+            painter.setOpacity(options.preview_opacity)
+            for item in options.preview_items:
+                self.draw_item(painter, item, project.tile_size)
+            painter.restore()
+
+        # Selection overlay (Tile Marquee)
+        if options.show_selection and (
+            options.selection_region or options.selection_rect or options.selection_cells
+        ):
+            if options.selection_region and not options.selection_region.isEmpty():
+                painter.save()
+                painter.scale(project.tile_size, project.tile_size)
+                path = QPainterPath()
+                path.addRegion(options.selection_region)
+                pen = QPen(QColor(79, 128, 255, 230))
+                pen.setCosmetic(True)
+                pen.setStyle(Qt.PenStyle.DashLine)
+                painter.setPen(pen)
+                painter.setBrush(QColor(79, 128, 255, 55))
+                painter.drawPath(path)
+                painter.restore()
+            elif options.selection_cells:
+                self.draw_selection_cells(
+                    painter, options.selection_cells, project.tile_size
+                )
+            elif options.selection_rect:
+                self.draw_selection(
+                    painter, options.selection_rect, project.tile_size
+                )
+
+        # Selected Objects Bounding Handles
+        if options.selected_object_ids:
+            self.draw_selected_objects(painter, project, options.selected_object_ids)
+
     def draw_grid(
         self,
         painter: QPainter,
@@ -804,27 +872,31 @@ class RenderEngine:
         w_px, h_px = self.get_map_dimensions_px(project)
 
         painter.save()
-        pen = QPen(grid_color)
-        pen.setWidth(1)
-        pen.setStyle(Qt.PenStyle.SolidLine)
-        painter.setPen(pen)
+        # Skip sub-pixel inner grid lines when zoomed very far out (avoids moire & 1000+ useless lines)
+        screen_tile_px = ts * abs(painter.transform().m11())
+        if screen_tile_px >= 4.0:
+            pen = QPen(grid_color)
+            pen.setWidth(1)
+            pen.setCosmetic(True)
+            pen.setStyle(Qt.PenStyle.SolidLine)
+            painter.setPen(pen)
 
-        if clip_rect is None:
-            min_x, max_x, min_y, max_y = 0, w_px, 0, h_px
-        else:
-            min_x = max(0, int(clip_rect.left() // ts) * ts)
-            max_x = min(w_px, math.ceil(clip_rect.right() / ts) * ts)
-            min_y = max(0, int(clip_rect.top() // ts) * ts)
-            max_y = min(h_px, math.ceil(clip_rect.bottom() / ts) * ts)
+            if clip_rect is None:
+                min_x, max_x, min_y, max_y = 0, w_px, 0, h_px
+            else:
+                min_x = max(0, int(clip_rect.left() // ts) * ts)
+                max_x = min(w_px, math.ceil(clip_rect.right() / ts) * ts)
+                min_y = max(0, int(clip_rect.top() // ts) * ts)
+                max_y = min(h_px, math.ceil(clip_rect.bottom() / ts) * ts)
 
-        for x in range(min_x, max_x + 1, ts):
-            painter.drawLine(QPointF(x, min_y), QPointF(x, max_y))
-
-        for y in range(min_y, max_y + 1, ts):
-            painter.drawLine(QPointF(min_x, y), QPointF(max_x, y))
+            lines = [QLineF(x, min_y, x, max_y) for x in range(min_x, max_x + 1, ts)]
+            lines.extend(QLineF(min_x, y, max_x, y) for y in range(min_y, max_y + 1, ts))
+            if lines:
+                painter.drawLines(lines)
 
         border_pen = QPen(QColor(80, 130, 255, 120))
         border_pen.setWidth(2)
+        border_pen.setCosmetic(True)
         painter.setPen(border_pen)
         painter.drawRect(QRectF(0, 0, w_px, h_px))
         painter.restore()
