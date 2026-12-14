@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.14] - 2026-12-14
+
+### Fixed — Asymmetric Multi-Layer Edge & Bank Preservation in 3×3 Paths
+- **Per-Side Strict Outer-Rim Detection & Shift Clamping (`rpg_autotile.py`):**
+  - Fixed excessive clipping of multi-layer top/bottom/side banks in `synthesize_vx_ace_from_3x3()` (such as water with cliff or seafoam shores in `terrain_summer (32×32)`), where `_calc_shift()` shifted past the outer terrain boundary and sliced through intermediate banks, and `is_outer()` misclassified contrasting brown cliffs as outer grass.
+  - Added `is_strict_outer` in `_analyze_patch_materials()` (RGB + chroma distance to true outer terrain) and independent per-side shift clamping for top, bottom, left, and right edges: sides with an intermediate bank (`>= 3 px`) now retain their full bank structure plus a proportional outer-terrain margin while preserving navigable interior width, without forcing symmetric margins or affecting single-layer organic textures.
+  - Added `test_asymmetric_multilayer_3x3_preserves_full_intermediate_banks` to `tests/test_centered_path_sources.py`.
+
 ## [9.6.13] - 2026-12-14
 
 ### Fixed — Clipped Rounded Outer Corners on 3×3 Organic Paths

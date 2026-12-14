@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.14] - 2026-12-14
+
+### Naprawiono — Zachowanie asymetrycznych wielowarstwowych krawędzi i brzegów w Paths 3×3
+- **Niezależne dla każdej strony wykrywanie zewnętrznego tła i ograniczenie przycinania (`rpg_autotile.py`):**
+  - Naprawiono nadmierne przycinanie wielowarstwowych krawędzi i brzegów w `synthesize_vx_ace_from_3x3()` (widoczne m.in. na wodzie z brzegiem ziemnym lub pianą w `terrain_summer (32×32)`), gdzie `_calc_shift()` przesuwało wycinek w głąb krawędzi pośredniej, a `is_outer()` błędnie zaliczało brązowy brzeg do zewnętrznej trawy.
+  - Dodano `is_strict_outer` w `_analyze_patch_materials()` (odległość RGB + chromatyczności do właściwego tła) oraz niezależne dla każdej z 4 stron ograniczanie przesunięcia (`st`, `sb`, `sl`, `sr`): strony z warstwą pośrednią (`>= 3 px`) zachowują teraz pełną strukturę brzegu i proporcjonalny margines otoczenia przy zachowaniu szerokości wnętrza, bez wymuszania symetrii i bez wpływu na jednowarstwowe tekstury.
+  - Dodano test regresji `test_asymmetric_multilayer_3x3_preserves_full_intermediate_banks` w `tests/test_centered_path_sources.py`.
+
 ## [9.6.13] - 2026-12-14
 
 ### Naprawiono — Ucięte zaokrąglone narożniki zewnętrzne w ścieżkach 3×3

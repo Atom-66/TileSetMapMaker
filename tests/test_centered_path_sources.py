@@ -771,3 +771,34 @@ class CenteredPathSourceTests(unittest.TestCase):
         )
         for name, err in (("TL", e_tl), ("TR", e_tr), ("BL", e_bl), ("BR", e_br)):
             self.assertLessEqual(err, 3, f"Stepped clipping detected on outer corner {name}: {err} mismatched seam px")
+
+    def test_asymmetric_multilayer_3x3_preserves_full_intermediate_banks(self):
+        """A 3x3 material with asymmetric multi-layer banks (e.g. thick 9px top cliff + thin 3px
+        bottom lip between outer grass and inner water) must preserve each side's full bank and
+        outer margin independently without slicing through the cliff."""
+        patch = QImage(96, 96, QImage.Format.Format_ARGB32)
+        grass = QColor(70, 130, 50)
+        cliff = QColor(96, 52, 41)
+        water = QColor(42, 133, 152)
+        patch.fill(grass)
+        for y in range(96):
+            for x in range(96):
+                if 32 <= x < 64 and 32 <= y < 64:
+                    patch.setPixelColor(x, y, QColor(0, 0, 0, 0))
+                    continue
+                # Asymmetric box: top outer=10px + 9px cliff -> water at y=19;
+                # bottom outer=15px + 3px cliff -> water ends at y=77; left/right outer=14px + 4px cliff
+                if 10 <= y <= 80 and 14 <= x <= 81:
+                    patch.setPixelColor(x, y, cliff)
+                if 19 <= y <= 77 and 18 <= x <= 77:
+                    patch.setPixelColor(x, y, water)
+
+        src, _, _ = synthesize_from_tileset_context(patch, 0, 0, 32, mode="automatic", w_tiles=3, h_tiles=3)
+        hw = self.rendered_tile(src, MASK_E | MASK_W)
+        # Top of horizontal path must retain outer grass margin AND the full 9px cliff AND navigable water
+        top_grass = sum(hw.pixelColor(16, y) == grass for y in range(6))
+        top_cliff = sum(hw.pixelColor(16, y) == cliff for y in range(16))
+        mid_water = sum(hw.pixelColor(16, y) == water for y in range(32))
+        self.assertGreaterEqual(top_grass, 1, "Top outer grass margin was clipped off")
+        self.assertGreaterEqual(top_cliff, 8, f"Top cliff was clipped to {top_cliff}px")
+        self.assertGreaterEqual(mid_water, 12, f"Navigable interior water narrowed too much: {mid_water}px")

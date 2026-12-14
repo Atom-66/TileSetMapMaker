@@ -773,6 +773,16 @@ def _analyze_patch_materials(patch_3x3: QImage, ts: int) -> Dict[str, Any]:
             return False
         return True
 
+    def is_strict_outer(pixel: int) -> bool:
+        a = (pixel >> 24) & 0xFF
+        if outer_is_transparent:
+            return a <= 20
+        if a <= 20:
+            return True
+        if _pixel_dist_from_rgb(pixel, orr, org, orb) > 0.14:
+            return False
+        return _chroma_dist(pixel, out_c) <= 0.08
+
     return {
         "cr": cr,
         "cg": cg,
@@ -785,6 +795,7 @@ def _analyze_patch_materials(patch_3x3: QImage, ts: int) -> Dict[str, Any]:
         "orb": orb,
         "contrast": contrast,
         "is_outer": is_outer,
+        "is_strict_outer": is_strict_outer,
         "is_dark_outline": is_dark_outline,
         "is_pure_interior": is_pure_interior,
     }
@@ -1499,6 +1510,27 @@ def synthesize_vx_ace_from_3x3(
                 min(shift, max(0, depth - margin))
                 for shift, depth in zip((st, sb, sl, sr), outer_depths)
             )
+    elif not mat["outer_is_transparent"] and not preserve_transparent_center:
+        # Independently preserve multi-layer intermediate edges (cliffs, shores, foam, curbs)
+        # on each side without forcing symmetric margins or slicing through characteristic rims.
+        strict_outer = mat["is_strict_outer"]
+        strict_depths = (
+            _measure_outer_rim(top_tile, strict_outer, "y", True),
+            _measure_outer_rim(bot_tile, strict_outer, "y", False),
+            _measure_outer_rim(left_tile, strict_outer, "x", True),
+            _measure_outer_rim(right_tile, strict_outer, "x", False),
+        )
+        banks = (bank_t, bank_b, bank_l, bank_r)
+        adjusted_shifts: List[int] = []
+        for bank_px, outer_px, shift in zip(banks, strict_depths, (st, sb, sl, sr)):
+            if bank_px - outer_px >= 3 and shift > 0:
+                margin = min(outer_px, max(1, round(ts / 16)))
+                min_shift_for_interior = max(0, bank_px - max(2, ht - 2))
+                safe_shift = max(min_shift_for_interior, min(shift, max(0, outer_px - margin)))
+                adjusted_shifts.append(min(max_shift, safe_shift))
+            else:
+                adjusted_shifts.append(shift)
+        st, sb, sl, sr = adjusted_shifts
 
     # Extract shifted outer corner half-tiles
     q_tl = src.copy(sl, st, ht, ht)
