@@ -59,12 +59,15 @@ class TestResponsivePresetButtons(unittest.TestCase):
             h_wide = group.heightForWidth(600)
             self.assertGreater(h_narrow, h_wide)
 
-            # Larger font scales button width/height dynamically
-            base_w = group.buttons[0].width()
+            # Larger font scales button minimum width & height dynamically without clipping
+            base_min_w = group.buttons[0].minimumWidth()
+            base_h = group.buttons[0].height()
             big_font = QFont(group.font())
             big_font.setPointSize(16)
             group.setFont(big_font)
-            self.assertGreater(group.buttons[0].width(), base_w)
+            QApplication.processEvents()
+            self.assertGreater(group.buttons[0].minimumWidth(), base_min_w)
+            self.assertGreater(group.buttons[0].height(), base_h)
 
             # Clicking preset triggers callback with exact (w, h)
             group.buttons[3].click()
@@ -130,7 +133,8 @@ class TestResponsivePresetButtons(unittest.TestCase):
                     btns = dlg.preset_button_group.buttons
                     row_ys = sorted({b.geometry().y() for b in btns})
                     self.assertEqual(len(row_ys), 2)
-                    self.assertEqual(len({b.width() for b in btns}), 1)
+                    widths = [b.width() for b in btns]
+                    self.assertLessEqual(max(widths) - min(widths), 1)
                     self.assertTrue(btns[4].isChecked())
                     self.assertFalse(btns[0].isChecked())
 
@@ -176,6 +180,78 @@ class TestResponsivePresetButtons(unittest.TestCase):
                 )
             finally:
                 prefs.close()
+
+    def test_all_preset_groups_never_clip_across_themes_fonts_dpi_and_locales(self) -> None:
+        """Verify Settings -> Tileset Import preset buttons never clip across all 4 built-in themes,
+        custom accent, font sizes 8..20pt (100%-200% DPI), dialog widths, and EN/PL locales."""
+        from PyQt6.QtGui import QFontMetrics
+        from tileset_map_maker.ui.styles import apply_theme_definition
+        from tileset_map_maker.ui.theme_manager import get_theme_manager
+
+        mgr = get_theme_manager()
+        orig_state = mgr.snapshot_state()
+        loc = get_localization()
+        orig_lang = loc.get_language()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = ConfigManager(config_path=os.path.join(tmp, "app_config.json"))
+                dlg = PreferencesDialog(None, config_manager=cfg)
+                dlg.tab_widget.setCurrentWidget(dlg.tab_import)
+                dlg.show()
+                QApplication.processEvents()
+
+                for theme_idx in (0, 1, 2, 3):
+                    mgr.set_active_by_index(theme_idx, persist=False)
+                    if theme_idx == 0:
+                        mgr.set_accent_override("custom", "#22c55e", persist=False)
+                    else:
+                        mgr.set_accent_override("theme", persist=False)
+                    apply_theme_definition(self._app, mgr.get_active_theme())
+
+                    for font_pt in (8, 10, 12, 16, 20):
+                        mgr.set_ui_font_size(font_pt, persist=False)
+                        apply_theme_definition(self._app, mgr.get_active_theme())
+                        for dlg_w in (640, 820, 1100):
+                            dlg.resize(dlg_w, 600)
+                            QApplication.processEvents()
+                            pg = dlg.import_preset_group
+                            pg._update_uniform_button_metrics(force=True)
+                            QApplication.processEvents()
+
+                            for btn in pg.buttons:
+                                bf = QFont(btn.font())
+                                bf.setWeight(QFont.Weight.Bold)
+                                fm = QFontMetrics(bf)
+                                text_w = fm.horizontalAdvance(btn.text())
+                                self.assertGreaterEqual(
+                                    btn.width(),
+                                    text_w + 26,
+                                    f"Clipped text '{btn.text()}' (btn_w={btn.width()}, text_w={text_w}, "
+                                    f"theme={theme_idx}, font={font_pt}pt, dlg_w={dlg_w})",
+                                )
+                                self.assertGreaterEqual(btn.height(), fm.height() + 10)
+                                self.assertLessEqual(btn.geometry().right(), pg.width())
+
+                # Clicking every preset sets exact spinbox values and highlights active button
+                for idx, (ew, eh) in enumerate([(16, 16), (24, 24), (32, 32), (32, 48), (48, 48), (64, 64)]):
+                    dlg.import_preset_group.buttons[idx].click()
+                    self.assertEqual((dlg.spin_imp_width.value(), dlg.spin_imp_height.value()), (ew, eh))
+                    self.assertTrue(dlg.import_preset_group.buttons[idx].isChecked())
+
+                # EN & PL switching preserves full text visibility
+                for lang in ("en", "pl"):
+                    loc.set_language(lang, persist=False)
+                    QApplication.processEvents()
+                    for btn in dlg.import_preset_group.buttons:
+                        self.assertIn("×", btn.text())
+                        self.assertGreaterEqual(btn.width(), btn.minimumWidth())
+
+                dlg.close()
+        finally:
+            mgr.restore_state(orig_state, persist=False)
+            apply_theme_definition(self._app, mgr.get_active_theme())
+            loc.set_language(orig_lang, persist=False)
 
 
 if __name__ == "__main__":

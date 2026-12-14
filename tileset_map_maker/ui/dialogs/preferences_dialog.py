@@ -671,7 +671,7 @@ class PreferencesDialog(QDialog):
         self.spin_imp_height.setValue(32)
         i_layout.addRow(tr("settings.import_height"), self.spin_imp_height)
 
-        # Quick preset buttons (responsive wrapping flow layout)
+        # Quick preset buttons (unified responsive balanced grid: 6×1 -> 3×2 -> 2×3)
         from ..widgets.responsive_flow_layout import ResponsivePresetButtonGroup
 
         self.import_preset_group = ResponsivePresetButtonGroup(
@@ -679,6 +679,17 @@ class PreferencesDialog(QDialog):
             self._set_import_dims,
             parent=import_inner,
             unit_suffix="px",
+            checkable=True,
+        )
+        self.spin_imp_width.valueChanged.connect(
+            lambda *_: self.import_preset_group.set_active_size(
+                self.spin_imp_width.value(), self.spin_imp_height.value()
+            )
+        )
+        self.spin_imp_height.valueChanged.connect(
+            lambda *_: self.import_preset_group.set_active_size(
+                self.spin_imp_width.value(), self.spin_imp_height.value()
+            )
         )
         i_layout.addRow(tr("settings.import_presets"), self.import_preset_group)
 
@@ -1220,6 +1231,9 @@ class PreferencesDialog(QDialog):
         imp_cfg = cfg.get_import_settings()
         self.spin_imp_width.setValue(imp_cfg.get("default_tile_width", 32))
         self.spin_imp_height.setValue(imp_cfg.get("default_tile_height", 32))
+        self.import_preset_group.set_active_size(
+            self.spin_imp_width.value(), self.spin_imp_height.value()
+        )
         self.spin_imp_margin_x.setValue(imp_cfg.get("default_margin_x", 0))
         self.spin_imp_margin_y.setValue(imp_cfg.get("default_margin_y", 0))
         self.spin_imp_spacing_x.setValue(imp_cfg.get("default_spacing_x", 0))

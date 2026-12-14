@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.11.3] - 2026-12-14
+
+### Naprawiono — Brak ucinania napisów na przyciskach presetów rozmiaru w całej aplikacji
+- **Wspólny komponent `ResponsivePresetButtonGroup` (`responsive_flow_layout.py`, `preferences_dialog.py`, `tileset_slicer_dialog.py`, `tileset_import_dialog.py`, `tileset_palette_widget.py`):**
+  - Naprawiono ucinanie cyfr na przyciskach presetów `16×16`..`64×64`, wynikające ze sztywnego `setFixedSize(max_text_w + 18, ...)`, które było mniejsze niż padding i obramowanie QSS `QPushButton` (26 px) oraz metryki pogrubionej czcionki.
+  - Usunięto zduplikowaną klasę `_BalancedPresetGrid` z `TilesetSlicerDialog` i zastąpiono wszystkie grupy presetów jednym wspólnym, zbalansowanym układem siatki (`6×1 → 3×2 → 2×3 → 1×6`) obliczającym realną szerokość z `QFontMetrics` + paddingu/obramowania QSS + `sizeHint()`, ustawiającym dokładną wysokość wierszy w `QFormLayout`, podświetlającym aktywny preset przez `palette(highlight)` i buforującym metryki bez naruszania wydajności z v9.11.2.
+
 ## [9.11.2] - 2026-12-14
 
 ### Wydajność — Szybka ścieżka akcentu przez QPalette, ograniczone cache motywów i grupowanie podglądu kolorów

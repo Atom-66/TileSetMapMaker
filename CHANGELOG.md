@@ -4,6 +4,13 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.11.3] - 2026-12-14
+
+### Fixed — Unclipped, Balanced Size Preset Buttons Across the Application
+- **Unified `ResponsivePresetButtonGroup` (`responsive_flow_layout.py`, `preferences_dialog.py`, `tileset_slicer_dialog.py`, `tileset_import_dialog.py`, `tileset_palette_widget.py`):**
+  - Fixed horizontal text clipping on `16×16`..`64×64` size preset buttons caused by `setFixedSize(max_text_w + 18, ...)` being narrower than the global QSS `QPushButton` padding + border chrome (26 px) and bold font metrics.
+  - Replaced the narrow flow sizing and removed the duplicate `_BalancedPresetGrid` in `TilesetSlicerDialog` with one shared balanced grid (`6×1 → 3×2 → 2×3 → 1×6`) that measures bold `QFontMetrics` + full QSS chrome + `sizeHint()`, enforces exact row height inside `QFormLayout`, highlights the active preset via `palette(highlight)`, and caches metrics so Settings performance from v9.11.2 is completely preserved.
+
 ## [9.11.2] - 2026-12-14
 
 ### Performance — Palette-Backed Accent Fast Path, Bounded Theme Caches & Live Color Coalescing

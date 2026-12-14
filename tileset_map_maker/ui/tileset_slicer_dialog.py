@@ -247,115 +247,6 @@ class SlicerPreviewCanvas(QWidget):
             event.accept()
 
 
-class _BalancedPresetGrid(QWidget):
-    """Balanced 3×2 (or 2×3 on ultra-narrow widths) grid of uniform checkable preset buttons.
-
-    Fills 100% of available width with equal column widths, never produces 5+1 orphan rows,
-    and highlights the currently active tile size.
-    """
-
-    def __init__(
-        self,
-        presets: Iterable[Tuple[int, int]],
-        on_selected: Callable[[int, int], None],
-        *,
-        parent: Optional[QWidget] = None,
-        unit_suffix: str = "px",
-        spacing: int = 6,
-    ):
-        super().__init__(parent)
-        self._presets: List[Tuple[int, int]] = list(presets)
-        self._spacing = spacing
-        self._columns = 3
-        self.buttons: List[QPushButton] = []
-
-        self._grid = QGridLayout(self)
-        self._grid.setContentsMargins(0, 0, 0, 0)
-        self._grid.setHorizontalSpacing(spacing)
-        self._grid.setVerticalSpacing(spacing)
-
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-
-        for pw, ph in self._presets:
-            btn = QPushButton(f"{pw}×{ph}", self)
-            btn.setCheckable(True)
-            btn.setToolTip(f"{pw}×{ph} {unit_suffix}".strip())
-            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            btn.clicked.connect(lambda _checked=False, w=pw, h=ph: on_selected(w, h))
-            self.buttons.append(btn)
-
-        self._rebuild_grid(3)
-        self.update_metrics()
-
-    def _min_button_width(self) -> int:
-        if not self.buttons:
-            return 64
-        fm = QFontMetrics(self.font())
-        max_text_w = max(fm.horizontalAdvance(b.text()) for b in self.buttons)
-        return max(64, max_text_w + 20)
-
-    def update_metrics(self) -> None:
-        if not self.buttons:
-            return
-        fm = QFontMetrics(self.font())
-        btn_h = max(30, fm.height() + 12)
-        min_w = self._min_button_width()
-        accent = "#3b82f6"
-        try:
-            from .theme_manager import get_theme_manager
-            theme = get_theme_manager().get_active_theme()
-            if theme and getattr(theme, "accent", None):
-                accent = theme.accent
-        except Exception:
-            pass
-        checked_qss = (
-            f"QPushButton:checked {{ border: 2px solid {accent}; font-weight: 700; }}"
-        )
-        for btn in self.buttons:
-            btn.setMinimumWidth(min_w)
-            btn.setFixedHeight(btn_h)
-            btn.setStyleSheet(checked_qss)
-        self._reflow_for_width(self.width())
-        self.updateGeometry()
-
-    def _rebuild_grid(self, columns: int) -> None:
-        self._columns = columns
-        while self._grid.count():
-            self._grid.takeAt(0)
-        for col in range(3):
-            self._grid.setColumnStretch(col, 1 if col < columns else 0)
-        for idx, btn in enumerate(self.buttons):
-            r, c = divmod(idx, columns)
-            self._grid.addWidget(btn, r, c)
-
-    def _reflow_for_width(self, width: int) -> None:
-        if width <= 0:
-            return
-        min_3col = 3 * self._min_button_width() + 2 * self._spacing
-        target_cols = 2 if width < min_3col else 3
-        if target_cols != self._columns:
-            self._rebuild_grid(target_cols)
-
-    def set_active_size(self, tile_w: int, tile_h: int) -> None:
-        for (pw, ph), btn in zip(self._presets, self.buttons):
-            btn.blockSignals(True)
-            btn.setChecked(pw == tile_w and ph == tile_h)
-            btn.blockSignals(False)
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._reflow_for_width(event.size().width())
-
-    def changeEvent(self, event) -> None:
-        super().changeEvent(event)
-        if event.type() in (
-            QEvent.Type.FontChange,
-            QEvent.Type.StyleChange,
-            QEvent.Type.ApplicationFontChange,
-        ):
-            self.update_metrics()
-
-
 class TilesetSlicerDialog(QDialog):
     """
     Comprehensive Tileset Configuration & Grid Slicer Dialog.
@@ -509,15 +400,19 @@ class TilesetSlicerDialog(QDialog):
         ctrl_layout.setContentsMargins(0, 0, 10, 0)
         ctrl_layout.setSpacing(10)
 
-        # 1. Quick Grid Size Presets (balanced 3×2 grid, 2×3 if ultra-narrow — never 5+1)
+        # 1. Quick Grid Size Presets (unified responsive balanced grid: 3×2, 2×3 if ultra-narrow — never 5+1)
+        from .widgets.responsive_flow_layout import ResponsivePresetButtonGroup
+
         self.preset_group = QGroupBox(tr("dialog.slicer.presets"))
         preset_layout = QVBoxLayout(self.preset_group)
         preset_layout.setContentsMargins(10, 12, 10, 10)
-        self.preset_button_group = _BalancedPresetGrid(
+        self.preset_button_group = ResponsivePresetButtonGroup(
             [(16, 16), (24, 24), (32, 32), (32, 48), (48, 48), (64, 64)],
             self._set_preset_size,
             parent=self.preset_group,
             unit_suffix="px",
+            checkable=True,
+            max_columns=3,
         )
         preset_layout.addWidget(self.preset_button_group)
         ctrl_layout.addWidget(self.preset_group)
