@@ -4,6 +4,17 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.10.1] - 2026-12-14
+
+### Fixed — Signed Update Manifest Generation, Release Verification & Updater Error Handling
+- **Enforced Signed Manifest Generation & Verification in CI (`scripts/generate_update_manifest.py`, `.github/workflows/build.yml`):**
+  - Added `--require-signature`, `--require-public-key`, `--verify`, `--require-platforms windows,linux`, and `--sign-existing` modes to `generate_update_manifest.py`.
+  - Updated the GitHub Actions release job so it refuses to publish unsigned or incomplete releases, verifies the Ed25519 signature against the embedded `UPDATE_PUBLIC_KEY_HEX` before upload, attaches `update-manifest.json.sig` unconditionally, and verifies all required release assets after creation.
+- **Distinct Updater Error Classification, Retry & Manual Fallback (`manifest.py`, `manager.py`, `update_dialog.py`, `update_toast.py`, `localization.py`):**
+  - Separated error reporting for missing `update-manifest.json`, missing `update-manifest.json.sig`, invalid signature, unconfigured public key, SHA-256 checksum mismatch, missing OS package, incompatible CPU architecture, download failure, and install failure (full EN/PL translations).
+  - Added a safe **Open Release Page** fallback button in `UpdateDialog` and `UpdateToastWidget` for older unsigned releases without ever allowing unverified installations.
+  - Updated Retry to re-run the exact failed operation (`check` or `download`).
+
 ## [9.10.0] - 2026-12-14
 
 ### Fixed — Comprehensive Settings Audit & Broken/Unwired Preferences

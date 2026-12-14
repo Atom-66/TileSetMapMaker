@@ -28,34 +28,169 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tileset_map_maker.core.updater.ed25519 import generate_keypair, sign_ed25519
+from tileset_map_maker.core.updater.ed25519 import (
+    generate_keypair,
+    public_key_from_seed,
+    sign_ed25519,
+)
 from tileset_map_maker.core.updater.manifest import (
     TRUSTED_REPO,
+    UPDATE_PUBLIC_KEY_HEX,
     classify_asset_filename,
     compute_file_sha256,
+    verify_signed_manifest,
 )
+
+
+def _load_signing_seed() -> bytes:
+    """Reads and validates UPDATE_SIGNING_PRIVATE_KEY from environment without echoing it."""
+    priv_hex = os.environ.get("UPDATE_SIGNING_PRIVATE_KEY", "").strip()
+    if not priv_hex:
+        raise ValueError(
+            "UPDATE_SIGNING_PRIVATE_KEY secret is not set. "
+            "Configure it in GitHub Repository Settings -> Secrets and variables -> Actions."
+        )
+    try:
+        seed = bytes.fromhex(priv_hex)
+    except ValueError as exc:
+        raise ValueError("UPDATE_SIGNING_PRIVATE_KEY is not valid hexadecimal.") from exc
+    if len(seed) != 32:
+        raise ValueError(
+            f"UPDATE_SIGNING_PRIVATE_KEY must be a 32-byte (64 hex chars) Ed25519 seed (got {len(seed)} bytes)."
+        )
+    return seed
+
+
+def _sign_and_verify_manifest(
+    manifest_path: Path,
+    *,
+    expected_version: str,
+    require_signature: bool,
+    require_public_key: bool,
+    verify: bool,
+) -> int:
+    manifest_bytes = manifest_path.read_bytes()
+    priv_present = bool(os.environ.get("UPDATE_SIGNING_PRIVATE_KEY", "").strip())
+
+    if not priv_present:
+        if require_signature:
+            print(
+                "ERROR: UPDATE_SIGNING_PRIVATE_KEY is not configured — refusing to publish an unsigned release.",
+                file=sys.stderr,
+            )
+            return 1
+        print(
+            "WARNING: UPDATE_SIGNING_PRIVATE_KEY not set — update-manifest.json.sig was NOT generated.",
+            file=sys.stderr,
+        )
+        return 0
+
+    try:
+        seed = _load_signing_seed()
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    derived_pub_hex = public_key_from_seed(seed).hex()
+    embedded_pub_hex = (UPDATE_PUBLIC_KEY_HEX or "").strip().lower()
+
+    if require_public_key and len(embedded_pub_hex) != 64:
+        print(
+            "ERROR: UPDATE_PUBLIC_KEY_HEX in tileset_map_maker/core/updater/manifest.py is empty or invalid. "
+            "Embed the matching 64-hex-char Ed25519 public key before publishing a signed release.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if embedded_pub_hex and embedded_pub_hex != derived_pub_hex:
+        print(
+            "ERROR: UPDATE_SIGNING_PRIVATE_KEY does not match UPDATE_PUBLIC_KEY_HEX embedded in manifest.py! "
+            "Refusing to sign with a mismatched key.",
+            file=sys.stderr,
+        )
+        return 1
+
+    sig = sign_ed25519(seed, manifest_bytes)
+    sig_path = Path(str(manifest_path) + ".sig")
+    sig_path.write_text(sig.hex() + "\n", encoding="utf-8")
+    print(f"Signed manifest -> {sig_path}")
+
+    if verify:
+        verify_pub = embedded_pub_hex or derived_pub_hex
+        ok, parsed, err = verify_signed_manifest(
+            manifest_path.read_bytes(),
+            sig_path.read_bytes(),
+            public_key_hex=verify_pub,
+            expected_version=expected_version,
+        )
+        if not ok or parsed is None:
+            print(f"ERROR: Post-sign manifest verification failed ({err})!", file=sys.stderr)
+            return 1
+        print(f"Verified Ed25519 signature against public key ({verify_pub[:12]}...)")
+
+    return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate & sign update-manifest.json")
     parser.add_argument("--keygen", action="store_true", help="Generate a new Ed25519 keypair")
-    parser.add_argument("--version", default="", help="Release version (e.g. 9.7.0)")
-    parser.add_argument("--tag", default="", help="Git tag (e.g. v9.7.0)")
+    parser.add_argument("--version", default="", help="Release version (e.g. 9.10.1)")
+    parser.add_argument("--tag", default="", help="Git tag (e.g. v9.10.1)")
     parser.add_argument("--artifacts-dir", default="release-artifacts", help="Directory with built release files")
     parser.add_argument("--output", default="", help="Output path for update-manifest.json")
+    parser.add_argument(
+        "--require-signature",
+        action="store_true",
+        help="Fail with non-zero exit code if UPDATE_SIGNING_PRIVATE_KEY is missing or invalid",
+    )
+    parser.add_argument(
+        "--require-public-key",
+        action="store_true",
+        help="Fail if UPDATE_PUBLIC_KEY_HEX in manifest.py is empty or does not match the signing key",
+    )
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Verify the generated signature immediately after signing",
+    )
+    parser.add_argument(
+        "--require-platforms",
+        default="",
+        help="Comma-separated OS list required in manifest (e.g. windows,linux)",
+    )
+    parser.add_argument(
+        "--sign-existing",
+        default="",
+        help="Sign an existing update-manifest.json file without modifying binary packages",
+    )
     args = parser.parse_args()
 
     if args.keygen:
         seed, pub = generate_keypair()
         print("=== TileSet Map Maker Ed25519 Update Signing Keypair ===")
-        print(f"PUBLIC KEY  (embed in tileset_map_maker/core/updater/manifest.py -> UPDATE_PUBLIC_KEY_HEX):")
+        print("PUBLIC KEY  (embed in tileset_map_maker/core/updater/manifest.py -> UPDATE_PUBLIC_KEY_HEX):")
         print(f"  {pub.hex()}")
-        print(f"PRIVATE SEED (store ONLY in GitHub Secret UPDATE_SIGNING_PRIVATE_KEY — NEVER commit!):")
+        print("PRIVATE SEED (store ONLY in GitHub Secret UPDATE_SIGNING_PRIVATE_KEY — NEVER commit!):")
         print(f"  {seed.hex()}")
         return 0
 
+    if args.sign_existing:
+        existing_path = Path(args.sign_existing)
+        if not existing_path.is_file():
+            print(f"ERROR: manifest not found: {existing_path}", file=sys.stderr)
+            return 1
+        data = json.loads(existing_path.read_text(encoding="utf-8"))
+        exp_ver = args.version or str(data.get("version") or "")
+        return _sign_and_verify_manifest(
+            existing_path,
+            expected_version=exp_ver,
+            require_signature=True,
+            require_public_key=args.require_public_key,
+            verify=True,
+        )
+
     if not args.version or not args.tag:
-        parser.error("--version and --tag are required unless --keygen is passed")
+        parser.error("--version and --tag are required unless --keygen or --sign-existing is passed")
 
     art_dir = Path(args.artifacts_dir)
     if not art_dir.is_dir():
@@ -63,6 +198,7 @@ def main() -> int:
         return 1
 
     artifacts = []
+    seen_os = set()
     for entry in sorted(art_dir.iterdir()):
         if not entry.is_file():
             continue
@@ -70,6 +206,7 @@ def main() -> int:
         if classified is None:
             continue
         os_name, arch, pkg_type = classified
+        seen_os.add(os_name)
         artifacts.append(
             {
                 "filename": entry.name,
@@ -80,6 +217,16 @@ def main() -> int:
                 "sha256": compute_file_sha256(str(entry)),
             }
         )
+
+    if args.require_platforms:
+        required = {p.strip().lower() for p in args.require_platforms.split(",") if p.strip()}
+        missing = sorted(required - seen_os)
+        if missing:
+            print(
+                f"ERROR: Missing required platform artifacts in {art_dir}: {', '.join(missing)}",
+                file=sys.stderr,
+            )
+            return 1
 
     manifest = {
         "schema_version": 1,
@@ -95,19 +242,13 @@ def main() -> int:
     out_path.write_bytes(manifest_bytes)
     print(f"Generated {out_path} ({len(artifacts)} binary artifacts)")
 
-    priv_hex = os.environ.get("UPDATE_SIGNING_PRIVATE_KEY", "").strip()
-    if priv_hex:
-        seed = bytes.fromhex(priv_hex)
-        sig = sign_ed25519(seed, manifest_bytes)
-        sig_path = Path(str(out_path) + ".sig")
-        sig_path.write_text(sig.hex() + "\n", encoding="utf-8")
-        print(f"Signed manifest -> {sig_path}")
-    else:
-        print(
-            "WARNING: UPDATE_SIGNING_PRIVATE_KEY not set — update-manifest.json.sig was NOT generated.",
-            file=sys.stderr,
-        )
-    return 0
+    return _sign_and_verify_manifest(
+        out_path,
+        expected_version=args.version,
+        require_signature=args.require_signature,
+        require_public_key=args.require_public_key,
+        verify=args.verify or args.require_signature,
+    )
 
 
 if __name__ == "__main__":

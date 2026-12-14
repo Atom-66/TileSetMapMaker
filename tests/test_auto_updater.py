@@ -717,6 +717,228 @@ class TestAutoUpdaterEndToEnd(unittest.TestCase):
             mgr.shutdown()
             host.close()
 
+    def test_manifest_script_signing_verification_and_failure_guards(self) -> None:
+        import subprocess
+        import sys
+        from tileset_map_maker.core.updater.ed25519 import generate_keypair
+        from tileset_map_maker.core.updater.manifest import (
+            UpdateArtifact,
+            UpdateRelease,
+            diagnose_artifact_compatibility,
+            verify_signed_manifest,
+        )
+
+        art_dir = os.path.join(self.tmp.name, "ci_artifacts")
+        os.makedirs(art_dir, exist_ok=True)
+        win_path = os.path.join(art_dir, "TileSetMapMaker-9.10.1-Windows-x86_64.exe")
+        lin_path = os.path.join(art_dir, "TileSetMapMaker-9.10.1-Linux-x86_64.AppImage")
+        with open(win_path, "wb") as f:
+            f.write(b"MZ-dummy-windows-exe-payload")
+        with open(lin_path, "wb") as f:
+            f.write(b"ELF-dummy-linux-appimage-payload")
+
+        script = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "scripts", "generate_update_manifest.py")
+        )
+        seed, pub = generate_keypair()
+
+        # 1. --require-signature MUST fail when UPDATE_SIGNING_PRIVATE_KEY is unset
+        env_no_key = {k: v for k, v in os.environ.items() if k != "UPDATE_SIGNING_PRIVATE_KEY"}
+        r_fail = subprocess.run(
+            [
+                sys.executable, script,
+                "--version", "9.10.1", "--tag", "v9.10.1",
+                "--artifacts-dir", art_dir,
+                "--require-platforms", "windows,linux",
+                "--require-signature",
+            ],
+            env=env_no_key,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(r_fail.returncode, 0)
+
+        # 2. Valid private key generates manifest + .sig and passes --verify
+        env_with_key = dict(env_no_key, UPDATE_SIGNING_PRIVATE_KEY=seed.hex())
+        r_ok = subprocess.run(
+            [
+                sys.executable, script,
+                "--version", "9.10.1", "--tag", "v9.10.1",
+                "--artifacts-dir", art_dir,
+                "--require-platforms", "windows,linux",
+                "--require-signature",
+                "--verify",
+            ],
+            env=env_with_key,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+        with open(os.path.join(art_dir, "update-manifest.json"), "rb") as f:
+            man_bytes = f.read()
+        with open(os.path.join(art_dir, "update-manifest.json.sig"), "rb") as f:
+            sig_bytes = f.read()
+        ok, parsed, err = verify_signed_manifest(
+            man_bytes, sig_bytes, public_key_hex=pub.hex(), expected_version="9.10.1"
+        )
+        self.assertTrue(ok, msg=err)
+        self.assertEqual(len(parsed["artifacts"]), 2)
+
+        # 3. Wrong public key MUST fail verification
+        _, other_pub = generate_keypair()
+        ok_wrong, _, _ = verify_signed_manifest(
+            man_bytes, sig_bytes, public_key_hex=other_pub.hex(), expected_version="9.10.1"
+        )
+        self.assertFalse(ok_wrong)
+
+        # 4. --require-platforms fails if Windows binary is missing
+        os.remove(win_path)
+        r_missing_win = subprocess.run(
+            [
+                sys.executable, script,
+                "--version", "9.10.1", "--tag", "v9.10.1",
+                "--artifacts-dir", art_dir,
+                "--require-platforms", "windows,linux",
+                "--require-signature",
+            ],
+            env=env_with_key,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(r_missing_win.returncode, 0)
+
+        # 5. diagnose_artifact_compatibility distinguishes missing OS vs incompatible arch
+        rel = UpdateRelease(
+            version="9.10.1",
+            tag_name="v9.10.1",
+            published_at="2026-12-14T12:00:00Z",
+            prerelease=False,
+            draft=False,
+            html_url="https://github.com/Atom-66/TileSetMapMaker/releases/tag/v9.10.1",
+            body_markdown="",
+            artifacts=(
+                UpdateArtifact(
+                    filename="TileSetMapMaker-9.10.1-Linux-x86_64.AppImage",
+                    url="https://github.com/Atom-66/TileSetMapMaker/releases/download/v9.10.1/TileSetMapMaker-9.10.1-Linux-x86_64.AppImage",
+                    size_bytes=1024,
+                    os_name="linux",
+                    arch="x86_64",
+                    pkg_type="appimage",
+                ),
+            ),
+        )
+        self.assertEqual(diagnose_artifact_compatibility(rel, "linux", "x86_64")[0], "ok")
+        self.assertEqual(diagnose_artifact_compatibility(rel, "linux", "arm64")[0], "incompatible_arch")
+        self.assertEqual(diagnose_artifact_compatibility(rel, "windows", "x86_64")[0], "no_package_os")
+
+    def test_distinct_missing_manifest_vs_missing_sig_manual_fallback_and_retry(self) -> None:
+        from PyQt6.QtWidgets import QMainWindow
+        from tileset_map_maker.ui.widgets.update_toast import UpdateToastWidget
+        from tileset_map_maker.core.localization import tr
+        from tileset_map_maker.core.updater.ed25519 import generate_keypair, sign_ed25519
+
+        seed, pub = generate_keypair()
+        asset_name = "TileSetMapMaker-9.10.1-Linux-x86_64.AppImage"
+        payload = b"#!/bin/sh\necho ok\n" * 64
+        sha = hashlib.sha256(payload).hexdigest()
+        manifest_bytes = json.dumps(
+            {
+                "schema_version": 1,
+                "version": "9.10.1",
+                "artifacts": {asset_name: {"sha256": sha, "size": len(payload)}},
+            }
+        ).encode("utf-8")
+        sig_bytes = sign_ed25519(seed, manifest_bytes).hex().encode("utf-8")
+
+        routes = {
+            f"/dl/{asset_name}": payload,
+            "/dl/update-manifest.json": manifest_bytes,
+            "/dl/update-manifest.json.sig": sig_bytes,
+        }
+
+        with _RangeHTTPServer(routes) as srv:
+            def _set_assets(asset_list):
+                routes["/releases"] = json.dumps(
+                    [
+                        {
+                            "tag_name": "v9.10.1",
+                            "draft": False,
+                            "prerelease": False,
+                            "published_at": "2026-12-14T12:00:00Z",
+                            "html_url": "https://github.com/Atom-66/TileSetMapMaker/releases/tag/v9.10.1",
+                            "body": "Release notes",
+                            "assets": asset_list,
+                        }
+                    ]
+                ).encode("utf-8")
+
+            # Case A: Release has update-manifest.json, but MISSING update-manifest.json.sig
+            _set_assets(
+                [
+                    {"name": asset_name, "browser_download_url": f"{srv.base_url}/dl/{asset_name}", "size": len(payload)},
+                    {"name": "update-manifest.json", "browser_download_url": f"{srv.base_url}/dl/update-manifest.json", "size": len(manifest_bytes)},
+                ]
+            )
+
+            mgr = UpdateManager(
+                config_manager=self.config,
+                current_version="9.10.0",
+                api_url=f"{srv.base_url}/releases",
+                public_key_hex=pub.hex(),
+                updates_dir=self.upd_dir,
+                allow_localhost=True,
+            )
+            mgr.distribution = DistributionInfo("appimage", os.path.join(self.tmp.name, "fake.AppImage"), True)
+            host = QMainWindow()
+            host.resize(800, 500)
+            toast = UpdateToastWidget(mgr, parent=host)
+            dlg = UpdateDialog(mgr, parent=host)
+
+            errors = []
+            mgr.error_occurred.connect(errors.append)
+
+            mgr.check_for_updates(user_initiated=True)
+            self.assertTrue(_pump_until(lambda: mgr.state == "available", timeout_ms=5000))
+            mgr.start_download()
+            self.assertTrue(_pump_until(lambda: mgr.state == "error", timeout_ms=5000))
+            self.assertEqual(errors[-1], tr("updater.err_missing_sig_file"))
+            self.assertEqual(
+                mgr.get_safe_release_url(),
+                "https://github.com/Atom-66/TileSetMapMaker/releases/tag/v9.10.1",
+            )
+            self.assertTrue(dlg.btn_open_release.isVisibleTo(dlg))
+            self.assertTrue(toast.btn_secondary.isVisibleTo(toast))
+
+            # Case B: Missing manifest entirely -> distinct updater.err_missing_manifest
+            _set_assets(
+                [
+                    {"name": asset_name, "browser_download_url": f"{srv.base_url}/dl/{asset_name}", "size": len(payload)},
+                ]
+            )
+            mgr.check_for_updates(user_initiated=True)
+            self.assertTrue(_pump_until(lambda: mgr.state == "available", timeout_ms=5000))
+            mgr.start_download()
+            self.assertTrue(_pump_until(lambda: mgr.state == "error", timeout_ms=5000))
+            self.assertEqual(errors[-1], tr("updater.err_missing_manifest"))
+
+            # Case C: Fix release with signed manifest -> Retry succeeds!
+            _set_assets(
+                [
+                    {"name": asset_name, "browser_download_url": f"{srv.base_url}/dl/{asset_name}", "size": len(payload)},
+                    {"name": "update-manifest.json", "browser_download_url": f"{srv.base_url}/dl/update-manifest.json", "size": len(manifest_bytes)},
+                    {"name": "update-manifest.json.sig", "browser_download_url": f"{srv.base_url}/dl/update-manifest.json.sig", "size": len(sig_bytes)},
+                ]
+            )
+            mgr.check_for_updates(user_initiated=True)
+            self.assertTrue(_pump_until(lambda: mgr.state == "available", timeout_ms=5000))
+            mgr.start_download()
+            self.assertTrue(_pump_until(lambda: mgr.state == "ready", timeout_ms=8000))
+            self.assertTrue(os.path.isfile(mgr.staged_file_path))
+
+            dlg.close()
+            host.close()
+            mgr.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

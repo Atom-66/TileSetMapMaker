@@ -138,6 +138,11 @@ class UpdateDialog(QDialog):
         self.btn_cancel.clicked.connect(self.update_manager.cancel_download)
         btn_row.addWidget(self.btn_cancel)
 
+        self.btn_open_release = QPushButton(tr("updater.btn_open_release_page"), self)
+        self.btn_open_release.setVisible(False)
+        self.btn_open_release.clicked.connect(self._on_open_release_clicked)
+        btn_row.addWidget(self.btn_open_release)
+
         self.btn_retry = QPushButton(tr("updater.btn_retry"), self)
         self.btn_retry.setVisible(False)
         self.btn_retry.clicked.connect(self._on_retry_clicked)
@@ -221,10 +226,14 @@ class UpdateDialog(QDialog):
     def _update_buttons(self) -> None:
         st = self.update_manager.state
         has_art = self.update_manager.latest_artifact is not None
+        has_release_url = bool(self.update_manager.get_safe_release_url())
         self.btn_check.setEnabled(st not in ("checking", "downloading", "verifying", "installing"))
         self.btn_download.setVisible(st == "available" and has_art)
         self.btn_cancel.setVisible(st == "downloading")
         self.btn_retry.setVisible(st == "error")
+        self.btn_open_release.setVisible(
+            has_release_url and (st == "error" or (st == "available" and not has_art))
+        )
         self.btn_restart.setVisible(st == "ready")
         self.btn_next_launch.setVisible(st == "ready")
         if st == "verifying":
@@ -294,11 +303,15 @@ class UpdateDialog(QDialog):
         self.lbl_status.setText(msg)
         self._update_buttons()
 
+    def _on_open_release_clicked(self) -> None:
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        url = self.update_manager.get_safe_release_url()
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
+
     def _on_retry_clicked(self) -> None:
-        if self.update_manager.latest_release and self.update_manager.latest_artifact:
-            self.update_manager.start_download()
-        else:
-            self.update_manager.check_for_updates(user_initiated=True)
+        self.update_manager.retry_last_operation()
 
     def _on_next_launch_clicked(self) -> None:
         if self.update_manager.schedule_install_on_next_launch():

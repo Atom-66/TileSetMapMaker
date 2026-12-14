@@ -39,9 +39,11 @@ from .installer import (
 )
 from .manifest import (
     GITHUB_API_RELEASES_URL,
+    TRUSTED_REPO,
     UPDATE_PUBLIC_KEY_HEX,
     UpdateArtifact,
     UpdateRelease,
+    diagnose_artifact_compatibility,
     is_trusted_download_url,
     parse_github_release,
     parse_sha256sums,
@@ -224,8 +226,11 @@ class _DownloadWorker(QThread):
                 return
 
             # 2. Fetch and cryptographically verify signed manifest BEFORE trusting download
-            if not self.release.manifest_url or not self.release.manifest_sig_url:
-                self.failed.emit(tr("updater.err_missing_signature"))
+            if not self.release.manifest_url:
+                self.failed.emit(tr("updater.err_missing_manifest"))
+                return
+            if not self.release.manifest_sig_url:
+                self.failed.emit(tr("updater.err_missing_sig_file"))
                 return
             manifest_bytes, _ = _http_get_bytes(
                 self.release.manifest_url, allow_localhost=self.allow_localhost
@@ -476,6 +481,7 @@ class UpdateManager(QObject):
 
         if error:
             self.last_error = error
+            self._last_failed_op = "check"
             self._set_state("error")
             if user_initiated:
                 self.error_occurred.emit(error)
@@ -527,8 +533,20 @@ class UpdateManager(QObject):
     def start_download(self) -> bool:
         if self._download_worker is not None and self._download_worker.isRunning():
             return False
-        if not self.latest_release or not self.latest_artifact:
+        if not self.latest_release:
+            self._last_failed_op = "check"
             self.error_occurred.emit(tr("updater.err_no_compatible_pkg"))
+            return False
+        if not self.latest_artifact:
+            status, norm_os, norm_arch = diagnose_artifact_compatibility(self.latest_release)
+            if status == "incompatible_arch":
+                msg = tr("updater.err_incompatible_arch", os=norm_os, arch=norm_arch)
+            else:
+                msg = tr("updater.err_no_package_os", os=norm_os)
+            self.last_error = msg
+            self._last_failed_op = "check"
+            self._set_state("error")
+            self.error_occurred.emit(msg)
             return False
         # Reuse existing verified staged file for the same version if already present
         if (
@@ -587,8 +605,25 @@ class UpdateManager(QObject):
     def _on_download_failed(self, error_msg: str) -> None:
         self._lock.release()
         self.last_error = error_msg
+        self._last_failed_op = "download"
         self._set_state("error")
         self.error_occurred.emit(error_msg)
+
+    def get_safe_release_url(self) -> str:
+        """Returns the official GitHub Release HTML URL if valid, else empty string."""
+        url = (self.latest_release.html_url if self.latest_release else "").strip()
+        prefix = f"https://github.com/{TRUSTED_REPO}/releases"
+        if url.startswith(prefix):
+            return url
+        return f"{prefix}/latest" if self.latest_release is not None else ""
+
+    def retry_last_operation(self) -> None:
+        """Retries the specific operation that last failed (check or download)."""
+        op = getattr(self, "_last_failed_op", "check")
+        if op == "download" and self.latest_release and self.latest_artifact:
+            self.start_download()
+        else:
+            self.check_for_updates(user_initiated=True)
 
     def _on_download_cancelled(self) -> None:
         self._lock.release()

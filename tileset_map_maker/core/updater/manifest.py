@@ -31,7 +31,7 @@ TRUSTED_DOWNLOAD_HOSTS = frozenset(
 # Ed25519 public key (64 hex chars) embedded at release time by the repository owner.
 # Private signing key MUST NEVER be stored in this repository or in distributed builds.
 # Generate a keypair with: python3 scripts/generate_update_manifest.py --keygen
-UPDATE_PUBLIC_KEY_HEX = ""
+UPDATE_PUBLIC_KEY_HEX = "71dcb9b1323b2fe7cccd0a5f547638dfc6f6c5063a827e9e97eb7fc6d96e7f86"
 
 _SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _SOURCE_ARCHIVE_SUFFIXES = (".tar.gz", ".tar.xz", ".tar.bz2", ".zip", ".src.tar.gz")
@@ -236,6 +236,23 @@ def select_compatible_artifact(
         if art.os_name == target_os and art.arch == target_arch:
             return art
     return None
+
+
+def diagnose_artifact_compatibility(
+    release: UpdateRelease,
+    os_name: Optional[str] = None,
+    arch: Optional[str] = None,
+) -> Tuple[str, str, str]:
+    """Return (status, norm_os, norm_arch) where status is 'ok', 'incompatible_arch', or 'no_package_os'."""
+    target_os = normalize_os_name(os_name)
+    target_arch = normalize_arch(arch)
+    os_matches = [art for art in release.artifacts if art.os_name == target_os]
+    if not os_matches:
+        return ("no_package_os", target_os, target_arch)
+    for art in os_matches:
+        if art.arch == target_arch:
+            return ("ok", target_os, target_arch)
+    return ("incompatible_arch", target_os, target_arch)
 
 
 def parse_sha256sums(text: str) -> Dict[str, str]:

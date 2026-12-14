@@ -353,7 +353,15 @@ jobs:
           python ../scripts/generate_update_manifest.py \
             --version "$VERSION" \
             --tag "$TAG" \
-            --artifacts-dir .
+            --artifacts-dir . \
+            --require-platforms windows,linux \
+            --require-signature \
+            --require-public-key \
+            --verify
+
+          for f in "update-manifest.json" "update-manifest.json.sig" "SHA256SUMS.txt"; do
+            test -s "$f" || { echo "ERROR: Missing or empty manifest/signature file: $f" >&2; exit 1; }
+          done
 
           RELEASE_FILES=(
             "$WIN_FILE"
@@ -361,14 +369,12 @@ jobs:
             "$SRC_FILE"
             "SHA256SUMS.txt"
             "update-manifest.json"
+            "update-manifest.json.sig"
             "LICENSE"
             "LICENSE.pl.md"
             "THIRD_PARTY_NOTICES.md"
             "AUTHORS.md"
           )
-          if [ -s "update-manifest.json.sig" ]; then
-            RELEASE_FILES+=("update-manifest.json.sig")
-          fi
 
           EXTRA_FLAGS=("--latest")
           if [[ "$VERSION" == *-* ]]; then
@@ -382,6 +388,15 @@ jobs:
             --title "TileSet Map Maker ${TAG}" \
             --notes-file "../release-notes.md" \
             "${EXTRA_FLAGS[@]}"
+
+          # Verify published release completeness (all binaries + signed manifest)
+          PUBLISHED_ASSETS=$(gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')
+          for req in "$WIN_FILE" "$LIN_FILE" "SHA256SUMS.txt" "update-manifest.json" "update-manifest.json.sig"; do
+            echo "$PUBLISHED_ASSETS" | grep -Fxq "$req" || {
+              echo "ERROR: Published release $TAG is missing required asset: $req" >&2
+              exit 1
+            }
+          done
 
           {
             echo "## Published TileSet Map Maker ${TAG} / Opublikowano TileSet Map Maker ${TAG}"

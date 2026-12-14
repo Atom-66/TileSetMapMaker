@@ -4,6 +4,17 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.10.1] - 2026-12-14
+
+### Naprawiono — Podpisywanie manifestów aktualizacji, weryfikacja wydań i obsługa błędów updatera
+- **Wymuszone podpisywanie i weryfikacja manifestów w CI (`scripts/generate_update_manifest.py`, `.github/workflows/build.yml`):**
+  - Dodano flagi `--require-signature`, `--require-public-key`, `--verify`, `--require-platforms windows,linux` oraz `--sign-existing` w `generate_update_manifest.py`.
+  - Zaktualizowano workflow GitHub Actions tak, aby blokował publikację niepodpisanych lub niekompletnych wydań, weryfikował podpis Ed25519 względem wbudowanego `UPDATE_PUBLIC_KEY_HEX` przed publikacją, zawsze dołączał `update-manifest.json.sig` oraz sprawdzał kompletność zasobów opublikowanego wydania.
+- **Rozróżnianie błędów updatera, poprawne Ponów i ręczne pobieranie (`manifest.py`, `manager.py`, `update_dialog.py`, `update_toast.py`, `localization.py`):**
+  - Rozdzielono komunikaty błędów dla braku `update-manifest.json`, braku `update-manifest.json.sig`, nieprawidłowego podpisu, nieskonfigurowanego klucza, niezgodnej sumy SHA-256, braku pakietu dla systemu, niezgodnej architektury CPU, błędu pobierania i błędu instalacji (pełne tłumaczenia EN/PL).
+  - Dodano bezpieczny przycisk **Otwórz stronę wydania** w `UpdateDialog` i `UpdateToastWidget` dla starszych, niepodpisanych wydań — bez omijania weryfikacji kryptograficznej.
+  - Przycisk *Ponów* ponawia dokładnie tę operację, która zakończyła się błędem (`check` lub `download`).
+
 ## [9.10.0] - 2026-12-14
 
 ### Naprawiono — Kompleksowy audyt ustawień i naprawa niedziałających opcji

@@ -326,7 +326,12 @@ class UpdateToastWidget(QFrame):
         self.btn_primary.setText(tr("updater.btn_retry"))
         self.btn_primary.setIcon(IconFactory.get_icon("refresh", 14))
         self.btn_primary.setVisible(True)
-        self.btn_secondary.setVisible(False)
+        has_release_url = bool(self.update_manager.get_safe_release_url())
+        if has_release_url:
+            self.btn_secondary.setText(tr("updater.btn_open_release_page"))
+            self.btn_secondary.setVisible(True)
+        else:
+            self.btn_secondary.setVisible(False)
         self.btn_row_widget.setVisible(True)
         self._show_toast()
 
@@ -340,6 +345,13 @@ class UpdateToastWidget(QFrame):
         self.setVisible(False)
 
     def _on_later_clicked(self) -> None:
+        if self._mode_state == "error":
+            from PyQt6.QtCore import QUrl
+            from PyQt6.QtGui import QDesktopServices
+            url = self.update_manager.get_safe_release_url()
+            if url:
+                QDesktopServices.openUrl(QUrl(url))
+            return
         if self._mode_state == "available" and self.update_manager.latest_release is not None:
             self._dismissed_available_version = self.update_manager.latest_release.version
         self.setVisible(False)
@@ -352,10 +364,7 @@ class UpdateToastWidget(QFrame):
             if self._on_restart_requested is not None:
                 self._on_restart_requested()
         elif self._mode_state == "error":
-            if self.update_manager.latest_release and self.update_manager.latest_artifact:
-                self.update_manager.start_download()
-            else:
-                self.update_manager.check_for_updates(user_initiated=True)
+            self.update_manager.retry_last_operation()
 
     def _retranslate(self, *_args) -> None:
         self.btn_close.setToolTip(tr("updater.toast.close_tooltip"))
