@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
 import sys
-from typing import Optional, Dict
+from typing import Any, Dict, Optional
 from PyQt6.QtCore import Qt, QSettings, QSize, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon
 from PyQt6.QtWidgets import (
