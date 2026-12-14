@@ -1368,6 +1368,32 @@ def _evaluate_crossroad_coherence(
     }
 
 
+def _is_flat_concentric_ring(src: QImage, ts: int, mat: dict) -> bool:
+    """Return True only when an empty-center 3x3 patch consists of smooth,
+    flat-colored concentric radial bands with outer-only corner quadrants
+    (not a textured pixel-art ring with organic foliage/grain along its arms)."""
+    ht = ts // 2
+    if ht < 2:
+        return False
+    is_out = mat["is_outer"]
+    for ox, oy in (
+        (0, 0),
+        (3 * ts - ht, 0),
+        (0, 3 * ts - ht),
+        (3 * ts - ht, 3 * ts - ht),
+    ):
+        if not all(is_out(src.pixel(ox + x, oy + y)) for y in range(ht) for x in range(ht)):
+            return False
+    denom = max(1, 2 * ts * (ts - 1))
+    diffs = 0
+    for oy in (0, 2 * ts):
+        for y in range(oy, oy + ts):
+            for x in range(ts, 2 * ts - 1):
+                if src.pixel(x, y) != src.pixel(x + 1, y):
+                    diffs += 1
+    return (diffs / denom) < 0.05
+
+
 def synthesize_vx_ace_from_3x3(
     patch_3x3: QImage,
     tile_size: int = 32,
@@ -1408,7 +1434,10 @@ def synthesize_vx_ace_from_3x3(
                 for y in range(ts, 2 * ts) for x in range(ts, 2 * ts))
     )
     detailed_shifts = None
-    if empty_center and (mat["contrast"] < 0.08 or mat["contrast"] >= 0.35):
+    if empty_center and (
+        mat["contrast"] < 0.08
+        or (mat["contrast"] >= 0.35 and _is_flat_concentric_ring(src, ts, mat))
+    ):
         balance = max(0.18, min(0.65, float(rim_balance)))
         if mat["contrast"] < 0.08:
             detailed_shifts = _detailed_ring_shifts(

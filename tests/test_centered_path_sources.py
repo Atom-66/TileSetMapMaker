@@ -692,3 +692,39 @@ class CenteredPathSourceTests(unittest.TestCase):
         tile = self.rendered_tile(source, 255 ^ MASK_NE)
         self.assertEqual(tile.pixelColor(26, 5).alpha(), 48)
         self.assertEqual(tile.pixelColor(26, 13).alpha(), 0)
+
+    def test_empty_3x3_organic_ring_is_invariant_to_background_brightness(self):
+        """An organic textured 3x3 ring with empty center must preserve its pixel-art detail
+        on bright high-contrast backgrounds just as well as on dark/medium backgrounds
+        (never collapsing into flat _sweep_path_cap stripes)."""
+        palette = (
+            QColor(70, 130, 50),
+            QColor(58, 114, 42),
+            QColor(88, 148, 62),
+            QColor(46, 94, 34),
+        )
+        results = {}
+        for label, bg in (("dark_sand", QColor(173, 132, 79)), ("light_sand", QColor(244, 215, 160))):
+            patch = QImage(96, 96, QImage.Format.Format_ARGB32)
+            patch.fill(bg)
+            for y in range(96):
+                for x in range(96):
+                    if 32 <= x < 64 and 32 <= y < 64:
+                        patch.setPixelColor(x, y, QColor(0, 0, 0, 0))
+                        continue
+                    # Irregular organic jagged contour with multi-shade grass grain
+                    jitter = ((x * 7 + y * 13) % 5) - 2
+                    dist = max(abs(x - 47.5), abs(y - 47.5)) + jitter
+                    if dist < 34:
+                        c = palette[(x * 3 + y * 5) % len(palette)]
+                        patch.setPixelColor(x, y, c)
+            source, _, _ = synthesize_from_tileset_context(patch, 0, 0, 32, mode="automatic", w_tiles=3, h_tiles=3)
+            hw = self.rendered_tile(source, MASK_E | MASK_W)
+            colors = len({hw.pixel(x, y) & 0xFFFFFF for y in range(8, 24) for x in range(32)})
+            hdiffs = sum(hw.pixel(x, y) != hw.pixel(x + 1, y) for y in range(8, 24) for x in range(31))
+            results[label] = (colors, hdiffs)
+
+        self.assertGreaterEqual(results["dark_sand"][0], 4)
+        self.assertGreaterEqual(results["light_sand"][0], 4)
+        # Light-sand horizontal pixel variation must stay comparable to dark-sand (no mechanical flattening)
+        self.assertGreaterEqual(results["light_sand"][1], int(results["dark_sand"][1] * 0.75))

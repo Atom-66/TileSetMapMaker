@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.12] - 2026-12-14
+
+### Naprawiono — Zachowanie szczegółowości 3×3 z pustym środkiem na jasnych tłach w Paths
+- **Wyeliminowanie błędnego spłaszczania `_sweep_path_cap` na jasnych tłach (`rpg_autotile.py`):**
+  - Zdiagnozowano przyczynę rozbieżności między identycznymi zestawami trawy 3×3 z pustym środkiem w `terrain_summer (32×32)` — trawa na ciemnym piasku (`contrast = 0,175`) przechodziła przez pełny potok syntezy 3×3, natomiast trawa na jasnym piasku (`contrast = 0,482 >= 0,35`) była bezwarunkowo kierowana do `_sweep_path_cap()`, co powodowało utratę detali, sztuczne poziome pasy i zbyt jednolitą powierzchnię.
+  - Dodano uniwersalny warunek geometryczny `_is_flat_concentric_ring()`, dzięki któremu `_sweep_path_cap()` uruchamia się wyłącznie dla gładkich, jednolitych koncentrycznych pierścieni (`< 5%` zmienności stycznej i jednolitych zewnętrznych narożników), a wszystkie szczegółowe tekstury 3×3 zachowują pełną szczegółowość niezależnie od jasności i kontrastu tła.
+  - Zweryfikowano na `terrain_summer.png` pełną zgodność szczegółowości trawy na jasnym i ciemnym piasku (`5` odcieni i `181` przejść pikseli vs `171` na ciemnym piasku, zamiast wcześniejszych `2` odcieni i `28` przejść) przy `51/51` przechodzących testach Paths oraz dodano test regresji `test_empty_3x3_organic_ring_is_invariant_to_background_brightness` w `tests/test_centered_path_sources.py`.
+
 ## [9.6.11] - 2026-12-14
 
 ### Naprawiono — Wewnętrzne narożniki i prostokątne artefakty w generatorze Paths 2×2

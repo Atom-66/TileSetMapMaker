@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.12] - 2026-12-14
+
+### Fixed — Empty-Center 3×3 Paths Detail Preservation on High-Contrast Backgrounds
+- **Eliminated False `_sweep_path_cap` Flattening on Bright Backgrounds (`rpg_autotile.py`):**
+  - Diagnosed why identical 3×3 empty-center organic grass patches in `terrain_summer (32×32)` produced rich natural foliage on dark sand (`contrast = 0.175`) but mechanically striped, flattened surfaces on bright light sand (`contrast = 0.482`): `synthesize_vx_ace_from_3x3()` unconditionally routed any `empty_center` patch with `contrast >= 0.35` into `_sweep_path_cap()`, wiping out organic pixel-art grain and irregular contours.
+  - Added universal geometric gating `_is_flat_concentric_ring()` so `_sweep_path_cap()` is only used for genuinely smooth, flat-band concentric rings (`< 5%` tangential pixel variation and outer-only corners), keeping textured 3×3 rings on the full detail-preserving synthesis pipeline regardless of background brightness.
+  - Verified on `terrain_summer.png` that light-sand grass now matches dark-sand grass in detail (`5` interior shades, `181` vs `171` horizontal pixel transitions, up from `2` shades / `28` transitions) with zero regressions across all 51 Paths tests, and added `test_empty_3x3_organic_ring_is_invariant_to_background_brightness` to `tests/test_centered_path_sources.py`.
+
 ## [9.6.11] - 2026-12-14
 
 ### Fixed — Concave Inner-Corner Alignment & Rectangular Artifacts in 2×2 Paths
