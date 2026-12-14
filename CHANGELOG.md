@@ -4,6 +4,35 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.6.3] - 2026-12-14
+
+### Fixed
+- **Minimap Layer Groups, Floating/Tabbed Lifecycle & Empty-Damage Safety (`MinimapWidget`):**
+  - Tracked effective layer group visibility and opacity (`project.get_effective_visible` / `get_effective_opacity`) in the minimap layout key so toggling a parent group immediately updates the overview.
+  - Eliminated blank flashes on `invalidate()` while visible, resolved Qt dock `visibilityChanged` / `isVisible()` timer startup races on tabbed and floating/multi-monitor panels (`set_panel_visible`, `resizeEvent`, `paintEvent` self-heal), and guarded empty damage rects in `_queue_damage()`.
+  - Expanded `tests/test_minimap_cache.py` with layer group visibility/opacity, continuous 5×5 brush paint/erase, and floating dock tests verified under both Rust Core and Python Fallback.
+
+## [9.6.2] - 2026-12-14
+
+### Fixed
+
+- Refresh the Minimap after painting, erasing, undoing edits and switching maps. Opening, importing or dropping a portable `.tmmap` project now connects the panel to the loaded map and its textures.
+
+### Performance
+
+- Keep a reduced-resolution overview and redraw edited regions in batches. Panning and zooming update the camera overlay independently. Hiding the panel pauses overview rendering.
+- The canvas tracks animations encountered while drawing, avoiding a full map scan on every animation tick.
+
+## [9.6.1] - 2026-12-14
+
+### Final Performance Optimizations, Regression Fixes & Repository Cleanup
+- **Zero-Copy Rust Flood Fill & Magic Wand (`grid_flood_fill_u8`):**
+  - Added zero-copy `grid_flood_fill_u8(&[u8], w, h, col, row) -> (coords, min_c, min_r, max_c, max_r)` to Rust Core (`tmm_native`), replacing 65,536-element `Vec<i32>` PyO3 conversions and 4 Python bounding-box generator passes — recovering and beating v9.4.0 on `wand_select_256x256` (`98.39 ms → 76.50 ms`, `-22%` vs v9.5.0).
+- **Lazy `MapItem` Slots (`_id`, `_properties`, `_property_types`) & Compact `TileFillCommand`:**
+  - Eliminated 32,768 empty-dict and 16,384 string allocations per 128×128 fill and skipped throwaway `before_non_empty` capture on Redo + O(1) bounds chunk dirtying — cutting `map_flood_fill_128x128_e2e` from `113.60 ms` to **`73.39 ms` (`-35%`)**, `map_flood_fill_128x128_undo_redo` from `92.18 ms` to **`48.78 ms` (`-47%`)**, `256×256` (10L) peak memory from `554.5 MB` to **`418.4 MB` RSS (`391.4 MB` PSS, `-25%`)**, and isolated `512×512` (2L) memory from `389.3 MB` to **`292.7 MB` RSS (`262.6 MB` PSS)**.
+- **Repository & Documentation Cleanup:**
+  - Completed the Rust migration and removed completed/obsolete roadmaps (`PERFORMANCE_ROADMAP.md`, `PERFORMANCE_ROADMAP.pl.md`) and superseded benchmark scripts/snapshots (`benchmarks/run_benchmarks.py`, `benchmarks/run_benchmarks_v2.py`, `after_v9.0.0.json`, `v2_python_fallback.json`, `v3_python_v9.5.0.json`), updating `README.md`, `README.pl.md`, and `build.py`.
+
 ## [9.6.0] - 2026-12-14
 
 ### Portable `.tmmap` v2 Project Format, Cross-Platform Paths & Missing Resources Recovery

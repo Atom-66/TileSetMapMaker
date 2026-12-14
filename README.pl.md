@@ -86,10 +86,10 @@ Zaznacz kafelek lub obszar w **Generatorze ścieżek**. Tryb **Automatyczny** na
 ## Architektura hybrydowa (Python + PyQt6 + Rust Core)
 
 Od wersji **v9.0.0** TileSet Map Maker wykorzystuje architekturę hybrydową:
-- **Python + PyQt6** do interfejsu, dokowania na wielu monitorach, motywów i zarządzania projektami, w połączeniu z **renderowaniem kafelkowym z Chunk Cache (32×32)** (`ChunkCache` + dirty regions + viewport culling).
-- **Kompilowany silnik Rust Core (`native/` → `tmm_native`, PyO3 + Rayon)** do obliczeniowo wymagających operacji: Flood Fill i diff RGBA w Edytorze pikselowym, wielowątkowej analizy cech i zgodności krawędzi w generatorze Paths, wypełniania mapy oraz skanowania przezroczystości.
+- **Python + PyQt6** do interfejsu, dokowania na wielu monitorach, motywów i zarządzania projektami, w połączeniu z **renderowaniem kafelkowym z podziałem Static/Dynamic Chunk Cache (16×16)** (`ChunkCache` + częściowa aktualizacja brudnych kafelków in-place + viewport culling).
+- **Kompilowany silnik Rust Core (`native/` → `tmm_native`, PyO3 + Rayon)** do obliczeniowo wymagających operacji: Flood Fill i diff RGBA w Edytorze pikselowym, wielowątkowej analizy cech i zgodności krawędzi w generatorze Paths, zero-copy Flood Fill i Różdżki (`grid_flood_fill_u8`) oraz skanowania przezroczystości — z automatycznym mechanizmem awaryjnym w czystym Pythonie.
 - **Brak wymagań dla użytkownika końcowego:** Oficjalne paczki Windows `.exe` i Linux `.AppImage` zawierają gotowy, skompilowany moduł Rust Core — użytkownik nie musi instalować Rusta ani Pythona.
-- **Szczegółowe benchmarki i mapa drogowa:** Zobacz [PERFORMANCE_ROADMAP.pl.md](PERFORMANCE_ROADMAP.pl.md).
+- **Powtarzalne benchmarki:** Uruchom `QT_QPA_PLATFORM=offscreen python3 benchmarks/run_benchmarks_v3.py` (wyniki w katalogu `benchmarks/`).
 
 ## Budowanie lokalne
 

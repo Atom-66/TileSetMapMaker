@@ -41,3 +41,14 @@
    - Do not rename existing public APIs, config keys, or file formats solely for linguistic reasons if it would break backward compatibility.
 6. **Verification:**
    - Always run `python3 scripts/check_i18n.py` before committing.
+
+## Repository-wide working practices
+
+- Check the current version before making changes. Apply Semantic Versioning once per implementation task. Use PATCH for fixes and incremental performance or UI work, MINOR for compatible features, and MAJOR for architectural or breaking changes. Analysis alone does not require a bump.
+- Synchronize application, Python and Rust package metadata, installers, package names, About information and documentation that identifies the current version. Prefer existing central version sources. Preserve changelog history and use dated, bilingual categories for changes actually delivered.
+- Preserve user edits, existing formats and compatibility with older projects, assets, preferences, themes and layouts. Ask before irreversible changes, data loss or a material scope change.
+- Inspect existing code and Git history when diagnosing regressions. Reuse existing implementations, preserve Python/PyQt6, Qt rendering, Rust Core and Python Fallback, and choose optimizations using measurements of interactive behavior.
+- Keep the repository focused. Put task reports in chat. Avoid new roadmaps, duplicate instructions, temporary diagnostics and unused artifacts. Verify that code, dependencies or assets are unused before removing them.
+- Preserve Windows and Linux packaging, bilingual release generation and the existing GitHub Actions workflows. Account for Windows 10/11, Wayland, X11, multiple screens and DPI settings. Distinguish simulated checks from tests on actual platforms.
+- Run relevant unit and integration tests, check compilation/imports, persistence and performance as appropriate, and run `git diff --check`. Report failures and untested platforms explicitly.
+- Summarize the cause, changes, key files, any removals, test results, remaining limitations and previous/new version in Polish. Supply a concise English Conventional Commit message. Commits, pushes, tags and release publication require explicit user instructions.

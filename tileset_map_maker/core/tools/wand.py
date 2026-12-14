@@ -35,13 +35,15 @@ class WandTool(BaseTool):
         target_tile = layer.get_tile(col, row)
 
         native = get_native_module()
+        bounds = None
         with OperationTimer("wand_select"):
-            if native is not None:
-                grid = [0] * (w * h)
+            if native is not None and hasattr(native, "grid_flood_fill_u8"):
+                grid = bytearray(w * h)
                 if target_tile is None:
-                    for tc, tr in layer.tiles.keys():
-                        if 0 <= tc < w and 0 <= tr < h:
-                            grid[tr * w + tc] = 1
+                    if layer.tiles:
+                        for tc, tr in layer.tiles.keys():
+                            if 0 <= tc < w and 0 <= tr < h:
+                                grid[tr * w + tc] = 1
                 else:
                     t_aid = target_tile.asset_id
                     t_sx = target_tile.source_x
@@ -55,7 +57,32 @@ class WandTool(BaseTool):
                             and curr.source_y == t_sy
                         ):
                             grid[tr * w + tc] = 1
-                visited: Set[Tuple[int, int]] = set(native.grid_flood_fill_i32(grid, w, h, col, row))
+                coords, min_c, min_r, max_c, max_r = native.grid_flood_fill_u8(
+                    bytes(grid), w, h, col, row
+                )
+                visited: Set[Tuple[int, int]] = set(coords)
+                if coords:
+                    bounds = (min_c, min_r, max_c, max_r)
+            elif native is not None:
+                grid_i32 = [0] * (w * h)
+                if target_tile is None:
+                    for tc, tr in layer.tiles.keys():
+                        if 0 <= tc < w and 0 <= tr < h:
+                            grid_i32[tr * w + tc] = 1
+                else:
+                    t_aid = target_tile.asset_id
+                    t_sx = target_tile.source_x
+                    t_sy = target_tile.source_y
+                    for (tc, tr), curr in layer.tiles.items():
+                        if (
+                            0 <= tc < w
+                            and 0 <= tr < h
+                            and curr.asset_id == t_aid
+                            and curr.source_x == t_sx
+                            and curr.source_y == t_sy
+                        ):
+                            grid_i32[tr * w + tc] = 1
+                visited = set(native.grid_flood_fill_i32(grid_i32, w, h, col, row))
             else:
                 def is_match(c: int, r: int) -> bool:
                     curr = layer.get_tile(c, r)
@@ -82,14 +109,24 @@ class WandTool(BaseTool):
                                 queue.append((nx, ny))
 
         self.selected_cells = visited
-        context.selected_cells.clear()
-        context.selected_cells = set(self.selected_cells)
+        context.selected_cells = visited.copy()
 
-        if visited:
-            min_c = min(c for c, r in visited)
-            max_c = max(c for c, r in visited)
-            min_r = min(r for c, r in visited)
-            max_r = max(r for c, r in visited)
+        if bounds is not None:
+            min_c, min_r, max_c, max_r = bounds
+            self.selection_rect = QRect(min_c, min_r, max_c - min_c + 1, max_r - min_r + 1)
+        elif visited:
+            it = iter(visited)
+            min_c, min_r = next(it)
+            max_c, max_r = min_c, min_r
+            for c, r in it:
+                if c < min_c:
+                    min_c = c
+                elif c > max_c:
+                    max_c = c
+                if r < min_r:
+                    min_r = r
+                elif r > max_r:
+                    max_r = r
             self.selection_rect = QRect(min_c, min_r, max_c - min_c + 1, max_r - min_r + 1)
         else:
             self.selection_rect = None

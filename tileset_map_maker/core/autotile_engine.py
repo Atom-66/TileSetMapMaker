@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Atom-66
 import logging
 from typing import Dict, List, Tuple, Optional, Set, Any
+from .asset_manager import ensure_autotile_registered
 from ..models.layer import Layer, MapItem, ItemType
 from ..models.project import Project
 from ..models.autotile import (
@@ -126,8 +127,7 @@ class AutoTileEngine:
             return False
         am = asset_manager or self.asset_manager
         if autotile.has_valid_atlas(am):
-            if am is not None and hasattr(am, "register_rpg_autotile"):
-                am.register_rpg_autotile(autotile)
+            ensure_autotile_registered(am, autotile)
             return True
         # Distinguish genuine missing/corrupt texture from headless logic-only unit tests
         # that construct a bare RPGAutotile without any backing asset in an empty AssetManager.
@@ -423,8 +423,8 @@ class AutoTileEngine:
         am = asset_manager or self.asset_manager
         if autotile.id not in self.rpg_autotiles:
             self.register_rpg_autotile(autotile, am)
-        elif am is not None and hasattr(am, "register_rpg_autotile"):
-            am.register_rpg_autotile(autotile)
+        else:
+            ensure_autotile_registered(am, autotile)
 
         # Multi-cell logical composition mode (2x2, 2x3, 3x3, WxH -> 1 indivisible unit)
         if getattr(autotile, "is_multi_cell_composition", False):

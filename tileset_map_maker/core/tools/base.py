@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Atom-66
 from abc import ABC
 from typing import List, Optional, Tuple, Dict, Any, Set
+from ..asset_manager import ensure_autotile_registered
 from ...models.layer import MapItem, Layer, ItemType
 from ...models.project import Project
 from ...models.asset import Asset, SelectedSubTile, AssetType, TilesetConfig
@@ -181,8 +182,7 @@ class BaseTool(ABC):
             sx, sy, sw, sh = autotile.get_tile_slice_for_mask(0, col, row)
             if sw <= 0 or sh <= 0 or sx < 0 or sy < 0:
                 return []
-            if context.asset_manager and hasattr(context.asset_manager, "register_rpg_autotile"):
-                context.asset_manager.register_rpg_autotile(autotile)
+            ensure_autotile_registered(context.asset_manager, autotile)
             item = MapItem(
                 asset_id=autotile.id,
                 col=col,

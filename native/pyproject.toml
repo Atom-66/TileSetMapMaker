@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "tmm-native"
-version = "9.0.0"
+dynamic = ["version"]
 requires-python = ">=3.10"
 license = { text = "GPL-2.0-or-later" }
 

@@ -50,12 +50,14 @@ class FillTool(BaseTool):
         native = get_native_module()
 
         with OperationTimer("map_flood_fill"):
-            if native is not None:
-                grid = [0] * (w * h)
+            bounds = None
+            if native is not None and hasattr(native, "grid_flood_fill_u8"):
+                grid = bytearray(w * h)
                 if target_tile is None:
-                    for (tc, tr) in layer.tiles.keys():
-                        if 0 <= tc < w and 0 <= tr < h:
-                            grid[tr * w + tc] = 1
+                    if layer.tiles:
+                        for (tc, tr) in layer.tiles.keys():
+                            if 0 <= tc < w and 0 <= tr < h:
+                                grid[tr * w + tc] = 1
                 else:
                     t_aid = target_tile.asset_id
                     t_sx = target_tile.source_x
@@ -71,7 +73,33 @@ class FillTool(BaseTool):
                                 and bool(curr.flip_y) == target_fy
                             ):
                                 grid[tr * w + tc] = 1
-                coords: List[Tuple[int, int]] = native.grid_flood_fill_i32(grid, w, h, col, row)
+                coords, min_c, min_r, max_c, max_r = native.grid_flood_fill_u8(
+                    bytes(grid), w, h, col, row
+                )
+                if coords:
+                    bounds = (min_c, min_r, max_c, max_r)
+            elif native is not None:
+                grid_i32 = [0] * (w * h)
+                if target_tile is None:
+                    for (tc, tr) in layer.tiles.keys():
+                        if 0 <= tc < w and 0 <= tr < h:
+                            grid_i32[tr * w + tc] = 1
+                else:
+                    t_aid = target_tile.asset_id
+                    t_sx = target_tile.source_x
+                    t_sy = target_tile.source_y
+                    for (tc, tr), curr in layer.tiles.items():
+                        if 0 <= tc < w and 0 <= tr < h:
+                            if (
+                                curr.asset_id == t_aid
+                                and curr.source_x == t_sx
+                                and curr.source_y == t_sy
+                                and int(round(curr.rotation)) % 360 == target_rot
+                                and bool(curr.flip_x) == target_fx
+                                and bool(curr.flip_y) == target_fy
+                            ):
+                                grid_i32[tr * w + tc] = 1
+                coords = native.grid_flood_fill_i32(grid_i32, w, h, col, row)
             else:
                 def is_match(c: int, r: int) -> bool:
                     curr = layer.get_tile(c, r)
@@ -105,7 +133,9 @@ class FillTool(BaseTool):
             avoid_adj = bool(context.brush_settings.avoid_adjacent)
             if not use_random:
                 if coords:
-                    before_non_empty = layer.fill_uniform_coords(coords, replacement_template)
+                    before_non_empty = layer.fill_uniform_coords(
+                        coords, replacement_template, bounds=bounds
+                    )
                     cmd = TileFillCommand(
                         context.project,
                         layer.id,
@@ -113,6 +143,7 @@ class FillTool(BaseTool):
                         before_non_empty,
                         replacement_template.clone(),
                         description="Wypełnienie wiadrem",
+                        bounds=bounds,
                     )
                     context.history_manager.push(cmd)
                 return

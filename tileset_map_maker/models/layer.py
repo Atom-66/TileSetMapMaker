@@ -109,7 +109,7 @@ class MapItem:
     """An individual tile or prop placed on a layer with full transform support."""
 
     __slots__ = (
-        "id",
+        "_id",
         "asset_id",
         "col",
         "row",
@@ -136,13 +136,46 @@ class MapItem:
         "terrain_type",
         "is_auto_tiled",
         "object_type",
-        "properties",
-        "property_types",
+        "_properties",
+        "_property_types",
         "interaction_label",
         "interaction_radius",
         "animation",
         "pixel_edits",
     )
+
+    @property
+    def id(self) -> str:
+        if self._id is None:
+            self._id = f"m_{_ITEM_ID_PREFIX}_{next(_ITEM_ID_SEQ)}"
+        return self._id
+
+    @id.setter
+    def id(self, value: Optional[str]) -> None:
+        self._id = value
+
+    def get_property(self, key: str) -> Any:
+        return self._properties.get(key) if self._properties else None
+
+    @property
+    def properties(self) -> Dict[str, Any]:
+        if self._properties is None:
+            self._properties = {}
+        return self._properties
+
+    @properties.setter
+    def properties(self, value: Optional[Dict[str, Any]]) -> None:
+        self._properties = value if value else None
+
+    @property
+    def property_types(self) -> Dict[str, str]:
+        if self._property_types is None:
+            self._property_types = {}
+        return self._property_types
+
+    @property_types.setter
+    def property_types(self, value: Optional[Dict[str, str]]) -> None:
+        self._property_types = value if value else None
 
     def __init__(
         self,
@@ -180,7 +213,7 @@ class MapItem:
         animation: Optional[Any] = None,
         pixel_edits: Optional[Dict[str, Any]] = None,
     ):
-        self.id = item_id or _next_item_id()
+        self._id = item_id
         self.asset_id = asset_id
         self.col = col
         self.row = row
@@ -207,8 +240,8 @@ class MapItem:
         self.terrain_type = terrain_type
         self.is_auto_tiled = is_auto_tiled
         self.object_type = object_type
-        self.properties = dict(properties or {})
-        self.property_types = dict(property_types or {})
+        self._properties = dict(properties) if properties else None
+        self._property_types = dict(property_types) if property_types else None
         self.interaction_label = interaction_label
         self.interaction_radius = max(0.0, float(interaction_radius))
         self.animation = copy.deepcopy(animation) if isinstance(animation, (dict, list)) else animation
@@ -225,7 +258,7 @@ class MapItem:
     def fast_clone_at(self, col: int, row: int) -> "MapItem":
         """Ultra-fast tile clone for bulk uniform fills (100% equivalent to clone() + col/row)."""
         c = MapItem.__new__(MapItem)
-        c.id = f"m_{_ITEM_ID_PREFIX}_{next(_ITEM_ID_SEQ)}"
+        c._id = None
         c.asset_id = self.asset_id
         c.col = col
         c.row = row
@@ -252,8 +285,8 @@ class MapItem:
         c.terrain_type = self.terrain_type
         c.is_auto_tiled = self.is_auto_tiled
         c.object_type = self.object_type
-        c.properties = copy.deepcopy(self.properties) if self.properties else {}
-        c.property_types = dict(self.property_types) if self.property_types else {}
+        c._properties = copy.deepcopy(self._properties) if self._properties else None
+        c._property_types = dict(self._property_types) if self._property_types else None
         c.interaction_label = self.interaction_label
         c.interaction_radius = self.interaction_radius
         c.animation = (
@@ -266,7 +299,7 @@ class MapItem:
 
     def clone(self, preserve_id: bool = False) -> "MapItem":
         cloned = MapItem.__new__(MapItem)
-        cloned.id = self.id if preserve_id else _next_item_id()
+        cloned._id = self.id if preserve_id else None
         cloned.asset_id = self.asset_id
         cloned.col = self.col
         cloned.row = self.row
@@ -293,8 +326,8 @@ class MapItem:
         cloned.terrain_type = self.terrain_type
         cloned.is_auto_tiled = self.is_auto_tiled
         cloned.object_type = self.object_type
-        cloned.properties = copy.deepcopy(self.properties) if self.properties else {}
-        cloned.property_types = dict(self.property_types) if self.property_types else {}
+        cloned._properties = copy.deepcopy(self._properties) if self._properties else None
+        cloned._property_types = dict(self._property_types) if self._property_types else None
         cloned.interaction_label = self.interaction_label
         cloned.interaction_radius = self.interaction_radius
         cloned.animation = (
@@ -450,6 +483,18 @@ class Layer:
             self._chunk_revisions.clear()
             self._dirty_cells.clear()
 
+    @property
+    def revision(self) -> int:
+        return self._revision
+
+    @property
+    def clear_revision(self) -> int:
+        return self._clear_revision
+
+    def changed_chunks_since(self, revision: int):
+        """Read changed chunks without consuming another renderer's dirty cells."""
+        return (chunk for chunk, last_edit in self._chunk_revisions.items() if last_edit > revision)
+
     def pop_dirty_cells(self, cx: int, cy: int) -> Optional[set[Tuple[int, int]]]:
         """Pops pending dirty cells for chunk (cx, cy) if small enough for in-place patching."""
         return self._dirty_cells.pop((cx, cy), None)
@@ -494,62 +539,218 @@ class Layer:
             chunk_revs[ck] = rev
             dirty_cells.pop(ck, None)
 
+    def _mark_bounds_dirty(
+        self, bounds: Tuple[int, int, int, int]
+    ) -> None:
+        cs = self.CHUNK_SIZE
+        min_c, min_r, max_c, max_r = bounds
+        self._revision += 1
+        rev = self._revision
+        chunk_revs = self._chunk_revisions
+        dirty_cells = self._dirty_cells
+        for cr in range(min_r // cs, max_r // cs + 1):
+            for cc in range(min_c // cs, max_c // cs + 1):
+                ck = (cc, cr)
+                chunk_revs[ck] = rev
+                dirty_cells.pop(ck, None)
+
     def fill_uniform_coords(
         self,
         coords: List[Tuple[int, int]],
         template: MapItem,
+        *,
+        capture_before: bool = True,
+        bounds: Optional[Tuple[int, int, int, int]] = None,
     ) -> Dict[Tuple[int, int], MapItem]:
         """Writes `template` clones directly into `self.tiles` for all `coords` with zero
         intermediate dicts, marking touched chunks dirty once. Returns only non-empty prior tiles."""
         if not coords:
             return {}
         tiles = self.tiles
-        cs = self.CHUNK_SIZE
         before_non_empty: Dict[Tuple[int, int], MapItem] = {}
-        dirty_chunks: set[Tuple[int, int]] = set()
-        fast_clone = template.fast_clone_at
-        for coord in coords:
-            prev = tiles.get(coord)
-            if prev is not None:
-                before_non_empty[coord] = prev
-            col, row = coord
-            tiles[coord] = fast_clone(col, row)
-            dirty_chunks.add((col // cs, row // cs))
-        self._revision += 1
-        rev = self._revision
-        chunk_revs = self._chunk_revisions
-        dirty_cells = self._dirty_cells
-        for ck in dirty_chunks:
-            chunk_revs[ck] = rev
-            dirty_cells.pop(ck, None)
+
+        # Fast inline path when template has no deep-copied dicts/lists (99% of uniform fills)
+        simple_template = (
+            not template._properties
+            and not template._property_types
+            and template.animation is None
+            and template.pixel_edits is None
+        )
+
+        if simple_template:
+            item_new = MapItem.__new__
+            item_cls = MapItem
+            tile_type = ItemType.TILE
+            aid = template.asset_id
+            ox = template.offset_x
+            oy = template.offset_y
+            sx = template.source_x
+            sy = template.source_y
+            sw = template.source_w
+            sh = template.source_h
+            dw = template.dest_w
+            dh = template.dest_h
+            fx = template.flip_x
+            fy = template.flip_y
+            rot = template.rotation
+            scx = template.scale_x
+            scy = template.scale_y
+            ax = template.anchor_x
+            ay = template.anchor_y
+            frx = template.free_x
+            fry = template.free_y
+            zi = template.z_index
+            gid = template.group_id
+            tt = template.terrain_type
+            iat = template.is_auto_tiled
+            ot = template.object_type
+            il = template.interaction_label
+            ir = template.interaction_radius
+
+            if capture_before and tiles:
+                tiles_get = tiles.get
+                for coord in coords:
+                    prev = tiles_get(coord)
+                    if prev is not None:
+                        before_non_empty[coord] = prev
+                    c = item_new(item_cls)
+                    c._id = None
+                    c.asset_id = aid
+                    c.col, c.row = coord
+                    c.item_type = tile_type
+                    c.offset_x = ox
+                    c.offset_y = oy
+                    c.source_x = sx
+                    c.source_y = sy
+                    c.source_w = sw
+                    c.source_h = sh
+                    c.dest_w = dw
+                    c.dest_h = dh
+                    c.flip_x = fx
+                    c.flip_y = fy
+                    c.rotation = rot
+                    c.scale_x = scx
+                    c.scale_y = scy
+                    c.anchor_x = ax
+                    c.anchor_y = ay
+                    c.free_x = frx
+                    c.free_y = fry
+                    c.z_index = zi
+                    c.group_id = gid
+                    c.terrain_type = tt
+                    c.is_auto_tiled = iat
+                    c.object_type = ot
+                    c._properties = None
+                    c._property_types = None
+                    c.interaction_label = il
+                    c.interaction_radius = ir
+                    c.animation = None
+                    c.pixel_edits = None
+                    tiles[coord] = c
+            else:
+                for coord in coords:
+                    c = item_new(item_cls)
+                    c._id = None
+                    c.asset_id = aid
+                    c.col, c.row = coord
+                    c.item_type = tile_type
+                    c.offset_x = ox
+                    c.offset_y = oy
+                    c.source_x = sx
+                    c.source_y = sy
+                    c.source_w = sw
+                    c.source_h = sh
+                    c.dest_w = dw
+                    c.dest_h = dh
+                    c.flip_x = fx
+                    c.flip_y = fy
+                    c.rotation = rot
+                    c.scale_x = scx
+                    c.scale_y = scy
+                    c.anchor_x = ax
+                    c.anchor_y = ay
+                    c.free_x = frx
+                    c.free_y = fry
+                    c.z_index = zi
+                    c.group_id = gid
+                    c.terrain_type = tt
+                    c.is_auto_tiled = iat
+                    c.object_type = ot
+                    c._properties = None
+                    c._property_types = None
+                    c.interaction_label = il
+                    c.interaction_radius = ir
+                    c.animation = None
+                    c.pixel_edits = None
+                    tiles[coord] = c
+        else:
+            fast_clone = template.fast_clone_at
+            if capture_before and tiles:
+                tiles_get = tiles.get
+                for coord in coords:
+                    prev = tiles_get(coord)
+                    if prev is not None:
+                        before_non_empty[coord] = prev
+                    tiles[coord] = fast_clone(coord[0], coord[1])
+            else:
+                for coord in coords:
+                    tiles[coord] = fast_clone(coord[0], coord[1])
+
+        if bounds is not None:
+            self._mark_bounds_dirty(bounds)
+        else:
+            cs = self.CHUNK_SIZE
+            dirty_chunks: set[Tuple[int, int]] = set()
+            for col, row in coords:
+                dirty_chunks.add((col // cs, row // cs))
+            self._revision += 1
+            rev = self._revision
+            chunk_revs = self._chunk_revisions
+            dirty_cells = self._dirty_cells
+            for ck in dirty_chunks:
+                chunk_revs[ck] = rev
+                dirty_cells.pop(ck, None)
         return before_non_empty
 
     def restore_coords_snapshot(
         self,
         coords: List[Tuple[int, int]],
         before_non_empty: Dict[Tuple[int, int], MapItem],
+        *,
+        bounds: Optional[Tuple[int, int, int, int]] = None,
     ) -> None:
         """Restores `before_non_empty` (removing empty cells) in one pass for O(N) zero-clone Undo."""
         if not coords:
             return
         tiles = self.tiles
-        cs = self.CHUNK_SIZE
-        dirty_chunks: set[Tuple[int, int]] = set()
-        before_get = before_non_empty.get
-        for coord in coords:
-            prev = before_get(coord)
-            if prev is None:
-                tiles.pop(coord, None)
-            else:
-                tiles[coord] = prev
-            dirty_chunks.add((coord[0] // cs, coord[1] // cs))
-        self._revision += 1
-        rev = self._revision
-        chunk_revs = self._chunk_revisions
-        dirty_cells = self._dirty_cells
-        for ck in dirty_chunks:
-            chunk_revs[ck] = rev
-            dirty_cells.pop(ck, None)
+        if not before_non_empty:
+            tiles_pop = tiles.pop
+            for coord in coords:
+                tiles_pop(coord, None)
+        else:
+            before_get = before_non_empty.get
+            tiles_pop = tiles.pop
+            for coord in coords:
+                prev = before_get(coord)
+                if prev is None:
+                    tiles_pop(coord, None)
+                else:
+                    tiles[coord] = prev
+
+        if bounds is not None:
+            self._mark_bounds_dirty(bounds)
+        else:
+            cs = self.CHUNK_SIZE
+            dirty_chunks: set[Tuple[int, int]] = set()
+            for col, row in coords:
+                dirty_chunks.add((col // cs, row // cs))
+            self._revision += 1
+            rev = self._revision
+            chunk_revs = self._chunk_revisions
+            dirty_cells = self._dirty_cells
+            for ck in dirty_chunks:
+                chunk_revs[ck] = rev
+                dirty_cells.pop(ck, None)
 
     def get_tile(self, col: int, row: int) -> Optional[MapItem]:
         return self.tiles.get((col, row))

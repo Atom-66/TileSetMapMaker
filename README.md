@@ -86,10 +86,10 @@ Select a tile or a region in **Paths Generator**. **Automatic** uses recognized 
 ## Hybrid Architecture (Python + PyQt6 + Rust Core)
 
 Since **v9.0.0**, TileSet Map Maker uses a hybrid architecture:
-- **Python + PyQt6** for UI, multi-monitor docking, themes, and project management, paired with **32×32 Chunk-Cached Rendering** (`ChunkCache` + dirty-region invalidation + viewport culling).
-- **Compiled Rust Core (`native/` → `tmm_native`, PyO3 + Rayon)** for compute-heavy pixel flood fill, non-destructive RGBA diffing, multi-core Paths tile feature & edge compatibility analysis, map flood fill, and alpha scanning.
+- **Python + PyQt6** for UI, multi-monitor docking, themes, and project management, paired with **16×16 Static/Dynamic Chunk-Cached Rendering** (`ChunkCache` + in-place dirty-cell patching + viewport culling).
+- **Compiled Rust Core (`native/` → `tmm_native`, PyO3 + Rayon)** for compute-heavy pixel flood fill, non-destructive RGBA diffing, multi-core Paths tile feature & edge compatibility analysis, zero-copy map flood fill & magic wand selection (`grid_flood_fill_u8`), and alpha scanning, with an automatic pure-Python fallback.
 - **Zero-setup for end users:** Official Windows `.exe` and Linux `.AppImage` releases bundle the compiled Rust Core binary automatically — end users do not need Rust or Python installed.
-- **Detailed benchmarks & roadmap:** See [PERFORMANCE_ROADMAP.md](PERFORMANCE_ROADMAP.md).
+- **Reproducible benchmarks:** Run `QT_QPA_PLATFORM=offscreen python3 benchmarks/run_benchmarks_v3.py` (results stored in `benchmarks/`).
 
 ## Building Locally
 

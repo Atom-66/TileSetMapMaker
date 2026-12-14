@@ -80,6 +80,20 @@ fn grid_flood_fill_i32(
     py.allow_threads(|| map::grid_flood_fill_i32_rs(&grid, width, height, start_col, start_row))
 }
 
+/// Zero-copy scanline flood fill over a flat `u8` (`bytes`/`bytearray`) mask/grid.
+/// Returns `(coords, min_col, min_row, max_col, max_row)`.
+#[pyfunction]
+fn grid_flood_fill_u8(
+    py: Python<'_>,
+    grid: &[u8],
+    width: usize,
+    height: usize,
+    start_col: usize,
+    start_row: usize,
+) -> (Vec<(usize, usize)>, usize, usize, usize, usize) {
+    py.allow_threads(|| map::grid_flood_fill_u8_rs(grid, width, height, start_col, start_row))
+}
+
 /// Parallel Paths tile feature extraction + optional edge compatibility matrix (Rayon).
 #[pyfunction]
 #[pyo3(signature = (rgba, img_w, img_h, start_col, start_row, cols, rows, tw, th, compat_dir=None))]
@@ -150,6 +164,7 @@ fn tmm_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(diff_rgba_buffers, m)?)?;
     m.add_function(wrap_pyfunction!(pixel_flood_fill_rgba, m)?)?;
     m.add_function(wrap_pyfunction!(grid_flood_fill_i32, m)?)?;
+    m.add_function(wrap_pyfunction!(grid_flood_fill_u8, m)?)?;
     m.add_function(wrap_pyfunction!(analyze_tileset_features_rgba, m)?)?;
     m.add_function(wrap_pyfunction!(rayon_num_threads, m)?)?;
     Ok(())

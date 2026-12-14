@@ -362,6 +362,7 @@ class MainWindow(QMainWindow):
         self.minimap_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.minimap_widget = MinimapWidget(self.project, self.render_engine, self.canvas, self.minimap_dock)
         self.minimap_dock.setWidget(self.minimap_widget)
+        self.minimap_dock.visibilityChanged.connect(self.minimap_widget.set_panel_visible)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.minimap_dock)
 
         # Unified multi-monitor DockManager for all dockable panels
@@ -1369,6 +1370,7 @@ class MainWindow(QMainWindow):
             self.tileset_palette.edit_source_tiles_requested.connect(self.open_pixel_editor_for_source)
             self.tileset_palette.canvas.edit_source_tiles_requested.connect(self.open_pixel_editor_for_source)
         self.properties_panel.object_changed.connect(self.canvas.update)
+        self.properties_panel.object_changed.connect(self.minimap_widget.invalidate)
 
         self.asset_manager.asset_selected.connect(self._on_asset_selected)
         self.history_manager.history_changed.connect(self._on_history_changed)
@@ -1762,6 +1764,8 @@ class MainWindow(QMainWindow):
         self.act_redo.setToolTip(
             tr("tooltip.redo_action", desc=redo_desc) if redo_desc else tr("tooltip.redo")
         )
+        if hasattr(self, "minimap_widget") and not self.history_manager.last_change_was_tile_edit:
+            self.minimap_widget.invalidate()
         self._update_title()
         self.canvas.update()
 
@@ -1782,20 +1786,7 @@ class MainWindow(QMainWindow):
             elif os.path.isfile(p):
                 ext = os.path.splitext(p)[1].lower()
                 if ext == ".tmmap":
-                    proj = ProjectIO.load_project(p, self.asset_manager, autotile_engine=self.autotile_engine)
-                    if proj:
-                        self.project = proj
-                        self.map_histories.clear()
-                        self._set_active_history_manager(self.get_map_history(self.project.active_map_id))
-                        self.canvas.set_project(self.project)
-                        self.stamp_manager.bind_project(self.project)
-                        self.layer_panel.set_project(self.project)
-                        self.map_tab_bar.set_project(self.project)
-                        self.properties_panel.set_project(self.project)
-                        self.tileset_palette.refresh_tilesets()
-                        self.tileset_palette.refresh_autotiles()
-                        self._update_title()
-                        self._update_status_bar()
+                    self.open_project(p)
                 elif ext in [".png", ".jpg", ".jpeg", ".bmp", ".webp"]:
                     from ..models.asset import TilesetConfig
                     imp_cfg = self.config_manager.get_import_settings()
@@ -2271,7 +2262,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "stamps_panel") and self.stamps_panel and hasattr(self.stamps_panel, "refresh"):
             self.stamps_panel.refresh()
         if hasattr(self, "minimap_widget") and self.minimap_widget:
-            self.minimap_widget.update()
+            self.minimap_widget.invalidate()
         if hasattr(self, "canvas") and self.canvas:
             self.canvas.update()
 
@@ -2304,7 +2295,7 @@ class MainWindow(QMainWindow):
         if not path:
             return
         ext = os.path.splitext(path)[1].casefold()
-        if ext == ".tmx":
+        if ext in {".tmmap", ".tmx"}:
             self.open_project(path)
             return
         if ext == ".png":
@@ -2504,7 +2495,7 @@ class MainWindow(QMainWindow):
                 self.tileset_palette.refresh_tilesets()
             self.canvas.update()
             if hasattr(self, "minimap_widget") and self.minimap_widget:
-                self.minimap_widget.update()
+                self.minimap_widget.invalidate()
             if hasattr(self, "history_panel") and self.history_panel:
                 self.history_panel.refresh()
 
@@ -2526,7 +2517,7 @@ class MainWindow(QMainWindow):
                 self.tileset_palette.canvas.update()
             self.canvas.update()
             if hasattr(self, "minimap_widget") and self.minimap_widget:
-                self.minimap_widget.update()
+                self.minimap_widget.invalidate()
 
     def open_export_selected_tiles_dialog(self) -> None:
         """Opens Export Selected Tiles dialog for the active map selection."""

@@ -250,6 +250,8 @@ class MapModel:
                     and collision.y < new_height * self.tile_size
                 ]
 
+        for layer in self.layers:
+            layer.bump_revision()
         self.map_width = new_width
         self.map_height = new_height
         self.is_modified = True

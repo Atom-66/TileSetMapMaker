@@ -19,6 +19,13 @@ logger = logging.getLogger("AssetManager")
 MAX_EMBEDDED_RESOURCE_BYTES = 128 * 1024 * 1024  # 128 MB per single embedded image
 
 
+def ensure_autotile_registered(asset_manager, autotile):
+    """Painting an existing Path only needs its atlas to be available."""
+    if (hasattr(asset_manager, "register_rpg_autotile")
+            and getattr(asset_manager, "rpg_autotiles", {}).get(autotile.id) is not autotile):
+        asset_manager.register_rpg_autotile(autotile)
+
+
 def is_safe_archive_member(member_name: str) -> bool:
     """Validates a ZIP archive member path against path traversal and unsafe characters."""
     if not member_name or "\x00" in member_name:
@@ -862,17 +869,8 @@ class AssetManager(QObject):
         if node and asset_id in node.asset_ids:
             node.asset_ids.remove(asset_id)
 
-        # Clear caches
-        self._pixmap_cache.pop(asset_id, None)
-        self._image_cache.pop(asset_id, None)
-        for key in [
-            key for key in self._tile_region_cache if key[0] == asset_id
-        ]:
-            self._tile_region_cache.pop(key, None)
+        self.invalidate_asset_caches(asset_id)
         self._missing_asset_ids.discard(asset_id)
-        for (aid, size) in list(self._thumbnail_cache.keys()):
-            if aid == asset_id:
-                del self._thumbnail_cache[(aid, size)]
 
         if self.selected_item == asset or (
             isinstance(self.selected_item, SelectedSubTile)

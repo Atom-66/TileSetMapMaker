@@ -96,6 +96,7 @@ class TileFillCommand(Command):
         before_non_empty: Dict[Tuple[int, int], MapItem],
         after_template: MapItem,
         description: str = "Wypełnienie wiadrem",
+        bounds: Optional[Tuple[int, int, int, int]] = None,
     ):
         super().__init__(description)
         self.project = project
@@ -103,19 +104,29 @@ class TileFillCommand(Command):
         self.coords = coords
         self.before_non_empty = before_non_empty
         self.after_template = after_template
+        self.bounds = bounds
 
     def execute(self) -> None:
         layer = self.project.get_layer(self.layer_id)
         if not layer:
             return
-        layer.fill_uniform_coords(self.coords, self.after_template)
+        layer.fill_uniform_coords(
+            self.coords,
+            self.after_template,
+            capture_before=False,
+            bounds=self.bounds,
+        )
         self.project.is_modified = True
 
     def undo(self) -> None:
         layer = self.project.get_layer(self.layer_id)
         if not layer:
             return
-        layer.restore_coords_snapshot(self.coords, self.before_non_empty)
+        layer.restore_coords_snapshot(
+            self.coords,
+            self.before_non_empty,
+            bounds=self.bounds,
+        )
         self.project.is_modified = True
 
 
@@ -265,6 +276,7 @@ class LayerClearCommand(Command):
         layer.collisions = [
             collision.clone() for collision in self.collisions
         ]
+        layer.bump_revision()
         self.project.is_modified = True
 
 
@@ -323,6 +335,7 @@ class HistoryManager(QObject):
 
     def __init__(self, max_history: int = 100):
         super().__init__()
+        self.last_change_was_tile_edit = False
         self.max_history = max_history
         self.undo_stack: List[Command] = []
         self.redo_stack: List[Command] = []
@@ -333,7 +346,7 @@ class HistoryManager(QObject):
         if len(self.undo_stack) > self.max_history:
             self.undo_stack.pop(0)
         self.redo_stack.clear()
-        self._notify()
+        self._notify(command)
 
     def undo(self) -> bool:
         if not self.undo_stack:
@@ -341,7 +354,7 @@ class HistoryManager(QObject):
         cmd = self.undo_stack.pop()
         cmd.undo()
         self.redo_stack.append(cmd)
-        self._notify()
+        self._notify(cmd)
         return True
 
     def redo(self) -> bool:
@@ -350,7 +363,7 @@ class HistoryManager(QObject):
         cmd = self.redo_stack.pop()
         cmd.redo()
         self.undo_stack.append(cmd)
-        self._notify()
+        self._notify(cmd)
         return True
 
     def can_undo(self) -> bool:
@@ -370,7 +383,8 @@ class HistoryManager(QObject):
         self.redo_stack.clear()
         self._notify()
 
-    def _notify(self) -> None:
+    def _notify(self, command: Optional[Command] = None) -> None:
+        self.last_change_was_tile_edit = isinstance(command, (TileBatchCommand, TileFillCommand, StampPlacementCommand))
         undo_desc = self.undo_stack[-1].description if self.undo_stack else ""
         redo_desc = self.redo_stack[-1].description if self.redo_stack else ""
         self.history_changed.emit(self.can_undo(), self.can_redo(), undo_desc, redo_desc)

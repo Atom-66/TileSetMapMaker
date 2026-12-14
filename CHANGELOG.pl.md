@@ -4,6 +4,35 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.6.3] - 2026-12-14
+
+### Naprawiono
+- **Minimapa: grupy warstw, cykl życia panelu pływającego/zakładkowego i puste regiony (`MinimapWidget`):**
+  - Uwzględniono efektywną widoczność i krycie grup warstw (`project.get_effective_visible` / `get_effective_opacity`) w kluczu układu minimapy, dzięki czemu przełączanie widoczności grupy natychmiast odświeża podgląd.
+  - Wyeliminowano mignięcie pustego obrazu po `invalidate()` na widocznym panelu, naprawiono wyścigi uruchamiania timera `visibilityChanged` / `isVisible()` przy przełączaniu zakładek i odłączaniu panelu na drugi monitor (`set_panel_visible`, `resizeEvent`, zabezpieczenie w `paintEvent`) oraz dodano ochronę przed pustymi prostokątami w `_queue_damage()`.
+  - Rozszerzono `tests/test_minimap_cache.py` o testy grup warstw, ciągłego malowania/usuwania pędzlem 5×5 i odłączonego panelu `QDockWidget` zweryfikowane na Rust Core i Python Fallback.
+
+## [9.6.2] - 2026-12-14
+
+### Naprawiono
+
+- Minimapa odświeża się po malowaniu, usuwaniu kafelków, cofnięciu edycji i przełączeniu mapy. Otwarcie, zaimportowanie lub przeciągnięcie przenośnego projektu `.tmmap` do edytora podłącza panel do wczytanej mapy i jej tekstur.
+
+### Wydajność
+
+- Minimapa przechowuje podgląd w zmniejszonej rozdzielczości i grupuje odświeżanie zmienionych regionów. Przesuwanie mapy i zmiana powiększenia aktualizują prostokąt kamery niezależnie od obrazu. Ukrycie panelu wstrzymuje renderowanie podglądu.
+- Płótno zapamiętuje animacje napotkane podczas rysowania, dzięki czemu zegar animacji pomija skanowanie całej mapy.
+
+## [9.6.1] - 2026-12-14
+
+### Końcowe optymalizacje wydajności, usunięcie regresji i uporządkowanie repozytorium
+- **Zero-copy Flood Fill i Różdżka w Rust (`grid_flood_fill_u8`):**
+  - Dodano zero-copy `grid_flood_fill_u8(&[u8], w, h, col, row) -> (coords, min_c, min_r, max_c, max_r)` w Rust Core (`tmm_native`), eliminując konwersję `Vec<i32>` dla 65 536 elementów oraz 4 przebiegi generatorów Pythona dla bounding-boxa — `wand_select_256x256` przyspieszyło z `98,39 ms` do **`76,50 ms`** (`-22%` względem v9.5.0, szybciej niż v9.4.0).
+- **Leniwe sloty `MapItem` (`_id`, `_properties`, `_property_types`) oraz szybki `TileFillCommand`:**
+  - Wyeliminowano 32 768 pustych słowników i 16 384 alokacji stringów na każde wypełnienie 128×128 oraz zbędne budowanie `before_non_empty` przy Redo i przeliczanie chunków po bounding-boxie — `map_flood_fill_128x128_e2e` spadło ze `113,60 ms` do **`73,39 ms` (`-35%`)**, `map_flood_fill_128x128_undo_redo` z `92,18 ms` do **`48,78 ms` (`-47%`)**, szczytowy RSS/PSS dla `256×256` (10L) z `554,5 MB` do **`418,4 MB` RSS (`391,4 MB` PSS, `-25%`)**, a izolowany `512×512` (2L) z `389,3 MB` do **`292,7 MB` RSS (`262,6 MB` PSS)**.
+- **Uporządkowanie repozytorium i dokumentacji:**
+  - Zakończono zasadniczą migrację do Rust oraz usunięto zakończoną mapę drogową (`PERFORMANCE_ROADMAP.md`, `PERFORMANCE_ROADMAP.pl.md`) i przestarzałe skrypty/zrzuty benchmarków (`benchmarks/run_benchmarks.py`, `benchmarks/run_benchmarks_v2.py`, `after_v9.0.0.json`, `v2_python_fallback.json`, `v3_python_v9.5.0.json`), aktualizując `README.md`, `README.pl.md` i `build.py`.
+
 ## [9.6.0] - 2026-12-14
 
 ### Przenośny format projektu `.tmmap` v2, ścieżki wieloplatformowe i odzyskiwanie brakujących zasobów

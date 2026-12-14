@@ -68,6 +68,12 @@ class TestPathPresetPaintIdentity(unittest.TestCase):
                 window.project = project
                 window.history_manager = HistoryManager()
                 window.canvas.set_project(project)
+                overview = window.minimap_widget
+                overview.set_project(project)
+                window.show()
+                window.minimap_dock.show()
+                window.minimap_dock.raise_()
+                APP.processEvents()
                 window.canvas.tool_context.history_manager = window.history_manager
 
                 sheet = QImage(36 * 48, 4 * 48, QImage.Format.Format_ARGB32)
@@ -150,8 +156,10 @@ class TestPathPresetPaintIdentity(unittest.TestCase):
                     self.assertEqual(window.autotile_engine.active_rpg_autotile_id, preset.id)
                     brush = window.tool_panel.get_tool("brush")
                     self.assertIs(window.canvas.active_tool, brush)
+                    generation = window.asset_manager.cache_generation
                     brush.on_press(col, row, context)
                     brush.on_release(col, row, context)
+                    self.assertEqual(window.asset_manager.cache_generation, generation)
                     tile = project.get_active_layer().get_tile(col, row)
                     diagnostic = (
                         f"selected={preset.name} ({preset.id}), "
@@ -168,6 +176,13 @@ class TestPathPresetPaintIdentity(unittest.TestCase):
                         preset.id,
                         diagnostic,
                     )
+                    overview._refresh()
+                    while overview._pending:
+                        overview._refresh()
+                    image = overview._image
+                    self.assertEqual(image.pixelColor(
+                        int((col + 0.5) * image.width() / project.map_width),
+                        int((row + 0.5) * image.height() / project.map_height)), colors[name])
                     rendered = self._render(project, window.asset_manager, window.autotile_engine)
                     self.assertEqual(
                         rendered.pixelColor(col * 48 + 24, row * 48 + 24),

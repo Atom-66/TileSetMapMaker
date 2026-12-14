@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
 from typing import Dict, Tuple, Optional, List
+from ..asset_manager import ensure_autotile_registered
 from .base import BaseTool, ToolContext
 from ...models.layer import MapItem, ItemType
 from ..history import TileBatchCommand, ObjectAddCommand
@@ -92,8 +93,7 @@ class BrushTool(BaseTool):
                                         rpg_at, context.asset_manager
                                     ):
                                         continue
-                                    if context.asset_manager and hasattr(context.asset_manager, "register_rpg_autotile"):
-                                        context.asset_manager.register_rpg_autotile(rpg_at)
+                                    ensure_autotile_registered(context.asset_manager, rpg_at)
                                     item.is_auto_tiled = True
                                     item.asset_id = rpg_at.id
                                     item.terrain_type = rpg_at.terrain_type

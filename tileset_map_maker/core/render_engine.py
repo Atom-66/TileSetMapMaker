@@ -78,6 +78,7 @@ class RenderEngine:
         self.autotile_engine = autotile_engine
         self.animation_scheduler = AnimationScheduler()
         self.metrics = PerformanceMetrics()
+        self.rendered_animation = False
         self._tile_pixmap_cache: OrderedDict[
             Tuple, QPixmap
         ] = OrderedDict()
@@ -214,6 +215,7 @@ class RenderEngine:
         if isinstance(animation, dict):
             animation = AnimationDefinition.from_dict(animation)
         if isinstance(animation, AnimationDefinition) and animation.enabled:
+            self.rendered_animation = True
             sync_key = item.group_id if getattr(item, "group_id", None) else (item.col, item.row)
             frame = self.animation_scheduler.current_frame(
                 animation,
@@ -230,14 +232,14 @@ class RenderEngine:
                     source_w = frame.source_w
                     source_h = frame.source_h
         elif self.autotile_engine is not None:
-            props = getattr(item, "properties", None) or {}
-            autotile_id = props.get("autotile_id") or item.asset_id
+            autotile_id = item.get_property("autotile_id") or item.asset_id
             autotile = self.autotile_engine.get_rpg_autotile(autotile_id) if autotile_id else None
             if autotile is not None:
                 at_anim = getattr(autotile, "animation", None)
                 if isinstance(at_anim, dict):
                     at_anim = AnimationDefinition.from_dict(at_anim)
                 if isinstance(at_anim, AnimationDefinition) and at_anim.enabled and at_anim.frames:
+                    self.rendered_animation = True
                     f_idx = self.animation_scheduler.frame_index(
                         at_anim,
                         key=(item.col, item.row),
@@ -252,25 +254,7 @@ class RenderEngine:
         if not pixmap or pixmap.isNull():
             return
 
-        px_x, px_y = item.get_pixel_pos(tile_size)
-        draw_w = float(item.dest_w)
-        draw_h = float(item.dest_h)
-        # Preserve proportional multi-tile frame dimensions when a single MapItem
-        # holds a multi-tile animation frame (anchored at bottom-left, never squashed).
-        if (
-            item.source_w > 0
-            and item.source_h > 0
-            and (source_w != item.source_w or source_h != item.source_h)
-        ):
-            scale_ratio_w = draw_w / float(item.source_w)
-            scale_ratio_h = draw_h / float(item.source_h)
-            new_w = source_w * scale_ratio_w
-            new_h = source_h * scale_ratio_h
-            # Anchor at bottom-left so taller frames grow upward cleanly
-            px_y -= (new_h - draw_h)
-            draw_w = new_w
-            draw_h = new_h
-
+        px_x, px_y, draw_w, draw_h = self._frame_geometry(item, tile_size, source_w, source_h)
         source_rect = QRectF(
             source_x, source_y, source_w, source_h
         )
@@ -341,6 +325,28 @@ class RenderEngine:
             dest_rect = QRectF(px_x, px_y, draw_w, draw_h)
             painter.drawPixmap(dest_rect, pixmap, source_rect)
 
+    @staticmethod
+    def _frame_geometry(item, tile_size, source_w, source_h):
+        px_x, px_y = item.get_pixel_pos(tile_size)
+        draw_w = float(item.dest_w)
+        draw_h = float(item.dest_h)
+        # Preserve proportional multi-tile frame dimensions when a single MapItem
+        # holds a multi-tile animation frame (anchored at bottom-left, never squashed).
+        if (
+            item.source_w > 0
+            and item.source_h > 0
+            and (source_w != item.source_w or source_h != item.source_h)
+        ):
+            scale_ratio_w = draw_w / float(item.source_w)
+            scale_ratio_h = draw_h / float(item.source_h)
+            new_w = source_w * scale_ratio_w
+            new_h = source_h * scale_ratio_h
+            # Anchor at bottom-left so taller frames grow upward cleanly
+            px_y -= (new_h - draw_h)
+            draw_w = new_w
+            draw_h = new_h
+        return px_x, px_y, draw_w, draw_h
+
     def _evict_tile_cache(self) -> None:
         while len(self._tile_pixmap_cache) > 1 and (
             len(self._tile_pixmap_cache) > self._tile_cache_limit
@@ -366,8 +372,7 @@ class RenderEngine:
         elif isinstance(anim, AnimationDefinition) and anim.enabled:
             return True
         if self.autotile_engine is not None:
-            props = getattr(item, "properties", None) or {}
-            autotile_id = props.get("autotile_id") or item.asset_id
+            autotile_id = item.get_property("autotile_id") or item.asset_id
             if autotile_id:
                 autotile = self.autotile_engine.get_rpg_autotile(autotile_id)
                 if autotile is not None:
@@ -432,6 +437,17 @@ class RenderEngine:
         cp.translate(-x_px, -y_px)
         self.draw_item(cp, item, ts)
         cp.restore()
+
+    def cached_static_chunk(self, layer, cx, cy, ts):
+        """Read a current, fully static chunk without changing LRU or dirty state."""
+        key = (self._chunk_generation, self.asset_manager.cache_generation, layer.id, cx, cy, ts)
+        entry = self._chunk_cache.get(key)
+        if entry is None:
+            return None
+        pixmap, _, revision, tile_count, dynamic_items = entry
+        if dynamic_items or tile_count != len(layer.tiles) or revision != layer.get_chunk_revision(cx, cy):
+            return None
+        return pixmap
 
     def _render_layer_tiles_chunked(
         self,
@@ -595,6 +611,33 @@ class RenderEngine:
         elif bm == "add":
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
 
+        self._draw_layer_items(painter, layer, project, local_clip)
+
+        if layer.layer_type == "collision":
+            painter.save()
+            for collision in layer.collisions:
+                collision_rect = QRectF(
+                    collision.x,
+                    collision.y,
+                    collision.width,
+                    collision.height,
+                )
+                if local_clip is not None and not collision_rect.intersects(local_clip):
+                    continue
+                color = QColor(
+                    239, 68, 68, 90
+                ) if collision.blocking else QColor(59, 130, 246, 70)
+                painter.setBrush(QBrush(color))
+                painter.setPen(QPen(color.lighter(150), 2))
+                if collision.shape.value == "ellipse":
+                    painter.drawEllipse(collision_rect)
+                else:
+                    painter.drawRect(collision_rect)
+            painter.restore()
+
+        painter.restore()
+
+    def _draw_layer_items(self, painter, layer, project, local_clip):
         # 1. Grid tiles with Chunk Caching & Viewport Culling
         ts = project.tile_size
         if self.chunk_caching_enabled and len(layer.tiles) > 32:
@@ -645,30 +688,6 @@ class RenderEngine:
                     continue
             self.draw_item(painter, obj, ts)
 
-        if layer.layer_type == "collision":
-            painter.save()
-            for collision in layer.collisions:
-                collision_rect = QRectF(
-                    collision.x,
-                    collision.y,
-                    collision.width,
-                    collision.height,
-                )
-                if local_clip is not None and not collision_rect.intersects(local_clip):
-                    continue
-                color = QColor(
-                    239, 68, 68, 90
-                ) if collision.blocking else QColor(59, 130, 246, 70)
-                painter.setBrush(QBrush(color))
-                painter.setPen(QPen(color.lighter(150), 2))
-                if collision.shape.value == "ellipse":
-                    painter.drawEllipse(collision_rect)
-                else:
-                    painter.drawRect(collision_rect)
-            painter.restore()
-
-        painter.restore()
-
     def render(
         self,
         painter: QPainter,
@@ -676,6 +695,7 @@ class RenderEngine:
         options: RenderOptions,
         clip_rect: Optional[QRectF] = None,
     ) -> None:
+        self.rendered_animation = False
         self.metrics.begin_render()
         try:
             self._render(
