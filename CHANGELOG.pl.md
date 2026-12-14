@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.10.2] - 2026-12-14
+
+### Naprawiono — Responsywne zawijanie przycisków presetów rozmiaru siatki
+- **Wspólny komponent `ResponsivePresetButtonGroup` (`responsive_flow_layout.py`):**
+  - Dodano wielokrotnego użytku grupę przycisków presetów opartą o `ResponsiveFlowLayout`, która wyznacza jednolity rozmiar przycisków z `QFontMetrics`, automatycznie przenosi przyciski do kolejnych wierszy w wąskich panelach, dopasowuje wysokość bez poziomego przewijania oraz reaguje na zmiany czcionki, DPI i motywu.
+  - Zastosowano we wszystkich grupach presetów rozmiaru komórek: **Szybkie presety rozmiaru siatki** w `TilesetSlicerDialog` (usunięcie ciasnych przycisków `44 px` i dodanie sufiksu `px` w polach *Rozmiar komórki*), `TilesetImportDialog`, ustawieniach importu w `TilesetPaletteWidget` oraz w `PreferencesDialog` (*Import tilesetów*), wraz z czytelnymi tooltipami w pikselach (`32×32 px`, `48×48 px` itd.).
+
 ## [9.10.1] - 2026-12-14
 
 ### Naprawiono — Podpisywanie manifestów aktualizacji, weryfikacja wydań i obsługa błędów updatera

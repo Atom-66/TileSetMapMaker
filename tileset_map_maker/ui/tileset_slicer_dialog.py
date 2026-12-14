@@ -288,14 +288,19 @@ class TilesetSlicerDialog(QDialog):
         ctrl_panel.setFixedWidth(320)
         ctrl_layout = QVBoxLayout(ctrl_panel)
 
-        # 1. Quick presets
+        # 1. Quick presets (responsive wrapping flow layout — never clips on narrow panels/high DPI)
+        from .widgets.responsive_flow_layout import ResponsivePresetButtonGroup
+
         preset_group = QGroupBox(tr("dialog.slicer.presets"))
-        preset_layout = QHBoxLayout(preset_group)
-        for w, h in [(16, 16), (24, 24), (32, 32), (32, 48), (48, 48), (64, 64)]:
-            btn = QPushButton(f"{w}x{h}")
-            btn.setFixedWidth(44)
-            btn.clicked.connect(lambda checked, tw=w, th=h: self._set_preset_size(tw, th))
-            preset_layout.addWidget(btn)
+        preset_layout = QVBoxLayout(preset_group)
+        preset_layout.setContentsMargins(8, 10, 8, 8)
+        self.preset_button_group = ResponsivePresetButtonGroup(
+            [(16, 16), (24, 24), (32, 32), (32, 48), (48, 48), (64, 64)],
+            self._set_preset_size,
+            parent=preset_group,
+            unit_suffix="px",
+        )
+        preset_layout.addWidget(self.preset_button_group)
         ctrl_layout.addWidget(preset_group)
 
         # 2. Cell Dimensions
@@ -304,12 +309,14 @@ class TilesetSlicerDialog(QDialog):
 
         self.spin_w = QSpinBox()
         self.spin_w.setRange(4, 512)
+        self.spin_w.setSuffix(" px")
         self.spin_w.setValue(self.cfg.tile_width)
         self.spin_w.valueChanged.connect(self._on_param_changed)
         dim_form.addRow(tr("dialog.slicer.tile_width"), self.spin_w)
 
         self.spin_h = QSpinBox()
         self.spin_h.setRange(4, 512)
+        self.spin_h.setSuffix(" px")
         self.spin_h.setValue(self.cfg.tile_height)
         self.spin_h.valueChanged.connect(self._on_param_changed)
         dim_form.addRow(tr("dialog.slicer.tile_height"), self.spin_h)

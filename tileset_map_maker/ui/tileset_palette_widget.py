@@ -1210,14 +1210,16 @@ class GlobalImportSettingsDialog(QDialog):
         self.spin_height.setValue(cfg.get("default_tile_height", 32))
         form.addRow(tr("dialog.import_settings.default_height"), self.spin_height)
 
-        # Quick preset buttons
-        preset_box = QHBoxLayout()
-        for w, h in [(16, 16), (24, 24), (32, 32), (32, 48), (48, 48), (64, 64)]:
-            btn = QPushButton(f"{w}x{h}")
-            btn.setFixedHeight(24)
-            btn.clicked.connect(lambda _, pw=w, ph=h: self._set_dims(pw, ph))
-            preset_box.addWidget(btn)
-        form.addRow(tr("dialog.tileset_import.presets"), preset_box)
+        # Quick preset buttons (responsive wrapping flow layout)
+        from .widgets.responsive_flow_layout import ResponsivePresetButtonGroup
+
+        self.preset_button_group = ResponsivePresetButtonGroup(
+            [(16, 16), (24, 24), (32, 32), (32, 48), (48, 48), (64, 64)],
+            self._set_dims,
+            parent=self,
+            unit_suffix="px",
+        )
+        form.addRow(tr("dialog.tileset_import.presets"), self.preset_button_group)
 
         self.spin_margin_x = QSpinBox()
         self.spin_margin_x.setRange(0, 128)

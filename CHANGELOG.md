@@ -4,6 +4,13 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.10.2] - 2026-12-14
+
+### Fixed — Responsive Wrapping for Grid Size Preset Buttons
+- **Shared `ResponsivePresetButtonGroup` Widget (`responsive_flow_layout.py`):**
+  - Added a reusable flow-layout preset button group powered by `ResponsiveFlowLayout` that sizes buttons uniformly from live `QFontMetrics`, wraps automatically onto multiple rows in narrow panels, adapts vertical height dynamically without horizontal scrollbars, and updates cleanly on font/DPI/theme changes.
+  - Applied across **Quick Grid Size Presets** in `TilesetSlicerDialog` (removing cramped `44 px` fixed widths and adding `px` suffixes to Cell Size inputs), `TilesetImportDialog`, `TilesetPaletteWidget` import settings, and `PreferencesDialog` Tileset Import presets, with clear pixel tooltips (`32×32 px`, `48×48 px`, etc.).
+
 ## [9.10.1] - 2026-12-14
 
 ### Fixed — Signed Update Manifest Generation, Release Verification & Updater Error Handling

@@ -677,14 +677,16 @@ class PreferencesDialog(QDialog):
         self.spin_imp_height.setValue(32)
         i_layout.addRow(tr("settings.import_height"), self.spin_imp_height)
 
-        # Quick preset buttons
-        preset_box = QHBoxLayout()
-        for w, h in [(16, 16), (24, 24), (32, 32), (32, 48), (48, 48), (64, 64)]:
-            btn = QPushButton(f"{w}x{h}")
-            btn.setFixedHeight(24)
-            btn.clicked.connect(lambda _, pw=w, ph=h: self._set_import_dims(pw, ph))
-            preset_box.addWidget(btn)
-        i_layout.addRow(tr("settings.import_presets"), preset_box)
+        # Quick preset buttons (responsive wrapping flow layout)
+        from ..widgets.responsive_flow_layout import ResponsivePresetButtonGroup
+
+        self.import_preset_group = ResponsivePresetButtonGroup(
+            [(16, 16), (24, 24), (32, 32), (32, 48), (48, 48), (64, 64)],
+            self._set_import_dims,
+            parent=import_inner,
+            unit_suffix="px",
+        )
+        i_layout.addRow(tr("settings.import_presets"), self.import_preset_group)
 
         self.spin_imp_margin_x = QSpinBox()
         self.spin_imp_margin_x.setRange(0, 128)

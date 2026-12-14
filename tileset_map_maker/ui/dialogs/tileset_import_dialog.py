@@ -151,26 +151,20 @@ class TilesetImportDialog(QDialog):
         layout_grid.setContentsMargins(12, 14, 12, 12)
         layout_grid.setSpacing(10)
 
-        # Presets row
+        # Presets row (responsive wrapping flow layout)
+        from ..widgets.responsive_flow_layout import ResponsivePresetButtonGroup
+
         lbl_presets = QLabel(tr("dialog.tileset_import.presets"))
         layout_grid.addWidget(lbl_presets)
 
-        preset_row = QHBoxLayout()
-        preset_row.setSpacing(6)
-        presets = [
-            ("16 × 16", 16, 16),
-            ("24 × 24", 24, 24),
-            ("32 × 32", 32, 32),
-            ("32 × 48", 32, 48),
-            ("48 × 48", 48, 48),
-            ("64 × 64", 64, 64),
-        ]
-        for label, pw, ph in presets:
-            btn = QPushButton(label)
-            btn.setObjectName("btn_preset")
-            btn.clicked.connect(lambda ch, w=pw, h=ph: self._apply_preset(w, h))
-            preset_row.addWidget(btn)
-        layout_grid.addLayout(preset_row)
+        self.preset_button_group = ResponsivePresetButtonGroup(
+            [(16, 16), (24, 24), (32, 32), (32, 48), (48, 48), (64, 64)],
+            self._apply_preset,
+            parent=grp_grid,
+            button_object_name="btn_preset",
+            unit_suffix="px",
+        )
+        layout_grid.addWidget(self.preset_button_group)
 
         # Custom inputs
         spin_row = QHBoxLayout()

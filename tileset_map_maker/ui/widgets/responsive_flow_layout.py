@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
-from typing import List, Optional, Tuple
+from typing import Callable, Iterable, List, Optional, Tuple
 
-from PyQt6.QtCore import QRect, QSize, Qt
-from PyQt6.QtWidgets import QLayout, QLayoutItem, QSizePolicy, QWidget
+from PyQt6.QtCore import QEvent, QRect, QSize, Qt
+from PyQt6.QtGui import QFontMetrics
+from PyQt6.QtWidgets import QLayout, QLayoutItem, QPushButton, QSizePolicy, QWidget
 
 
 class ResponsiveFlowLayout(QLayout):
@@ -178,3 +179,89 @@ class ResponsiveFlowLayout(QLayout):
                 y += row_height
 
         return y - rect.y() + margins.bottom()
+
+
+class ResponsivePresetButtonGroup(QWidget):
+    """Uniform-sized, DPI-safe wrapping group of preset buttons using ResponsiveFlowLayout.
+
+    Automatically wraps buttons onto multiple rows when the container is narrow,
+    recomputes button dimensions on font/DPI changes, and adapts its height to
+    the number of rows without introducing horizontal scrollbars or clipping.
+    """
+
+    def __init__(
+        self,
+        presets: Iterable[Tuple[int, int]],
+        on_selected: Callable[[int, int], None],
+        *,
+        parent: Optional[QWidget] = None,
+        button_object_name: str = "",
+        unit_suffix: str = "px",
+        spacing: int = 6,
+    ):
+        super().__init__(parent)
+        self._unit_suffix = unit_suffix
+        self.buttons: List[QPushButton] = []
+
+        self._flow = ResponsiveFlowLayout(
+            self,
+            margin=0,
+            horizontal_spacing=spacing,
+            vertical_spacing=spacing,
+        )
+        self.setLayout(self._flow)
+
+        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+        for pw, ph in presets:
+            label = f"{pw}×{ph}"
+            btn = QPushButton(label, self)
+            if button_object_name:
+                btn.setObjectName(button_object_name)
+            btn.setToolTip(f"{pw}×{ph} {unit_suffix}".strip())
+            btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            btn.clicked.connect(lambda _checked=False, w=pw, h=ph: on_selected(w, h))
+            self._flow.addWidget(btn)
+            self.buttons.append(btn)
+
+        self._update_uniform_button_metrics()
+
+    def _update_uniform_button_metrics(self) -> None:
+        if not self.buttons:
+            return
+        fm = QFontMetrics(self.font())
+        max_text_w = max(fm.horizontalAdvance(b.text()) for b in self.buttons)
+        btn_w = max(56, max_text_w + 18)
+        btn_h = max(26, fm.height() + 10)
+        for btn in self.buttons:
+            btn.setFixedSize(btn_w, btn_h)
+        self._flow.invalidate()
+        self.updateGeometry()
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._flow.heightForWidth(max(1, width))
+
+    def sizeHint(self) -> QSize:
+        w = max(self.width(), self._flow.minimumSize().width(), 180)
+        return QSize(self._flow.minimumSize().width(), self._flow.heightForWidth(w))
+
+    def minimumSizeHint(self) -> QSize:
+        return self._flow.minimumSize()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.updateGeometry()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.StyleChange,
+            QEvent.Type.ApplicationFontChange,
+        ):
+            self._update_uniform_button_metrics()
