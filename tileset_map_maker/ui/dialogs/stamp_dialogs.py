@@ -149,7 +149,10 @@ class _InteractiveStampCanvas(QWidget):
         # Anchor highlight
         ac, ar = self.preset.anchor
         anchor_rect = QRectF(ox + ac * cell + 1, oy + ar * cell + 1, cell - 2, cell - 2)
-        painter.setPen(QPen(QColor("#38bdf8"), 2))
+        from ..styles import get_canvas_theme_colors
+
+        anchor_col = QColor(get_canvas_theme_colors().get("accent_hover", "#38bdf8"))
+        painter.setPen(QPen(anchor_col, 2))
         painter.drawRect(anchor_rect)
         painter.end()
 

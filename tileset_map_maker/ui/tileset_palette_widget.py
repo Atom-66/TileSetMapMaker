@@ -677,9 +677,12 @@ class TilesetCanvas(QWidget):
                     if rects:
                         painter.drawRects(rects)
 
+        accent_border = QColor(theme_colors.get("selection_border", "#3b82f6"))
+        accent_hover = QColor(theme_colors.get("accent_hover", theme_colors.get("selection_border", "#38bdf8")))
+
         # Layer 5a: Outer border
         if dest_rect.adjusted(-3, -3, 3, 3).intersects(dirty_f):
-            border_pen = QPen(QColor("#3b82f6"))
+            border_pen = QPen(accent_border)
             border_pen.setWidth(2)
             painter.setPen(border_pen)
             painter.drawRect(dest_rect)
@@ -721,10 +724,12 @@ class TilesetCanvas(QWidget):
 
             if sel_screen.adjusted(-3, -3, 3, 3).intersects(dirty_f):
                 # Highlight fill (clipped to dirty region by painter)
-                painter.fillRect(sel_screen, QColor(59, 130, 246, 65))
+                sel_fill = QColor(accent_border)
+                sel_fill.setAlpha(65)
+                painter.fillRect(sel_screen, sel_fill)
 
                 # Primary outer selection border
-                sel_pen = QPen(QColor("#38bdf8"))
+                sel_pen = QPen(accent_hover)
                 sel_pen.setWidth(2)
                 painter.setPen(sel_pen)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -732,7 +737,9 @@ class TilesetCanvas(QWidget):
 
                 # Sub-tile internal separators (culled to visible/dirty region!)
                 if (c1 != c2 or r1 != r2) and cfg.tile_width * zoom >= 4.0 and cfg.tile_height * zoom >= 4.0:
-                    inner_pen = QPen(QColor(56, 189, 248, 120))
+                    inner_col = QColor(accent_hover)
+                    inner_col.setAlpha(120)
+                    inner_pen = QPen(inner_col)
                     inner_pen.setWidth(1)
                     inner_pen.setStyle(Qt.PenStyle.DashLine)
                     painter.setPen(inner_pen)
@@ -2983,7 +2990,7 @@ class TilesetPaletteWidget(QWidget):
                 ox = (32 - scaled.width()) // 2
                 oy = (32 - scaled.height()) // 2
                 p.drawPixmap(ox, oy, scaled)
-                p.setPen(QColor("#3b82f6"))
+                p.setPen(QColor(get_canvas_theme_colors().get("selection_border", "#3b82f6")))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRect(ox - 1, oy - 1, scaled.width() + 1, scaled.height() + 1)
         p.end()

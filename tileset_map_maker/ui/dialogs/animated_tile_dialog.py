@@ -135,8 +135,13 @@ class _SpritesheetRegionView(QWidget):
             self.sel_w * self.tw,
             self.sel_h * self.th,
         )
-        p.fillRect(sr, QColor(59, 130, 246, 48))
-        sel_pen = QPen(QColor("#3b82f6"), 2)
+        from ..styles import get_canvas_theme_colors
+
+        accent_c = QColor(get_canvas_theme_colors().get("selection_border", "#3b82f6"))
+        fill_c = QColor(accent_c)
+        fill_c.setAlpha(48)
+        p.fillRect(sr, fill_c)
+        sel_pen = QPen(accent_c, 2)
         sel_pen.setCosmetic(True)
         p.setPen(sel_pen)
         p.drawRect(sr.adjusted(1, 1, -1, -1))

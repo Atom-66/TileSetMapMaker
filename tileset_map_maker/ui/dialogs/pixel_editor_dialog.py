@@ -444,9 +444,17 @@ class PixelEditorCanvas(QWidget):
             for y in range(1, ch):
                 painter.drawLine(QPointF(0, y), QPointF(cw, y))
 
+        from ..styles import get_canvas_theme_colors
+
+        tc = get_canvas_theme_colors()
+        accent_hover = QColor(tc.get("accent_hover", "#38bdf8"))
+        accent_sel = QColor(tc.get("selection_border", "#3b82f6"))
+
         # 5. Tile Grid
         if self.show_tile_grid and self.dialog.tile_w > 0 and self.dialog.tile_h > 0:
-            tpen = QPen(QColor(96, 165, 250, 170))
+            tcol = QColor(accent_hover)
+            tcol.setAlpha(170)
+            tpen = QPen(tcol)
             tpen.setCosmetic(True)
             tpen.setWidthF(1.5)
             painter.setPen(tpen)
@@ -459,7 +467,9 @@ class PixelEditorCanvas(QWidget):
         engine = self.dialog.active_engine()
         if engine is not None and engine.selection:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(56, 189, 248, 55))
+            sel_fill = QColor(accent_sel)
+            sel_fill.setAlpha(55)
+            painter.setBrush(sel_fill)
             for sx, sy in engine.selection:
                 painter.drawRect(QRectF(sx, sy, 1, 1))
 
@@ -468,10 +478,12 @@ class PixelEditorCanvas(QWidget):
             x0, y0 = self._rect_start
             rx0, rx1 = min(x0, self.hover_px), max(x0, self.hover_px)
             ry0, ry1 = min(y0, self.hover_py), max(y0, self.hover_py)
-            spen = QPen(QColor("#38bdf8"))
+            spen = QPen(accent_hover)
             spen.setCosmetic(True)
             painter.setPen(spen)
-            painter.setBrush(QColor(56, 189, 248, 40))
+            drag_fill = QColor(accent_hover)
+            drag_fill.setAlpha(40)
+            painter.setBrush(drag_fill)
             painter.drawRect(QRectF(rx0, ry0, rx1 - rx0 + 1, ry1 - ry0 + 1))
 
         if self._dragging and self._line_start is not None:

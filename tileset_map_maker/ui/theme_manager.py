@@ -1701,12 +1701,17 @@ class ThemeManager(QObject):
     def get_ui_font_size(self) -> int:
         return self._ui_font_size
 
+    def _effective_visual_key(self) -> Tuple[Any, ...]:
+        active = self.get_active_theme()
+        return (active.id, self._ui_font_size, tuple(sorted(active.tokens.items())))
+
     def set_accent_override(
         self,
         mode: str,
         color_hex: Optional[str] = None,
         persist: bool = True,
     ) -> ThemeDefinition:
+        before_key = self._effective_visual_key()
         self._accent_mode = "custom" if mode == "custom" else "theme"
         if color_hex is not None:
             parsed = parse_user_color(color_hex)
@@ -1715,19 +1720,69 @@ class ThemeManager(QObject):
         if persist:
             self._save_settings()
         active = self.get_active_theme()
-        self._apply_to_app(active)
-        self.theme_changed.emit(active)
+        if self._effective_visual_key() != before_key:
+            self._apply_to_app(active)
+            self.theme_changed.emit(active)
         return active
 
     def set_ui_font_size(self, size_pt: int, persist: bool = True) -> int:
+        before_key = self._effective_visual_key()
         clamped = max(MIN_UI_FONT_SIZE_PT, min(MAX_UI_FONT_SIZE_PT, int(size_pt)))
         self._ui_font_size = clamped
         if persist:
             self._save_settings()
-        active = self.get_active_theme()
-        self._apply_to_app(active)
-        self.theme_changed.emit(active)
+        if self._effective_visual_key() != before_key:
+            active = self.get_active_theme()
+            self._apply_to_app(active)
+            self.theme_changed.emit(active)
         return clamped
+
+    def apply_appearance_settings(
+        self,
+        *,
+        active_theme_id: Optional[str] = None,
+        system_follow: Optional[bool] = None,
+        system_light_id: Optional[str] = None,
+        system_dark_id: Optional[str] = None,
+        accent_mode: Optional[str] = None,
+        custom_accent: Optional[str] = None,
+        ui_font_size: Optional[int] = None,
+        persist: bool = True,
+    ) -> bool:
+        """Atomically update multiple appearance properties with at most ONE stylesheet rebuild."""
+        before_state = self.snapshot_state()
+        before_key = self._effective_visual_key()
+        self._live_preview_theme = None
+
+        if system_follow is not None:
+            self._system_follow = bool(system_follow)
+        if system_light_id and self.get_theme(system_light_id):
+            self._system_light_id = system_light_id
+        if system_dark_id and self.get_theme(system_dark_id):
+            self._system_dark_id = system_dark_id
+        if accent_mode is not None:
+            self._accent_mode = "custom" if accent_mode == "custom" else "theme"
+        if custom_accent is not None:
+            parsed = parse_user_color(custom_accent)
+            if parsed:
+                self._custom_accent = parsed
+        if ui_font_size is not None:
+            self._ui_font_size = max(
+                MIN_UI_FONT_SIZE_PT, min(MAX_UI_FONT_SIZE_PT, int(ui_font_size))
+            )
+        if active_theme_id and self.get_theme(active_theme_id):
+            self._active_theme_id = active_theme_id
+
+        state_changed = self.snapshot_state() != before_state
+        if persist:
+            self._save_settings()
+
+        visual_changed = self._effective_visual_key() != before_key
+        if visual_changed:
+            active = self.get_active_theme()
+            self._apply_to_app(active)
+            self.theme_changed.emit(active)
+        return state_changed or visual_changed
 
     def snapshot_state(self) -> Dict[str, Any]:
         return {
@@ -1741,6 +1796,8 @@ class ThemeManager(QObject):
         }
 
     def restore_state(self, state: Dict[str, Any], persist: bool = False) -> ThemeDefinition:
+        before_key = self._effective_visual_key()
+        had_preview = self._live_preview_theme is not None
         self._live_preview_theme = None
         tid = state.get("active_theme_id", "dark")
         if self.get_theme(tid):
@@ -1761,8 +1818,9 @@ class ThemeManager(QObject):
         if persist:
             self._save_settings()
         active = self.get_active_theme()
-        self._apply_to_app(active)
-        self.theme_changed.emit(active)
+        if had_preview or self._effective_visual_key() != before_key:
+            self._apply_to_app(active)
+            self.theme_changed.emit(active)
         return active
 
     def get_active_theme_id(self) -> str:
@@ -1792,7 +1850,11 @@ class ThemeManager(QObject):
             "hud_text": t["hud_text"],
             "grid": color_to_rgba_tuple(t["map_grid"], 89),
             "tileset_grid": color_to_rgba_tuple(t["tileset_grid"], 64),
+            "accent": t["accent"],
+            "accent_hover": t["accent_hover"],
+            "accent_pressed": t["accent_pressed"],
             "selection_border": t["selection_border"],
+            "canvas_border": t["selection_border"],
             "checker_a": t["checker_a"],
             "checker_b": t["checker_b"],
             "minimap_bg": t["minimap_bg"],
@@ -1812,14 +1874,17 @@ class ThemeManager(QObject):
     # Activation & Live Preview
     # ------------------------------------------------------------------
     def set_active_theme(self, theme_id: str, persist: bool = True) -> ThemeDefinition:
+        before_key = self._effective_visual_key()
+        had_preview = self._live_preview_theme is not None
         theme = self.get_theme(theme_id) or self._builtins["dark"]
         self._live_preview_theme = None
         self._active_theme_id = theme.id
         if persist:
             self._save_settings()
         effective = self.get_active_theme()
-        self._apply_to_app(effective)
-        self.theme_changed.emit(effective)
+        if had_preview or self._effective_visual_key() != before_key:
+            self._apply_to_app(effective)
+            self.theme_changed.emit(effective)
         return effective
 
     def set_active_by_index(self, index: int, persist: bool = True) -> ThemeDefinition:
@@ -1909,6 +1974,7 @@ class ThemeManager(QObject):
         dark_id: Optional[str] = None,
         persist: bool = True,
     ) -> None:
+        before_key = self._effective_visual_key()
         self._system_follow = bool(enabled)
         if light_id and self.get_theme(light_id):
             self._system_light_id = light_id
@@ -1916,9 +1982,10 @@ class ThemeManager(QObject):
             self._system_dark_id = dark_id
         if persist:
             self._save_settings()
-        active = self.get_active_theme()
-        self._apply_to_app(active)
-        self.theme_changed.emit(active)
+        if self._effective_visual_key() != before_key:
+            active = self.get_active_theme()
+            self._apply_to_app(active)
+            self.theme_changed.emit(active)
 
     # ------------------------------------------------------------------
     # Custom Theme CRUD

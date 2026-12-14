@@ -151,6 +151,7 @@ class PreferencesDialog(QDialog):
         self.theme_manager = get_theme_manager()
         self._initial_appearance_state = self.theme_manager.snapshot_state()
         self._initial_language = get_localization().get_language()
+        self._ext_signals_connected = True
         self._default_map_bg_color = "#22242a"
         self._init_ui()
         self._load_preferences()
@@ -1262,41 +1263,9 @@ class PreferencesDialog(QDialog):
             bool(cfg.get_app_setting("update_show_notifications", True))
         )
         self._refresh_updates_tab_status()
+        self._capture_saved_snapshot()
 
-    def _apply_without_closing(self) -> None:
-        self._persist_preferences(close_dialog=False)
-
-    def _save_and_accept(self) -> None:
-        self._persist_preferences(close_dialog=True)
-
-    def _persist_preferences(self, close_dialog: bool = True) -> bool:
-        # Detect shortcut duplicates
-        used_shortcuts: Dict[str, str] = {}
-        for r in range(self.table_shortcuts.rowCount()):
-            act = self.table_shortcuts.item(r, 0).text()
-            key = self.table_shortcuts.item(r, 1).text().strip().upper()
-            if key in used_shortcuts:
-                QMessageBox.warning(
-                    self,
-                    tr("dialog.shortcuts.conflict_title"),
-                    tr(
-                        "dialog.shortcuts.conflict",
-                        key=key,
-                        first=used_shortcuts[key],
-                        second=act,
-                    ),
-                )
-                return False
-            if key:
-                used_shortcuts[key] = act
-        shortcut_data = {}
-        for r in range(self.table_shortcuts.rowCount()):
-            item = self.table_shortcuts.item(r, 0)
-            shortcut_data[item.data(Qt.ItemDataRole.UserRole)] = (
-                self.table_shortcuts.item(r, 1).text().strip()
-            )
-        self.settings.setValue("keyboard_shortcuts", shortcut_data)
-
+    def _collect_current_app_settings(self) -> Dict[str, Any]:
         def_tw, def_th = self.get_selected_default_map_tile_size()
         upd_mode = self.combo_update_mode.currentData() or MODE_AUTO_NEXT_LAUNCH
         upd_pre = self.chk_update_prereleases.isChecked()
@@ -1306,13 +1275,10 @@ class PreferencesDialog(QDialog):
         rot_step = self.combo_rot_step.currentData()
         if rot_step is None:
             rot_step = 90
-
         selected_language = str(self.combo_language.currentData() or "en")
         if selected_language not in ("en", "pl"):
             selected_language = "en"
-
-        # Persist all app preferences atomically in ConfigManager (single source of truth)
-        self.config_manager.update_app_settings({
+        return {
             "language": selected_language,
             "default_map_tile_width": def_tw,
             "default_map_tile_height": def_th,
@@ -1361,66 +1327,195 @@ class PreferencesDialog(QDialog):
             "update_mode": upd_mode,
             "update_include_prereleases": upd_pre,
             "update_show_notifications": self.chk_update_show_notifications.isChecked(),
-        })
+        }
 
-        # Keep legacy QSettings keys synchronized for backward compatibility
-        self.settings.setValue("default_tile_size_idx", self.combo_tile_size.currentIndex())
-        self.settings.setValue("grid_opacity", self.slider_grid_opacity.value())
-        self.settings.setValue("show_grid", self.chk_show_grid.isChecked())
-        self.settings.setValue("show_hud", self.chk_show_hud.isChecked())
-        self.settings.setValue("render_checkerboard", self.chk_checkerboard.isChecked())
-        self.settings.setValue("theme_idx", self.combo_theme.currentIndex())
-        self.settings.setValue("rot_step_idx", self.combo_rot_step.currentIndex())
-        self.settings.setValue("snap_default", self.chk_snap_default.isChecked())
-        self.settings.setValue("autosave_interval_idx", self.combo_autosave.currentIndex())
-        self.settings.setValue("status/show_diagnostics", self.chk_show_diagnostics.isChecked())
-        if self.chk_linux_xwayland is not None:
-            self.settings.setValue("workspace/linux_prefer_xwayland", self.chk_linux_xwayland.isChecked())
+    def _collect_current_shortcuts(self) -> Dict[str, str]:
+        shortcut_data: Dict[str, str] = {}
+        for r in range(self.table_shortcuts.rowCount()):
+            item = self.table_shortcuts.item(r, 0)
+            key_item = self.table_shortcuts.item(r, 1)
+            if item is not None and key_item is not None:
+                shortcut_data[item.data(Qt.ItemDataRole.UserRole)] = key_item.text().strip()
+        return shortcut_data
 
+    def _collect_current_import_settings(self) -> Dict[str, Any]:
+        return {
+            "tile_width": self.spin_imp_width.value(),
+            "tile_height": self.spin_imp_height.value(),
+            "margin_x": self.spin_imp_margin_x.value(),
+            "margin_y": self.spin_imp_margin_y.value(),
+            "spacing_x": self.spin_imp_spacing_x.value(),
+            "spacing_y": self.spin_imp_spacing_y.value(),
+            "skip_dialog_on_single": self.chk_imp_skip_single.isChecked(),
+        }
+
+    def _collect_current_appearance_state(self) -> Dict[str, Any]:
         light_id = self.combo_sys_light.currentData() or "light"
         dark_id = self.combo_sys_dark.currentData() or "dark"
-        self.theme_manager.set_system_follow(
-            self.chk_system_theme.isChecked(), light_id=light_id, dark_id=dark_id, persist=True
-        )
         acc_mode = "custom" if self.radio_accent_custom.isChecked() else "theme"
-        self.theme_manager.set_accent_override(
-            acc_mode,
-            color_hex=self.edit_accent_color.text() if acc_mode == "custom" else None,
-            persist=True,
-        )
-        self.theme_manager.set_ui_font_size(self.spin_font_size.value(), persist=True)
-        if not self.chk_system_theme.isChecked():
+        custom_acc = self.theme_manager.get_custom_accent()
+        if acc_mode == "custom":
+            parsed = parse_user_color(self.edit_accent_color.text())
+            if parsed:
+                custom_acc = parsed
+        if self.chk_system_theme.isChecked():
+            active_id = self.theme_manager._active_theme_id
+        else:
             selected_item = self.list_themes.currentItem()
             selected_id = selected_item.data(Qt.ItemDataRole.UserRole) if selected_item else None
             if selected_id and self.theme_manager.get_theme(selected_id):
-                self.theme_manager.set_active_theme(selected_id, persist=True)
+                active_id = selected_id
             else:
-                self.theme_manager.set_active_by_index(self.combo_theme.currentIndex(), persist=True)
-        else:
-            app = QApplication.instance()
-            if app is not None:
-                self.theme_manager._apply_to_app(self.theme_manager.get_active_theme())
+                active_id = BUILTIN_INDEX_TO_ID.get(self.combo_theme.currentIndex(), "dark")
+        return {
+            "active_theme_id": active_id,
+            "system_follow": self.chk_system_theme.isChecked(),
+            "system_light_id": light_id,
+            "system_dark_id": dark_id,
+            "accent_mode": acc_mode,
+            "custom_accent": custom_acc,
+            "ui_font_size": self.spin_font_size.value(),
+        }
+
+    def _capture_saved_snapshot(self) -> None:
+        self._saved_app_settings = self._collect_current_app_settings()
+        self._saved_shortcuts = self._collect_current_shortcuts()
+        self._saved_import_settings = self._collect_current_import_settings()
+        self._saved_linux_xwayland = (
+            self.chk_linux_xwayland.isChecked() if self.chk_linux_xwayland is not None else None
+        )
         self._initial_appearance_state = self.theme_manager.snapshot_state()
+        self._initial_language = self._saved_app_settings["language"]
+        self.last_changed_keys: set[str] = set()
+        self.last_shortcuts_changed: bool = False
 
-        get_localization().set_language(selected_language, persist=True)
-        self._initial_language = selected_language
+    def _apply_without_closing(self) -> None:
+        self._persist_preferences(close_dialog=False)
 
-        # Save Global Import Settings (strictly separate from Default Map Tile Size)
-        self.config_manager.set_import_settings(
-            tile_width=self.spin_imp_width.value(),
-            tile_height=self.spin_imp_height.value(),
-            margin_x=self.spin_imp_margin_x.value(),
-            margin_y=self.spin_imp_margin_y.value(),
-            spacing_x=self.spin_imp_spacing_x.value(),
-            spacing_y=self.spin_imp_spacing_y.value(),
-            skip_dialog_on_single=self.chk_imp_skip_single.isChecked(),
+    def _save_and_accept(self) -> None:
+        self._persist_preferences(close_dialog=True)
+
+    def _persist_preferences(self, close_dialog: bool = True) -> bool:
+        # 1. Compute exact diffs against last saved snapshot
+        current_shortcuts = self._collect_current_shortcuts()
+        shortcuts_changed = current_shortcuts != getattr(self, "_saved_shortcuts", None)
+        if shortcuts_changed:
+            used_shortcuts: Dict[str, str] = {}
+            for r in range(self.table_shortcuts.rowCount()):
+                act = self.table_shortcuts.item(r, 0).text()
+                key = self.table_shortcuts.item(r, 1).text().strip().upper()
+                if key in used_shortcuts:
+                    QMessageBox.warning(
+                        self,
+                        tr("dialog.shortcuts.conflict_title"),
+                        tr(
+                            "dialog.shortcuts.conflict",
+                            key=key,
+                            first=used_shortcuts[key],
+                            second=act,
+                        ),
+                    )
+                    return False
+                if key:
+                    used_shortcuts[key] = act
+
+        current_app = self._collect_current_app_settings()
+        prev_app = getattr(self, "_saved_app_settings", {})
+        changed_app = {k: v for k, v in current_app.items() if prev_app.get(k) != v}
+
+        current_import = self._collect_current_import_settings()
+        import_changed = current_import != getattr(self, "_saved_import_settings", None)
+
+        current_appearance = self._collect_current_appearance_state()
+        appearance_changed = (
+            current_appearance != self._initial_appearance_state
+            or self.theme_manager.snapshot_state() != self._initial_appearance_state
+            or self.theme_manager._live_preview_theme is not None
         )
 
-        if self.update_manager is not None:
-            self.update_manager.set_update_mode(upd_mode)
-            self.update_manager.set_include_prereleases(upd_pre)
+        selected_language = current_app["language"]
+        language_changed = (
+            selected_language != self._initial_language
+            or get_localization().get_language() != selected_language
+        )
 
-        self.preferences_applied.emit(self)
+        xwayland_changed = (
+            self.chk_linux_xwayland is not None
+            and self.chk_linux_xwayland.isChecked() != getattr(self, "_saved_linux_xwayland", None)
+        )
+
+        # Fast no-op path: nothing changed -> zero disk writes, zero theme rebuilds, zero main-window refreshes!
+        if (
+            not changed_app
+            and not shortcuts_changed
+            and not import_changed
+            and not appearance_changed
+            and not language_changed
+            and not xwayland_changed
+        ):
+            self.last_changed_keys = set()
+            self.last_shortcuts_changed = False
+            if close_dialog:
+                self.accept()
+            return True
+
+        # 2. Persist ONLY changed domains
+        if shortcuts_changed:
+            self.settings.setValue("keyboard_shortcuts", current_shortcuts)
+
+        if changed_app:
+            self.config_manager.update_app_settings(changed_app)
+            # Sync only changed legacy QSettings keys
+            legacy_map = {
+                "tile_size": ("default_tile_size_idx", self.combo_tile_size.currentIndex()),
+                "grid_opacity": ("grid_opacity", current_app["grid_opacity"]),
+                "show_grid": ("show_grid", current_app["show_grid"]),
+                "show_hud": ("show_hud", current_app["show_hud"]),
+                "checkerboard": ("render_checkerboard", current_app["checkerboard"]),
+                "rotation_step": ("rot_step_idx", self.combo_rot_step.currentIndex()),
+                "snap_default": ("snap_default", current_app["snap_default"]),
+                "autosave_interval": ("autosave_interval_idx", self.combo_autosave.currentIndex()),
+                "show_diagnostics_status": ("status/show_diagnostics", current_app["show_diagnostics_status"]),
+            }
+            for cfg_key, (qs_key, qs_val) in legacy_map.items():
+                if cfg_key in changed_app:
+                    self.settings.setValue(qs_key, qs_val)
+
+        if xwayland_changed and self.chk_linux_xwayland is not None:
+            self.settings.setValue("workspace/linux_prefer_xwayland", self.chk_linux_xwayland.isChecked())
+
+        if appearance_changed:
+            self.settings.setValue("theme_idx", self.combo_theme.currentIndex())
+            self.theme_manager.apply_appearance_settings(
+                active_theme_id=current_appearance["active_theme_id"],
+                system_follow=current_appearance["system_follow"],
+                system_light_id=current_appearance["system_light_id"],
+                system_dark_id=current_appearance["system_dark_id"],
+                accent_mode=current_appearance["accent_mode"],
+                custom_accent=current_appearance["custom_accent"],
+                ui_font_size=current_appearance["ui_font_size"],
+                persist=True,
+            )
+
+        if language_changed:
+            get_localization().set_language(selected_language, persist=True)
+
+        if import_changed:
+            self.config_manager.set_import_settings(**current_import)
+
+        if self.update_manager is not None:
+            if "update_mode" in changed_app:
+                self.update_manager.set_update_mode(current_app["update_mode"])
+            if "update_include_prereleases" in changed_app:
+                self.update_manager.set_include_prereleases(current_app["update_include_prereleases"])
+
+        self._capture_saved_snapshot()
+        self.last_changed_keys = set(changed_app.keys())
+        self.last_shortcuts_changed = shortcuts_changed
+
+        if changed_app or shortcuts_changed:
+            self.preferences_applied.emit(self)
+
         if close_dialog:
             self.accept()
         return True
@@ -1548,28 +1643,36 @@ class PreferencesDialog(QDialog):
         self.theme_manager.set_accent_override(mode, persist=False)
         self._sync_accent_controls_ui()
 
+    def _set_accent_radio_silently(self, custom: bool) -> None:
+        self.radio_accent_custom.blockSignals(True)
+        self.radio_accent_theme.blockSignals(True)
+        self.radio_accent_custom.setChecked(custom)
+        self.radio_accent_theme.setChecked(not custom)
+        self.radio_accent_custom.blockSignals(False)
+        self.radio_accent_theme.blockSignals(False)
+
     def _pick_custom_accent(self) -> None:
         initial = parse_color(self.theme_manager.get_custom_accent())
         chosen = QColorDialog.getColor(initial, self, tr("theme.editor.pick_color"))
         if chosen.isValid():
-            self.radio_accent_custom.setChecked(True)
+            self._set_accent_radio_silently(True)
             self.theme_manager.set_accent_override("custom", chosen.name(), persist=False)
             self._sync_accent_controls_ui()
 
     def _on_accent_text_edited(self) -> None:
         parsed = parse_user_color(self.edit_accent_color.text())
         if parsed:
-            self.radio_accent_custom.setChecked(True)
+            self._set_accent_radio_silently(True)
             self.theme_manager.set_accent_override("custom", parsed, persist=False)
         self._sync_accent_controls_ui()
 
     def _apply_quick_accent(self, color_hex: str) -> None:
-        self.radio_accent_custom.setChecked(True)
+        self._set_accent_radio_silently(True)
         self.theme_manager.set_accent_override("custom", color_hex, persist=False)
         self._sync_accent_controls_ui()
 
     def _reset_accent_to_theme(self) -> None:
-        self.radio_accent_theme.setChecked(True)
+        self._set_accent_radio_silently(False)
         self.theme_manager.set_accent_override("theme", persist=False)
         self._sync_accent_controls_ui()
 
@@ -1583,10 +1686,50 @@ class PreferencesDialog(QDialog):
         self._update_font_preview(pt)
         self.theme_manager.set_ui_font_size(pt, persist=False)
 
+    def prepare_for_open(self) -> None:
+        """Refresh controls and snapshot before reusing an existing PreferencesDialog instance."""
+        self._connect_external_signals()
+        self._load_preferences()
+
+    def _connect_external_signals(self) -> None:
+        if not getattr(self, "_ext_signals_connected", False):
+            get_localization().languageChanged.connect(self._apply_language)
+            if self.update_manager is not None:
+                self.update_manager.state_changed.connect(self._on_updates_state_changed)
+                self.update_manager.error_occurred.connect(self._on_updates_error_status)
+            self._ext_signals_connected = True
+
+    def _disconnect_external_signals(self) -> None:
+        if not getattr(self, "_ext_signals_connected", True):
+            return
+        try:
+            get_localization().languageChanged.disconnect(self._apply_language)
+        except Exception:
+            pass
+        if self.update_manager is not None:
+            try:
+                self.update_manager.state_changed.disconnect(self._on_updates_state_changed)
+            except Exception:
+                pass
+            try:
+                self.update_manager.error_occurred.disconnect(self._on_updates_error_status)
+            except Exception:
+                pass
+        self._ext_signals_connected = False
+
+    def done(self, result: int) -> None:
+        self._disconnect_external_signals()
+        super().done(result)
+
     def reject(self) -> None:
-        # Atomically restore theme, system-follow, accent override, UI font size, and language on Cancel
-        self.theme_manager.restore_state(self._initial_appearance_state, persist=False)
-        get_localization().set_language(self._initial_language, persist=False)
+        # Restore theme & language ONLY if live preview actually modified them (zero-cost close when unchanged!)
+        if (
+            self.theme_manager.snapshot_state() != self._initial_appearance_state
+            or self.theme_manager._live_preview_theme is not None
+        ):
+            self.theme_manager.restore_state(self._initial_appearance_state, persist=False)
+        if get_localization().get_language() != self._initial_language:
+            get_localization().set_language(self._initial_language, persist=False)
         super().reject()
 
     def _create_theme_from_selected(self) -> None:
@@ -1734,8 +1877,11 @@ class PreferencesDialog(QDialog):
         )
 
         if self.update_manager is not None:
-            self.update_manager.state_changed.connect(lambda *_: self._refresh_updates_tab_status())
+            self.update_manager.state_changed.connect(self._on_updates_state_changed)
             self.update_manager.error_occurred.connect(self._on_updates_error_status)
+
+    def _on_updates_state_changed(self, *_args) -> None:
+        self._refresh_updates_tab_status()
 
     def _retranslate_updates_tab(self) -> None:
         if not hasattr(self, "tab_updates"):

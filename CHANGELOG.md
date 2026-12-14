@@ -4,6 +4,18 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.11.1] - 2026-12-14
+
+### Fixed — Theme Accent Consistency & Settings Performance Optimization
+- **Centralized Theme Accent Across Canvases & UI (`render_engine.py`, `theme_manager.py`, `map_canvas.py`, `tileset_palette_widget.py`, `toolbar_manager.py`, `pixel_editor_dialog.py`, `animated_tile_dialog.py`, `stamp_dialogs.py`, `styles.py`):**
+  - Replaced the hardcoded blue map canvas border (`QColor(80, 130, 255, 120)`) and hardcoded blue selection/object/marquee colors in `RenderEngine` with live theme accent tokens (`selection_border`, `accent_hover`), updating purely at paint time without clearing `ChunkCache` or re-rendering map tiles.
+  - Added `"accent"`, `"accent_hover"`, `"accent_pressed"`, and `"canvas_border"` to `ThemeManager.get_canvas_colors()`, fixing Paths Generator and sandbox previews that previously fell back to `#3b82f6`.
+  - Replaced remaining hardcoded blue accents in valid stamp footprints, Tileset Preview border/selection/thumbnail, toolbar drag-and-drop indicators, Pixel Editor tile grid/selection overlay, Animation Editor selection, and Stamp Editor anchor highlight, while preserving semantic warning/error/eraser colors.
+- **Settings Dialog & Theme Engine Performance (`preferences_dialog.py`, `theme_manager.py`, `styles.py`, `main_window.py`):**
+  - Eliminated quadruple back-to-back full-application stylesheet rebuilds during Save/Apply via atomic `ThemeManager.apply_appearance_settings()` and no-op visual signature guards.
+  - Added diff-based preference saving and subsystem updates (`MainWindow.apply_app_preferences(changed_keys=...)`), removed duplicate `_on_preferences_applied()` calls on Save, and eliminated unnecessary theme/language restores on Cancel/X when nothing changed.
+  - Reused the `PreferencesDialog` instance across opens (`prepare_for_open()`), cleanly disconnected external signals on close, blocked redundant radio signals on accent selection, skipped unchanged icon cache clears and hidden transient windows during theme application, and used window-scoped QSS updates when `MainWindow` is active.
+
 ## [9.11.0] - 2026-12-14
 
 ### Added — Windows Installer (Inno Setup), 3 Official Distribution Variants & Variant-Aware Updates

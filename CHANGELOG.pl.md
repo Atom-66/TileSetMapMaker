@@ -4,6 +4,18 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.11.1] - 2026-12-14
+
+### Naprawiono — Spójność koloru akcentu motywów i optymalizacja wydajności Ustawień
+- **Centralny kolor akcentu motywu na płótnie mapy i w interfejsie (`render_engine.py`, `theme_manager.py`, `map_canvas.py`, `tileset_palette_widget.py`, `toolbar_manager.py`, `pixel_editor_dialog.py`, `animated_tile_dialog.py`, `stamp_dialogs.py`, `styles.py`):**
+  - Zastąpiono zakodowane na sztywno niebieskie obramowanie głównego płótna mapy (`QColor(80, 130, 255, 120)`) oraz niebieskie obrysy zaznaczeń i obiektów w `RenderEngine` kolorami z centralnego systemu motywów (`selection_border`, `accent_hover`), aktualizując wyłącznie warstwę wizualną bez czyszczenia `ChunkCache` i bez ponownego renderowania kafelków.
+  - Dodano klucze `"accent"`, `"accent_hover"`, `"accent_pressed"` i `"canvas_border"` do `ThemeManager.get_canvas_colors()`, naprawiając podglądy w Generatorze Paths i sandboxie, które wcześniej zawsze spadały do `#3b82f6`.
+  - Usunięto pozostałe sztywne niebieskie akcenty w poprawnym obrysie stempli, obramowaniu i zaznaczeniu Tileset Preview, wskaźniku przeciągania paska narzędzi, siatce/zaznaczeniu Edytora pikselowego, zaznaczeniu Edytora animacji i punkcie zaczepienia Edytora stempli, przy zachowaniu kolorów semantycznych (błędy, ostrzeżenia, gumka).
+- **Wydajność okna Ustawień i silnika motywów (`preferences_dialog.py`, `theme_manager.py`, `styles.py`, `main_window.py`):**
+  - Wyeliminowano czterokrotne, następujące po sobie pełne przebudowy arkuszy stylów podczas Zapisz/Zastosuj dzięki atomowej metodzie `ThemeManager.apply_appearance_settings()` i wykrywaniu braku zmian wizualnych.
+  - Wprowadzono różnicowe zapisywanie ustawień i selektywną aktualizację podsystemów (`MainWindow.apply_app_preferences(changed_keys=...)`), usunięto podwójne wywołanie `_on_preferences_applied()` przy zapisie oraz zbędne przywracanie motywu/języka przy Anuluj/X bez zmian.
+  - Wprowadzono ponowne wykorzystanie instancji `PreferencesDialog` (`prepare_for_open()`), poprawne odłączanie sygnałów zewnętrznych, blokowanie nadmiarowych sygnałów przy wyborze akcentu, pomijanie niepotrzebnego czyszczenia cache ikon oraz ukrytych okien przejściowych, a także zakresową aktualizację QSS na aktywnych oknach.
+
 ## [9.11.0] - 2026-12-14
 
 ### Dodano — Instalator Windows (Inno Setup), 3 oficjalne warianty dystrybucji i aktualizacje świadome wariantu

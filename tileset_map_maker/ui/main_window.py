@@ -1562,78 +1562,109 @@ class MainWindow(QMainWindow):
         proj.is_modified = False
         return proj
 
-    def apply_app_preferences(self, initial: bool = False) -> None:
-        """Applies all ConfigManager user preferences live to every app subsystem."""
+    def apply_app_preferences(
+        self,
+        initial: bool = False,
+        changed_keys: Optional[set[str]] = None,
+    ) -> None:
+        """Applies ConfigManager user preferences live, updating only changed subsystems when diff keys are supplied."""
+        if not initial and changed_keys is not None and not changed_keys:
+            return
         cfg = self.config_manager
 
-        # Canvas & Grid
-        show_grid = bool(cfg.get_app_setting("show_grid", True))
-        show_hud = bool(cfg.get_app_setting("show_hud", False))
-        show_checkerboard = bool(cfg.get_app_setting("checkerboard", True))
-        grid_op = int(cfg.get_app_setting("grid_opacity", 35))
-        self.canvas.show_grid = show_grid
-        self.canvas.show_hud = show_hud
-        self.canvas.show_checkerboard = show_checkerboard
-        self.canvas.grid_color = QColor(255, 255, 255, int(grid_op * 255 / 100))
-        if hasattr(self, "act_grid") and self.act_grid is not None:
-            self.act_grid.setChecked(show_grid)
-        if hasattr(self, "act_hud") and self.act_hud is not None:
-            self.act_hud.setChecked(show_hud)
+        def _needs(*keys: str) -> bool:
+            return initial or changed_keys is None or bool(changed_keys.intersection(keys))
 
-        if initial:
-            def_zoom_pct = int(cfg.get_app_setting("default_canvas_zoom", 100))
-            self.canvas.set_zoom(max(0.25, min(4.0, def_zoom_pct / 100.0)))
+        canvas_dirty = False
+
+        # Canvas & Grid
+        if _needs("show_grid", "show_hud", "checkerboard", "grid_opacity", "default_canvas_zoom"):
+            show_grid = bool(cfg.get_app_setting("show_grid", True))
+            show_hud = bool(cfg.get_app_setting("show_hud", False))
+            show_checkerboard = bool(cfg.get_app_setting("checkerboard", True))
+            grid_op = int(cfg.get_app_setting("grid_opacity", 35))
+            self.canvas.show_grid = show_grid
+            self.canvas.show_hud = show_hud
+            self.canvas.show_checkerboard = show_checkerboard
+            self.canvas.grid_color = QColor(255, 255, 255, int(grid_op * 255 / 100))
+            if hasattr(self, "act_grid") and self.act_grid is not None:
+                self.act_grid.setChecked(show_grid)
+            if hasattr(self, "act_hud") and self.act_hud is not None:
+                self.act_hud.setChecked(show_hud)
+            if initial:
+                def_zoom_pct = int(cfg.get_app_setting("default_canvas_zoom", 100))
+                self.canvas.set_zoom(max(0.25, min(4.0, def_zoom_pct / 100.0)))
+            canvas_dirty = True
 
         # Autosave
-        autosave_min = int(cfg.get_app_setting("autosave_interval", 3))
-        self.autosave_manager.set_interval(autosave_min)
+        if _needs("autosave_interval"):
+            autosave_min = int(cfg.get_app_setting("autosave_interval", 3))
+            self.autosave_manager.set_interval(autosave_min)
 
         # Tools & Editing
-        brush_sz = int(cfg.get_app_setting("brush_size", 1))
-        eraser_sz = int(cfg.get_app_setting("eraser_size", 1))
-        self.canvas.tool_context.brush_settings.brush_size = brush_sz
-        if hasattr(self.canvas.tool_context.brush_settings, "eraser_size"):
-            self.canvas.tool_context.brush_settings.eraser_size = eraser_sz
-        if hasattr(self, "spin_brush_size") and self.spin_brush_size is not None:
-            self.spin_brush_size.blockSignals(True)
-            self.spin_brush_size.setValue(brush_sz)
-            self.spin_brush_size.blockSignals(False)
+        if _needs(
+            "brush_size",
+            "eraser_size",
+            "show_brush_preview",
+            "show_eraser_preview",
+            "brush_preview_opacity",
+            "right_click_action",
+            "mouse_wheel_mode",
+            "zoom_speed",
+            "rotation_step",
+            "snap_default",
+        ):
+            brush_sz = int(cfg.get_app_setting("brush_size", 1))
+            eraser_sz = int(cfg.get_app_setting("eraser_size", 1))
+            self.canvas.tool_context.brush_settings.brush_size = brush_sz
+            if hasattr(self.canvas.tool_context.brush_settings, "eraser_size"):
+                self.canvas.tool_context.brush_settings.eraser_size = eraser_sz
+            if hasattr(self, "spin_brush_size") and self.spin_brush_size is not None:
+                self.spin_brush_size.blockSignals(True)
+                self.spin_brush_size.setValue(brush_sz)
+                self.spin_brush_size.blockSignals(False)
 
-        self.canvas.show_brush_preview = bool(cfg.get_app_setting("show_brush_preview", True))
-        self.canvas.show_eraser_preview = bool(cfg.get_app_setting("show_eraser_preview", True))
-        self.canvas.brush_preview_opacity = max(0.15, min(1.0, int(cfg.get_app_setting("brush_preview_opacity", 60)) / 100.0))
-        self.canvas.right_click_action = str(cfg.get_app_setting("right_click_action", "erase"))
-        self.canvas.mouse_wheel_mode = str(cfg.get_app_setting("mouse_wheel_mode", "zoom"))
-        self.canvas.zoom_speed = int(cfg.get_app_setting("zoom_speed", 15))
-        self.canvas.tool_context.rotation_step = int(cfg.get_app_setting("rotation_step", 90))
-        self.canvas.tool_context.snap_to_grid = bool(cfg.get_app_setting("snap_default", False))
+            self.canvas.show_brush_preview = bool(cfg.get_app_setting("show_brush_preview", True))
+            self.canvas.show_eraser_preview = bool(cfg.get_app_setting("show_eraser_preview", True))
+            self.canvas.brush_preview_opacity = max(0.15, min(1.0, int(cfg.get_app_setting("brush_preview_opacity", 60)) / 100.0))
+            self.canvas.right_click_action = str(cfg.get_app_setting("right_click_action", "erase"))
+            self.canvas.mouse_wheel_mode = str(cfg.get_app_setting("mouse_wheel_mode", "zoom"))
+            self.canvas.zoom_speed = int(cfg.get_app_setting("zoom_speed", 15))
+            self.canvas.tool_context.rotation_step = int(cfg.get_app_setting("rotation_step", 90))
+            self.canvas.tool_context.snap_to_grid = bool(cfg.get_app_setting("snap_default", False))
+            canvas_dirty = True
 
         # Undo/Redo history cap across all open map histories
-        undo_limit = int(cfg.get_app_setting("undo_history_limit", 100))
-        for hist in self.map_histories.values():
-            hist.set_max_history(undo_limit)
+        if _needs("undo_history_limit"):
+            undo_limit = int(cfg.get_app_setting("undo_history_limit", 100))
+            for hist in self.map_histories.values():
+                hist.set_max_history(undo_limit)
 
         # Tileset Preview
-        if hasattr(self, "tileset_palette") and self.tileset_palette is not None:
-            ts_grid = bool(cfg.get_app_setting("tileset_preview_show_grid", True))
-            if hasattr(self.tileset_palette, "canvas") and hasattr(self.tileset_palette.canvas, "show_grid"):
-                self.tileset_palette.canvas.show_grid = ts_grid
-                if initial:
-                    ts_zoom = int(cfg.get_app_setting("tileset_preview_default_zoom", 100))
-                    if hasattr(self.tileset_palette.canvas, "zoom"):
-                        self.tileset_palette.canvas.zoom = max(0.5, min(4.0, ts_zoom / 100.0))
-                self.tileset_palette.canvas.update()
+        if _needs("tileset_preview_show_grid", "tileset_preview_default_zoom"):
+            if hasattr(self, "tileset_palette") and self.tileset_palette is not None:
+                ts_grid = bool(cfg.get_app_setting("tileset_preview_show_grid", True))
+                if hasattr(self.tileset_palette, "canvas") and hasattr(self.tileset_palette.canvas, "show_grid"):
+                    self.tileset_palette.canvas.show_grid = ts_grid
+                    if initial:
+                        ts_zoom = int(cfg.get_app_setting("tileset_preview_default_zoom", 100))
+                        if hasattr(self.tileset_palette.canvas, "zoom"):
+                            self.tileset_palette.canvas.zoom = max(0.5, min(4.0, ts_zoom / 100.0))
+                    self.tileset_palette.canvas.update()
 
         # Performance & Diagnostics
-        cache_mb = int(cfg.get_app_setting("tile_cache_limit_mb", 128))
-        self.render_engine.set_tile_cache_limit_mb(cache_mb)
-        show_diag = bool(cfg.get_app_setting("show_diagnostics_status", False))
-        if hasattr(self, "lbl_status_perf") and self.lbl_status_perf is not None:
-            self.lbl_status_perf.setVisible(show_diag)
-        if hasattr(self, "act_show_diagnostics") and self.act_show_diagnostics is not None:
-            self.act_show_diagnostics.setChecked(show_diag)
+        if _needs("tile_cache_limit_mb"):
+            cache_mb = int(cfg.get_app_setting("tile_cache_limit_mb", 128))
+            self.render_engine.set_tile_cache_limit_mb(cache_mb)
+        if _needs("show_diagnostics_status"):
+            show_diag = bool(cfg.get_app_setting("show_diagnostics_status", False))
+            if hasattr(self, "lbl_status_perf") and self.lbl_status_perf is not None:
+                self.lbl_status_perf.setVisible(show_diag)
+            if hasattr(self, "act_show_diagnostics") and self.act_show_diagnostics is not None:
+                self.act_show_diagnostics.setChecked(show_diag)
 
-        self.canvas.update()
+        if canvas_dirty:
+            self.canvas.update()
 
     def _set_active_history_manager(self, history_mgr: HistoryManager) -> None:
         if hasattr(self, "history_manager") and self.history_manager:
@@ -2786,23 +2817,40 @@ class MainWindow(QMainWindow):
             self.diagnostics.logger.warning("Failed to create project backup: %s", exc)
 
     def open_preferences_dialog(self) -> None:
-        dlg = PreferencesDialog(self, config_manager=self.config_manager, update_manager=getattr(self, "update_manager", None))
-        if hasattr(dlg, "preferences_applied"):
-            dlg.preferences_applied.connect(self._on_preferences_applied)
-        if hasattr(dlg, "restore_layout_requested"):
-            dlg.restore_layout_requested.connect(self._reset_dock_layout)
-        if dlg.exec():
-            self._on_preferences_applied(dlg)
+        dlg = getattr(self, "_preferences_dialog", None)
+        if dlg is None:
+            dlg = PreferencesDialog(
+                self,
+                config_manager=self.config_manager,
+                update_manager=getattr(self, "update_manager", None),
+            )
+            if hasattr(dlg, "preferences_applied"):
+                dlg.preferences_applied.connect(self._on_preferences_applied)
+            if hasattr(dlg, "restore_layout_requested"):
+                dlg.restore_layout_requested.connect(self._reset_dock_layout)
+            self._preferences_dialog = dlg
+        else:
+            dlg.prepare_for_open()
+        # Note: preferences_applied already fires on both Apply and Save before accept(),
+        # so do NOT call _on_preferences_applied(dlg) a second time after dlg.exec().
+        dlg.exec()
 
     def _on_preferences_applied(self, dlg: Optional[PreferencesDialog] = None) -> None:
+        changed_keys: Optional[set[str]] = None
+        shortcuts_changed = True
         if dlg is not None:
-            saved = dlg.settings.value("keyboard_shortcuts", {}, type=dict)
-            if isinstance(saved, dict):
-                try:
-                    self.shortcut_manager.set_shortcuts(saved)
-                except ValueError:
-                    pass
-        self.apply_app_preferences(initial=False)
+            if hasattr(dlg, "last_changed_keys"):
+                changed_keys = set(dlg.last_changed_keys)
+            if hasattr(dlg, "last_shortcuts_changed"):
+                shortcuts_changed = bool(dlg.last_shortcuts_changed)
+            if shortcuts_changed:
+                saved = dlg.settings.value("keyboard_shortcuts", {}, type=dict)
+                if isinstance(saved, dict):
+                    try:
+                        self.shortcut_manager.set_shortcuts(saved)
+                    except ValueError:
+                        pass
+        self.apply_app_preferences(initial=False, changed_keys=changed_keys)
 
     def open_command_search(self) -> None:
         """Live-filtering Command Palette (Ctrl+K) reusing all registered QActions."""

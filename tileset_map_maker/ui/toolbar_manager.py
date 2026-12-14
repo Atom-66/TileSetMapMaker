@@ -1339,18 +1339,26 @@ class CustomizableToolBar(QToolBar):
         h = self.drop_indicator_h if self.drop_indicator_h is not None else (self.height() - 4)
         bot_y = top_y + h
 
+        from .styles import get_canvas_theme_colors
+
+        tc = get_canvas_theme_colors()
+        accent_c = QColor(tc.get("accent", "#3b82f6"))
+        hover_c = QColor(tc.get("accent_hover", "#60a5fa"))
+        glow_c = QColor(hover_c)
+        glow_c.setAlpha(110)
+
         # Outer subtle glow
-        glow_pen = QPen(QColor(147, 197, 253, 110), 7)
+        glow_pen = QPen(glow_c, 7)
         painter.setPen(glow_pen)
         painter.drawLine(x, top_y, x, bot_y)
 
         # Center vivid insertion line
-        line_pen = QPen(QColor("#3b82f6"), 3)
+        line_pen = QPen(accent_c, 3)
         painter.setPen(line_pen)
         painter.drawLine(x, top_y, x, bot_y)
 
         # Arrowheads
-        painter.setBrush(QBrush(QColor("#60a5fa")))
+        painter.setBrush(QBrush(hover_c))
         painter.setPen(QPen(QColor("#ffffff"), 1))
 
         arrow_w = 5

@@ -52,6 +52,7 @@ _DARK_HEX_TO_TOKEN: Dict[str, str] = {
     "#4b4d58": "border_strong",
     "#3b82f6": "accent",
     "#60a5fa": "accent_hover",
+    "#38bdf8": "accent_hover",
     "#2563eb": "active_tool_bg",
     "#1d4ed8": "accent_pressed",
     "#1e3a8a": "accent_pressed",
@@ -94,6 +95,7 @@ def _inline_map_for_theme(theme: ThemeDefinition) -> Dict[str, str]:
         return {
             "#3b82f6": t["accent"],
             "#60a5fa": t["accent_hover"],
+            "#38bdf8": t["accent_hover"],
             "#2563eb": t["active_tool_bg"],
             "#1d4ed8": t["accent_pressed"],
             "#1e3a8a": t["accent_pressed"],
@@ -140,19 +142,24 @@ def get_icon_palette(theme_index: int, mode: Any, state: Any) -> Tuple[str, str]
 
 
 def _recolor_inline_stylesheet(
-    stylesheet: str, theme_or_index: Any, font_size_pt: Optional[int] = None
+    stylesheet: str,
+    theme_or_index: Any,
+    font_size_pt: Optional[int] = None,
+    *,
+    replacements: Optional[Dict[str, str]] = None,
 ) -> str:
     if not stylesheet:
         return stylesheet
     mgr = get_theme_manager()
-    if isinstance(theme_or_index, ThemeDefinition):
-        theme = theme_or_index
-    elif isinstance(theme_or_index, int) and theme_or_index in (0, 1, 2, 3):
-        theme = mgr.get_theme_by_index(theme_or_index)
-    else:
-        theme = mgr.get_active_theme()
+    if replacements is None:
+        if isinstance(theme_or_index, ThemeDefinition):
+            theme = theme_or_index
+        elif isinstance(theme_or_index, int) and theme_or_index in (0, 1, 2, 3):
+            theme = mgr.get_theme_by_index(theme_or_index)
+        else:
+            theme = mgr.get_active_theme()
+        replacements = _inline_map_for_theme(theme)
     out = stylesheet
-    replacements = _inline_map_for_theme(theme)
     if replacements:
         out = _INLINE_COLOR_PATTERN.sub(
             lambda match: replacements.get(match.group(0).lower(), match.group(0)),
@@ -168,29 +175,64 @@ def _recolor_inline_stylesheet(
     return out
 
 
+def _theme_visual_signature(theme: ThemeDefinition, font_pt: int) -> Tuple[Any, ...]:
+    return (theme.id, int(font_pt), tuple(sorted(theme.tokens.items())))
+
+
+def _icon_palette_signature(theme: ThemeDefinition) -> Tuple[str, ...]:
+    t = theme.tokens
+    return (
+        t.get("icon_normal", ""),
+        t.get("icon_normal_secondary", ""),
+        t.get("icon_active", ""),
+        t.get("icon_active_secondary", ""),
+        t.get("icon_disabled", ""),
+        t.get("icon_disabled_secondary", ""),
+    )
+
+
 def _apply_theme_to_widget(
-    widget: QWidget, theme: ThemeDefinition, recursive: bool = True
+    widget: QWidget,
+    theme: ThemeDefinition,
+    recursive: bool = True,
+    *,
+    theme_index: Optional[int] = None,
+    replacements: Optional[Dict[str, str]] = None,
+    font_size_pt: Optional[int] = None,
+    update_dock_icons: bool = True,
 ) -> None:
-    theme_index = theme.builtin_index if theme.builtin_index is not None else -1
+    if theme_index is None:
+        theme_index = theme.builtin_index if theme.builtin_index is not None else -1
+    if replacements is None:
+        replacements = _inline_map_for_theme(theme)
+    if font_size_pt is None:
+        font_size_pt = get_theme_manager().get_ui_font_size()
+
     apply_theme = getattr(widget, "_apply_application_theme", None)
     if callable(apply_theme):
         try:
             apply_theme(theme_index)
         except TypeError:
             apply_theme(theme)
-    elif not widget.property("_tmm_skip_theme_recolor"):
-        original = widget.property("_tmm_original_theme_stylesheet")
+    elif not widget.property("_tmm_skip_theme_recolor") and not widget.property("_tmm_has_full_theme_qss"):
         current = widget.styleSheet()
-        last_applied = widget.property("_tmm_applied_theme_stylesheet")
-        if original is None or (last_applied is not None and current != last_applied):
-            original = current
-            widget.setProperty("_tmm_original_theme_stylesheet", original)
-        themed = _recolor_inline_stylesheet(original, theme)
-        if current != themed:
-            widget.setStyleSheet(themed)
-        widget.setProperty("_tmm_applied_theme_stylesheet", themed)
+        original = widget.property("_tmm_original_theme_stylesheet")
+        if current or original:
+            last_applied = widget.property("_tmm_applied_theme_stylesheet")
+            if original is None or (last_applied is not None and current != last_applied):
+                original = current
+                widget.setProperty("_tmm_original_theme_stylesheet", original)
+            themed = _recolor_inline_stylesheet(
+                original,
+                theme,
+                font_size_pt=font_size_pt,
+                replacements=replacements,
+            )
+            if current != themed:
+                widget.setStyleSheet(themed)
+            widget.setProperty("_tmm_applied_theme_stylesheet", themed)
 
-    if isinstance(widget, QDockWidget):
+    if update_dock_icons and isinstance(widget, QDockWidget):
         from .icons import IconFactory
 
         for name, icon_name in (("qt_dockwidget_closebutton", "close"), ("qt_dockwidget_floatbutton", "copy")):
@@ -199,29 +241,119 @@ def _apply_theme_to_widget(
                 button.setIcon(IconFactory.get_icon(icon_name, 16))
                 button.setIconSize(QSize(14, 14))
 
-    widget.update()
     if recursive:
         for child in widget.findChildren(
             QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly
         ):
-            _apply_theme_to_widget(child, theme, recursive=True)
+            _apply_theme_to_widget(
+                child,
+                theme,
+                recursive=True,
+                theme_index=theme_index,
+                replacements=replacements,
+                font_size_pt=font_size_pt,
+                update_dock_icons=update_dock_icons,
+            )
 
 
 class _ThemeStyleFilter(QObject):
+    def __init__(self) -> None:
+        super().__init__()
+        self._in_filter = False
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if event.type() == QEvent.Type.Show and isinstance(watched, QWidget):
+        if (
+            not self._in_filter
+            and event.type() == QEvent.Type.Show
+            and isinstance(watched, QWidget)
+        ):
             app = QApplication.instance()
             if app is not None:
-                mgr = get_theme_manager()
-                _apply_theme_to_widget(watched, mgr.get_active_theme(), recursive=False)
+                applied_sig = getattr(app, "_tmm_applied_theme_sig", None)
+                if applied_sig is not None and watched.property("_tmm_widget_theme_sig") != applied_sig:
+                    # If the widget's top-level window is already styled for this sig, skip redundant child work
+                    win = watched.window()
+                    if win is not None and win is not watched and win.property("_tmm_widget_theme_sig") == applied_sig:
+                        watched.setProperty("_tmm_widget_theme_sig", applied_sig)
+                        return False
+                    self._in_filter = True
+                    try:
+                        watched.setProperty("_tmm_widget_theme_sig", applied_sig)
+                        mgr = get_theme_manager()
+                        active = mgr.get_active_theme()
+                        is_top = watched.isWindow()
+                        if is_top and watched.parentWidget() is None:
+                            applied_qss = getattr(app, "_tmm_applied_qss", None)
+                            if applied_qss and getattr(app, "_tmm_window_scoped_qss", False):
+                                if watched.property("_tmm_window_qss_sig") != applied_sig:
+                                    watched.setProperty("_tmm_has_full_theme_qss", True)
+                                    watched.setStyleSheet(applied_qss)
+                                    watched.setProperty("_tmm_window_qss_sig", applied_sig)
+                        _apply_theme_to_widget(
+                            watched,
+                            active,
+                            recursive=is_top,
+                            update_dock_icons=is_top,
+                        )
+                    finally:
+                        self._in_filter = False
         return False
+
+
+def _is_hidden_transient_window(widget: QWidget) -> bool:
+    if widget.isVisible():
+        return False
+    wtype = widget.windowFlags() & Qt.WindowType.WindowType_Mask
+    return (
+        wtype in (Qt.WindowType.Popup, Qt.WindowType.ToolTip)
+        or widget.inherits("QDialog")
+        or widget.inherits("QMenu")
+    )
 
 
 def apply_theme_definition(app: QApplication, theme: ThemeDefinition) -> None:
     """Apply a ThemeDefinition and global UI font size across QApplication without resetting UI layout."""
     mgr = get_theme_manager()
     font_pt = mgr.get_ui_font_size()
+    sig = _theme_visual_signature(theme, font_pt)
+
     theme_index = theme.builtin_index if theme.builtin_index is not None else -1
+    applied_sig = getattr(app, "_tmm_applied_theme_sig", None)
+    applied_qss = getattr(app, "_tmm_applied_qss", None)
+    window_scoped = bool(getattr(app, "_tmm_window_scoped_qss", False))
+    qss_matches = (
+        (applied_sig == sig)
+        and bool(applied_qss)
+        and (window_scoped or app.styleSheet() == applied_qss)
+    )
+
+    if qss_matches:
+        # Fast no-op path: check if any non-transient top-level widget still needs styling
+        pending = [
+            w for w in app.topLevelWidgets()
+            if w.property("_tmm_widget_theme_sig") != sig
+            and not _is_hidden_transient_window(w)
+        ]
+        if not pending:
+            return
+        replacements = _inline_map_for_theme(theme)
+        from .icons import IconFactory
+        for widget in pending:
+            _apply_theme_to_widget(
+                widget,
+                theme,
+                recursive=True,
+                theme_index=theme_index,
+                replacements=replacements,
+                font_size_pt=font_pt,
+                update_dock_icons=True,
+            )
+            widget.setProperty("_tmm_widget_theme_sig", sig)
+            IconFactory.refresh_widget_icons(widget, theme_index)
+            if widget.isVisible():
+                widget.update()
+        return
+
     app.setProperty("theme_index", theme_index)
     app.setProperty("theme_id", theme.id)
     app.setProperty("ui_font_size", font_pt)
@@ -231,12 +363,36 @@ def apply_theme_definition(app: QApplication, theme: ThemeDefinition) -> None:
         font.setPointSize(font_pt)
         app.setFont(font)
 
-    app.setStyleSheet(build_qss(theme, font_size_pt=font_pt))
+    qss = build_qss(theme, font_size_pt=font_pt)
+    top_widgets = app.topLevelWidgets()
+    has_main_window = any(w.inherits("QMainWindow") for w in top_widgets)
 
-    from .icons import IconFactory
-    # Clear icon cache when custom theme or custom accent is active so icons reflect immediately
-    if not theme.builtin or mgr.get_accent_mode() == "custom":
-        IconFactory._cache.clear()
+    if has_main_window:
+        # Window-scoped QSS avoids Qt6's slow/unstable QApplication::setStyle(QStyleSheetStyle*)
+        # sweep over all hidden/internal widgets while styling visible MainWindow, floating docks, and dialogs.
+        app._tmm_window_scoped_qss = True
+        for w in top_widgets:
+            if not w.isVisible():
+                continue
+            if w.parentWidget() is None or w.inherits("QMainWindow"):
+                w.setProperty("_tmm_has_full_theme_qss", True)
+                w.setStyleSheet(qss)
+                w.setProperty("_tmm_window_qss_sig", sig)
+    else:
+        app._tmm_window_scoped_qss = False
+        if app.styleSheet() != qss:
+            app.setStyleSheet(qss)
+    app._tmm_applied_qss = qss
+
+    icon_sig = _icon_palette_signature(theme)
+    icons_changed = getattr(app, "_tmm_applied_icon_sig", None) != icon_sig
+    if icons_changed:
+        from .icons import IconFactory
+        if not theme.builtin or mgr.get_accent_mode() == "custom":
+            IconFactory._cache.clear()
+        app._tmm_applied_icon_sig = icon_sig
+
+    app._tmm_applied_theme_sig = sig
 
     style_filter = getattr(app, "_tmm_theme_style_filter", None)
     if style_filter is None:
@@ -244,9 +400,28 @@ def apply_theme_definition(app: QApplication, theme: ThemeDefinition) -> None:
         app.installEventFilter(style_filter)
         app._tmm_theme_style_filter = style_filter
 
+    replacements = _inline_map_for_theme(theme)
+    from .icons import IconFactory
+
     for widget in app.topLevelWidgets():
-        _apply_theme_to_widget(widget, theme, recursive=True)
-        IconFactory.refresh_widget_icons(widget, theme_index)
+        # Skip hidden transient popups/menus/closed dialogs; _ThemeStyleFilter styles them lazily on Show.
+        if _is_hidden_transient_window(widget):
+            continue
+        _apply_theme_to_widget(
+            widget,
+            theme,
+            recursive=True,
+            theme_index=theme_index,
+            replacements=replacements,
+            font_size_pt=font_pt,
+            update_dock_icons=icons_changed or widget.property("_tmm_widget_theme_sig") != sig,
+        )
+        widget.setProperty("_tmm_widget_theme_sig", sig)
+        if icons_changed or widget.property("_tmm_widget_icon_sig") != icon_sig:
+            IconFactory.refresh_widget_icons(widget, theme_index)
+            widget.setProperty("_tmm_widget_icon_sig", icon_sig)
+        if widget.isVisible():
+            widget.update()
 
 
 def apply_application_theme(app: QApplication, theme_index: int) -> None:

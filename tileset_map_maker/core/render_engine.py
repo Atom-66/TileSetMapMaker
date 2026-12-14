@@ -874,11 +874,11 @@ class RenderEngine:
                 painter.scale(project.tile_size, project.tile_size)
                 path = QPainterPath()
                 path.addRegion(options.selection_region)
-                pen = QPen(QColor(79, 128, 255, 230))
+                pen = QPen(self._theme_accent_color(230))
                 pen.setCosmetic(True)
                 pen.setStyle(Qt.PenStyle.DashLine)
                 painter.setPen(pen)
-                painter.setBrush(QColor(79, 128, 255, 55))
+                painter.setBrush(self._theme_accent_color(55))
                 painter.drawPath(path)
                 painter.restore()
             elif options.selection_cells:
@@ -893,6 +893,23 @@ class RenderEngine:
         # 6. Selected Objects Bounding Handles
         if options.selected_object_ids:
             self.draw_selected_objects(painter, project, options.selected_object_ids)
+
+    @staticmethod
+    def _theme_accent_color(alpha: int = 255, *, hover: bool = False) -> QColor:
+        """Fetch the active theme accent/selection color without mutating or clearing any render cache."""
+        key = "accent_hover" if hover else "selection_border"
+        fallback = "#60a5fa" if hover else "#3b82f6"
+        try:
+            from ..ui.styles import get_canvas_theme_colors
+
+            colors = get_canvas_theme_colors()
+            col = QColor(str(colors.get(key) or colors.get("accent") or fallback))
+        except Exception:
+            col = QColor(fallback)
+        if not col.isValid():
+            col = QColor(fallback)
+        col.setAlpha(max(0, min(255, int(alpha))))
+        return col
 
     def render_overlays(
         self,
@@ -918,11 +935,11 @@ class RenderEngine:
                 painter.scale(project.tile_size, project.tile_size)
                 path = QPainterPath()
                 path.addRegion(options.selection_region)
-                pen = QPen(QColor(79, 128, 255, 230))
+                pen = QPen(self._theme_accent_color(230))
                 pen.setCosmetic(True)
                 pen.setStyle(Qt.PenStyle.DashLine)
                 painter.setPen(pen)
-                painter.setBrush(QColor(79, 128, 255, 55))
+                painter.setBrush(self._theme_accent_color(55))
                 painter.drawPath(path)
                 painter.restore()
             elif options.selection_cells:
@@ -972,7 +989,7 @@ class RenderEngine:
             if lines:
                 painter.drawLines(lines)
 
-        border_pen = QPen(QColor(80, 130, 255, 120))
+        border_pen = QPen(self._theme_accent_color(170))
         border_pen.setWidth(2)
         border_pen.setCosmetic(True)
         painter.setPen(border_pen)
@@ -986,11 +1003,11 @@ class RenderEngine:
         px_h = sel_rect.height() * tile_size
 
         painter.save()
-        fill_brush = QBrush(QColor(79, 128, 255, 60))
+        fill_brush = QBrush(self._theme_accent_color(60))
         rect = QRectF(px_x, px_y, px_w, px_h)
         painter.fillRect(rect, fill_brush)
 
-        pen = QPen(QColor(79, 128, 255, 230))
+        pen = QPen(self._theme_accent_color(230))
         pen.setWidth(2)
         pen.setStyle(Qt.PenStyle.DashLine)
         painter.setPen(pen)
@@ -1004,8 +1021,8 @@ class RenderEngine:
         tile_size: int,
     ) -> None:
         painter.save()
-        fill = QColor(59, 130, 246, 55)
-        pen = QPen(QColor(96, 165, 250, 230))
+        fill = self._theme_accent_color(55)
+        pen = QPen(self._theme_accent_color(230, hover=True))
         pen.setWidth(2)
         painter.setPen(pen)
         painter.setBrush(fill)
@@ -1023,7 +1040,7 @@ class RenderEngine:
     ) -> None:
         """Draws bounding boxes and transform gizmo handles (scale corners + rotation knob) around selected objects."""
         painter.save()
-        pen = QPen(QColor(59, 130, 246, 240))
+        pen = QPen(self._theme_accent_color(240))
         pen.setWidth(2)
         pen.setStyle(Qt.PenStyle.SolidLine)
         painter.setPen(pen)
