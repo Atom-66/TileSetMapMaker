@@ -10,3 +10,4 @@ native/target/
 tileset_map_maker/tmm_native.so
 tileset_map_maker/tmm_native.pyd
 AGENTS.md
+/.kilo
