@@ -1,0 +1,25 @@
+---
+import Facts from '../../components/Facts.astro';
+import Features from '../../components/Features.astro';
+import Footer from '../../components/Footer.astro';
+import Header from '../../components/Header.astro';
+import Hero from '../../components/Hero.astro';
+import QuickStart from '../../components/QuickStart.astro';
+import Showcase from '../../components/Showcase.astro';
+import { pl } from '../../content/pl';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+const content = pl;
+---
+
+<BaseLayout content={content}>
+  <Header content={content} />
+  <main id="main-content">
+    <Hero content={content} />
+    <Facts facts={content.facts} />
+    <Features content={content} />
+    <Showcase content={content} />
+    <QuickStart content={content} />
+  </main>
+  <Footer content={content} />
+</BaseLayout>

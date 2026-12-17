@@ -1,0 +1,11 @@
+@import '@fontsource-variable/inter/wght.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';
+@import 'tailwindcss';
+@import './base.css';
+@import './header.css';
+@import './hero.css';
+@import './features.css';
+@import './showcase.css';
+@import './start.css';
+@import './footer.css';
+@import './not-found.css';

@@ -1,0 +1,19 @@
+---
+import type { Locale } from '../content/types';
+import { routeFor } from '../i18n/routes';
+
+interface Props {
+  locale: Locale;
+  label: string;
+  class?: string;
+}
+
+const { locale, label, class: className } = Astro.props;
+---
+
+<a class:list={['brand', className]} href={routeFor(locale)} aria-label={label}>
+  <span class="brand__mark" aria-hidden="true">
+    <i></i><i></i><i></i><i></i>
+  </span>
+  <span class="brand__name" aria-hidden="true">TileSet <span>Map Maker</span></span>
+</a>

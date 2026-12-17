@@ -1,0 +1,114 @@
+---
+import '../styles/global.css';
+import {
+  GITHUB_URL,
+  PORTFOLIO_URL,
+  RELEASES_URL,
+  SITE_URL,
+} from '../content/shared';
+import type { SiteContent } from '../content/types';
+import { absoluteUrl, routeFor } from '../i18n/routes';
+
+interface Props {
+  content: SiteContent;
+  noindex?: boolean;
+}
+
+const { content, noindex = false } = Astro.props;
+const canonical = absoluteUrl(routeFor(content.locale));
+const ogImage = absoluteUrl(content.meta.ogImage);
+const alternateOgLocale = content.locale === 'en' ? 'pl_PL' : 'en_US';
+
+const structuredData = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: 'TileSet Map Maker',
+    description: content.meta.description,
+    url: `${SITE_URL}/`,
+    image: ogImage,
+    downloadUrl: RELEASES_URL,
+    applicationCategory: 'DeveloperApplication',
+    applicationSubCategory: '2D tile map editor',
+    operatingSystem: 'Windows, Linux',
+    offers: {
+      '@type': 'Offer',
+      price: '0',
+      priceCurrency: 'USD',
+    },
+    license: 'https://www.gnu.org/licenses/old-licenses/gpl-2.0.html',
+    inLanguage: ['en', 'pl'],
+    author: {
+      '@type': 'Organization',
+      name: 'Atom-66',
+      url: PORTFOLIO_URL,
+    },
+    sameAs: [GITHUB_URL, PORTFOLIO_URL],
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: 'TileSet Map Maker',
+    url: canonical,
+    description: content.meta.description,
+    inLanguage: content.htmlLang,
+  },
+];
+
+const structuredDataJson = JSON.stringify(structuredData).replace(/</g, '\\u003c');
+---
+
+<!doctype html>
+<html lang={content.htmlLang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{content.meta.title}</title>
+    <meta name="description" content={content.meta.description} />
+    <meta name="author" content="Atom-66" />
+    <meta name="theme-color" content="#0a0a0c" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="generator" content={Astro.generator} />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+
+    {noindex ? (
+      <meta name="robots" content="noindex, follow" />
+    ) : (
+      <>
+        <link rel="canonical" href={canonical} />
+        <link rel="alternate" hreflang="en" href={absoluteUrl('/')} />
+        <link rel="alternate" hreflang="pl" href={absoluteUrl('/pl/')} />
+        <link rel="alternate" hreflang="x-default" href={absoluteUrl('/')} />
+      </>
+    )}
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="TileSet Map Maker" />
+    <meta property="og:title" content={content.meta.title} />
+    <meta property="og:description" content={content.meta.description} />
+    <meta property="og:locale" content={content.ogLocale} />
+    {!noindex && <meta property="og:locale:alternate" content={alternateOgLocale} />}
+    {!noindex && <meta property="og:url" content={canonical} />}
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={content.meta.ogImageAlt} />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={content.meta.title} />
+    <meta name="twitter:description" content={content.meta.description} />
+    <meta name="twitter:image" content={ogImage} />
+    <meta name="twitter:image:alt" content={content.meta.ogImageAlt} />
+
+    {!noindex && <script type="application/ld+json" set:html={structuredDataJson} />}
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">{content.common.skipLink}</a>
+    <div class="site-backdrop" aria-hidden="true"></div>
+    <slot />
+  </body>
+</html>

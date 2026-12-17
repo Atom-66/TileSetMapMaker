@@ -1,0 +1,94 @@
+---
+import type { IconName, SiteContent } from '../content/types';
+import Icon from './Icon.astro';
+import MapArtwork from './MapArtwork.astro';
+
+interface Props {
+  preview: SiteContent['showcase']['preview'];
+}
+
+const { preview } = Astro.props;
+
+const editorTools: IconName[] = ['brush', 'eraser', 'bucket', 'line', 'rectangle', 'stamp'];
+const layerColors = ['#f0c36b', '#ff8a8a', '#8dd7a0', '#7fbf73'];
+const sheetTiles = [
+  'grass', 'grass', 'water', 'sand',
+  'path', 'water', 'tree', 'roof',
+  'grass', 'flower', 'path', 'stone',
+  'grass', 'water', 'tree', 'bridge',
+];
+---
+
+<div class="editor">
+  <div class="editor__bar">
+    <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="editor__file">{preview.projectName}</span>
+    <span class="editor__meta">
+      <span>{preview.tileInfo}</span>
+      <span>{preview.zoom}</span>
+    </span>
+  </div>
+
+  <div class="editor__body">
+    <div class="editor__canvas">
+      {preview.image ? (
+        <img
+          class="map-art editor__screenshot"
+          src={preview.image}
+          alt={preview.imageAlt ?? ''}
+          width="1600"
+          height="1000"
+          loading="lazy"
+          decoding="async"
+        />
+      ) : (
+        <MapArtwork idPrefix="showcase" class="map-art" ariaLabel={preview.mapAriaLabel} />
+      )}
+
+      <div class="editor-tools">
+        <span class="editor-tools__label">{preview.toolsLabel}</span>
+        <div class="editor-tools__items" aria-hidden="true">
+          {editorTools.map((name, index) => (
+            <span class:list={['editor-tools__item', { 'is-active': index === 0 }]}>
+              <Icon name={name} size={15} />
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+
+    <div class="editor__dock">
+      <section class="editor-dock__section">
+        <p class="editor-dock__label">{preview.tilesetLabel}</p>
+        <div class="tile-sheet" aria-hidden="true">
+          {sheetTiles.map((tile) => (
+            <span class={`tile-sheet__cell tile-sheet__cell--${tile}`}></span>
+          ))}
+        </div>
+      </section>
+
+      <section class="editor-dock__section">
+        <p class="editor-dock__label">{preview.layersLabel}</p>
+        <ul class="layer-list">
+          {preview.layers.map((layer, index) => (
+            <li
+              class:list={[
+                'layer-item',
+                { 'is-active': index === 0, 'is-locked': index === 1 || index === 3 },
+              ]}
+            >
+              <span class="layer-item__vis" aria-hidden="true"></span>
+              <span
+                class="layer-item__swatch"
+                style={`background:${layerColors[index % layerColors.length]}`}
+                aria-hidden="true"
+              ></span>
+              <span class="layer-item__name">{layer}</span>
+              {(index === 1 || index === 3) && <span class="layer-item__lock" aria-hidden="true"></span>}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  </div>
+</div>

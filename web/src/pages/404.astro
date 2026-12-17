@@ -1,0 +1,71 @@
+---
+import Icon from '../components/Icon.astro';
+import Logo from '../components/Logo.astro';
+import { en } from '../content/en';
+import { pl } from '../content/pl';
+import { PORTFOLIO_URL } from '../content/shared';
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout content={en} noindex>
+  <main id="main-content" class="not-found">
+    <div class="container not-found__inner">
+      <div class="not-found__top">
+        <Logo locale="en" label={en.common.logoLabel} />
+        <a
+          class="not-found__portfolio"
+          href={PORTFOLIO_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`${en.common.portfolioLabel} (${en.common.externalLinkLabel})`}
+        >
+          <span>atomicmc.pl</span>
+          <Icon name="arrowUpRight" size={13} />
+        </a>
+      </div>
+
+      <div class="not-found__card">
+        <div class="not-found__art" aria-hidden="true">
+          <span>4</span>
+          <span class="not-found__glyph"><i></i><i></i><i></i><i></i></span>
+          <span>4</span>
+        </div>
+
+        <div class="not-found__panels">
+          <section class="not-found__panel" lang="en">
+            <p class="eyebrow">{en.notFound.eyebrow}</p>
+            <h1 class="not-found__title">{en.notFound.title}</h1>
+            <p class="not-found__text">{en.notFound.description}</p>
+            <div class="not-found__actions">
+              <a class="btn btn--primary" href="/">
+                <span>{en.notFound.homeCta}</span>
+                <Icon name="arrowRight" size={16} />
+              </a>
+              <a class="btn btn--secondary" href="/pl/" hreflang="pl" lang="pl">{en.notFound.otherCta}</a>
+            </div>
+            <p class="not-found__hint">{en.notFound.otherHint}</p>
+          </section>
+
+          <section class="not-found__panel" lang="pl">
+            <p class="eyebrow">{pl.notFound.eyebrow}</p>
+            <h2 class="not-found__title">{pl.notFound.title}</h2>
+            <p class="not-found__text">{pl.notFound.description}</p>
+            <div class="not-found__actions">
+              <a class="btn btn--primary" href="/pl/" hreflang="pl">
+                <span>{pl.notFound.homeCta}</span>
+                <Icon name="arrowRight" size={16} />
+              </a>
+              <a class="btn btn--secondary" href="/" hreflang="en" lang="en">{pl.notFound.otherCta}</a>
+            </div>
+            <p class="not-found__hint">{pl.notFound.otherHint}</p>
+          </section>
+        </div>
+      </div>
+
+      <div class="not-found__footer">
+        <span>{en.footer.copyright}</span>
+        <span>GPL-2.0-or-later</span>
+      </div>
+    </div>
+  </main>
+</BaseLayout>

@@ -1,0 +1,51 @@
+---
+import type { IconName, SiteContent } from '../content/types';
+import Icon from './Icon.astro';
+import MapArtwork from './MapArtwork.astro';
+
+interface Props {
+  visual: SiteContent['hero']['visual'];
+}
+
+const { visual } = Astro.props;
+const heroTools: IconName[] = ['brush', 'eraser', 'bucket', 'wand', 'stamp'];
+---
+
+<figure class="hero-visual">
+  <div class="hero-window">
+    <div class="hero-window__bar" aria-hidden="true">
+      <span class="window-dots"><i></i><i></i><i></i></span>
+      <span class="window-title">
+        <i class="window-title__tile"></i>
+        {visual.projectName}
+      </span>
+      <span class="window-zoom">{visual.zoom}</span>
+    </div>
+    <div class="hero-window__canvas">
+      <MapArtwork
+        idPrefix="hero"
+        class="map-art"
+        viewBox="60 20 440 352"
+        ariaLabel={visual.ariaLabel}
+      />
+      <div class="hero-tools" aria-hidden="true">
+        {heroTools.map((name, index) => (
+          <span class:list={{ 'is-active': index === 0 }}>
+            <Icon name={name} size={15} />
+          </span>
+        ))}
+      </div>
+      <div class="hero-grid-chip" aria-hidden="true">
+        <Icon name="map" size={13} />
+        <span>{visual.tileInfo}</span>
+      </div>
+    </div>
+  </div>
+
+  {visual.badges.map((badge, index) => (
+    <div class:list={['hero-badge', index === 0 ? 'hero-badge--paths' : 'hero-badge--stamps']}>
+      <span class="hero-badge__label">{badge.label}</span>
+      <span class="hero-badge__value">{badge.value}</span>
+    </div>
+  ))}
+</figure>

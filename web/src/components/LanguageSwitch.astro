@@ -1,0 +1,25 @@
+---
+import type { SiteContent } from '../content/types';
+import { otherLocale, routeFor } from '../i18n/routes';
+import Icon from './Icon.astro';
+
+interface Props {
+  content: SiteContent;
+  class?: string;
+}
+
+const { content, class: className } = Astro.props;
+const target = otherLocale(content.locale);
+---
+
+<a
+  class:list={['lang-switch', className]}
+  href={routeFor(target)}
+  hreflang={target}
+  lang={target}
+  aria-label={content.common.languageSwitchLabel}
+  data-language-switch
+>
+  <Icon name="globe" size={15} />
+  <span>{content.common.languageCode}</span>
+</a>

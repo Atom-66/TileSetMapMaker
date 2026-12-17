@@ -1,0 +1,111 @@
+---
+import { GITHUB_URL, PORTFOLIO_URL, SECTION_IDS } from '../content/shared';
+import type { SiteContent } from '../content/types';
+import Icon from './Icon.astro';
+import LanguageSwitch from './LanguageSwitch.astro';
+import Logo from './Logo.astro';
+
+interface Props {
+  content: SiteContent;
+}
+
+const { content } = Astro.props;
+const { common, nav } = content;
+const externalSuffix = `(${common.externalLinkLabel})`;
+---
+
+<header class="site-header" data-site-header>
+  <div class="container header__inner">
+    <Logo locale={content.locale} label={common.logoLabel} />
+
+    <nav class="desktop-nav" aria-label={common.navLabel}>
+      <a href={`#${SECTION_IDS.features}`}>{nav.features}</a>
+      <a href={`#${SECTION_IDS.showcase}`}>{nav.showcase}</a>
+      <a href={`#${SECTION_IDS.start}`}>{nav.start}</a>
+    </nav>
+
+    <div class="header__actions">
+      <a
+        class="portfolio-link"
+        href={PORTFOLIO_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`${common.portfolioLabel} ${externalSuffix}`}
+      >
+        <span>atomicmc.pl</span>
+        <Icon name="arrowUpRight" size={13} />
+      </a>
+
+      <a
+        class="icon-link"
+        href={GITHUB_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`${common.githubLabel} ${externalSuffix}`}
+      >
+        <Icon name="github" size={18} />
+      </a>
+
+      <LanguageSwitch content={content} />
+
+      <details class="mobile-menu" data-mobile-menu>
+        <summary class="mobile-menu__toggle">
+          <span class="mobile-menu__icon" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>{common.menuLabel}</span>
+        </summary>
+        <div class="mobile-menu__panel">
+          <nav class="mobile-menu__nav" aria-label={common.navLabel}>
+            <a href={`#${SECTION_IDS.features}`}>{nav.features}</a>
+            <a href={`#${SECTION_IDS.showcase}`}>{nav.showcase}</a>
+            <a href={`#${SECTION_IDS.start}`}>{nav.start}</a>
+          </nav>
+          <div class="mobile-menu__extra">
+            <a href={PORTFOLIO_URL} target="_blank" rel="noopener noreferrer">
+              <span>atomicmc.pl</span>
+              <Icon name="arrowUpRight" size={15} />
+              <span class="visually-hidden"> {externalSuffix}</span>
+            </a>
+            <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
+              <span>GitHub</span>
+              <Icon name="github" size={15} />
+              <span class="visually-hidden"> {externalSuffix}</span>
+            </a>
+            <LanguageSwitch content={content} />
+          </div>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+
+<script>
+  const menu = document.querySelector<HTMLDetailsElement>('[data-mobile-menu]');
+
+  if (menu) {
+    const summary = menu.querySelector<HTMLElement>('summary');
+    const closeMenu = () => menu.removeAttribute('open');
+
+    menu.querySelectorAll('a').forEach((link) => link.addEventListener('click', closeMenu));
+
+    document.addEventListener('click', (event) => {
+      if (menu.open && event.target instanceof Node && !menu.contains(event.target)) {
+        closeMenu();
+      }
+    });
+
+    menu.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && menu.open) {
+        closeMenu();
+        summary?.focus();
+      }
+    });
+  }
+
+  document.querySelectorAll<HTMLAnchorElement>('[data-language-switch]').forEach((link) => {
+    link.addEventListener('click', () => {
+      if (window.location.hash) {
+        link.hash = window.location.hash;
+      }
+    });
+  });
+</script>

@@ -1,0 +1,86 @@
+---
+import {
+  GITHUB_URL,
+  LICENSE_URL,
+  PORTFOLIO_URL,
+  RELEASES_URL,
+  SECTION_IDS,
+} from '../content/shared';
+import type { SiteContent } from '../content/types';
+import { docsUrlFor } from '../i18n/routes';
+import Icon from './Icon.astro';
+import LanguageSwitch from './LanguageSwitch.astro';
+import Logo from './Logo.astro';
+
+interface Props {
+  content: SiteContent;
+}
+
+const { content } = Astro.props;
+const { common, footer, nav } = content;
+const externalSuffix = `(${common.externalLinkLabel})`;
+const resourceLinks = [
+  { href: GITHUB_URL, label: footer.resources.github },
+  { href: RELEASES_URL, label: footer.resources.releases },
+  { href: docsUrlFor(content.locale), label: footer.resources.readme },
+  { href: LICENSE_URL, label: footer.resources.license },
+];
+---
+
+<footer class="site-footer">
+  <div class="container footer__grid">
+    <div class="footer__brand">
+      <Logo locale={content.locale} label={common.logoLabel} />
+      <p class="footer__tagline">{footer.tagline}</p>
+      <p class="footer__license-note">{footer.licenseNote}</p>
+    </div>
+
+    <nav class="footer__col" aria-label={footer.exploreLabel}>
+      <h2>{footer.exploreLabel}</h2>
+      <ul>
+        <li><a href={`#${SECTION_IDS.features}`}>{nav.features}</a></li>
+        <li><a href={`#${SECTION_IDS.showcase}`}>{nav.showcase}</a></li>
+        <li><a href={`#${SECTION_IDS.start}`}>{nav.start}</a></li>
+      </ul>
+    </nav>
+
+    <nav class="footer__col" aria-label={footer.resourcesLabel}>
+      <h2>{footer.resourcesLabel}</h2>
+      <ul>
+        {resourceLinks.map((link) => (
+          <li>
+            <a href={link.href} target="_blank" rel="noopener noreferrer">
+              <span>{link.label}</span>
+              <span class="visually-hidden"> ({common.externalLinkLabel})</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+
+    <div class="footer__col">
+      <h2>{footer.elsewhereLabel}</h2>
+      <ul>
+        <li>
+          <a
+            href={PORTFOLIO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`${common.portfolioLabel} ${externalSuffix}`}
+          >
+            <span>{footer.portfolioCta}</span>
+            <Icon name="arrowUpRight" size={13} />
+          </a>
+        </li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="container footer__bottom">
+    <p>{footer.copyright}</p>
+    <div class="footer__bottom-meta">
+      <span>GPL-2.0-or-later</span>
+      <LanguageSwitch content={content} />
+    </div>
+  </div>
+</footer>

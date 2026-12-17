@@ -10,6 +10,7 @@ Edytor obsługuje animowane autotile i kafelki stempli ze wspólnym zegarem klat
 
 ## Szybkie odnośniki
 
+- [Strona projektu](https://tsmm.atomicmc.pl/pl/) | [Project website (EN)](https://tsmm.atomicmc.pl/)
 - [Lista zmian (Changelog)](CHANGELOG.pl.md) | [Changelog (EN)](CHANGELOG.md)
 - [Współtworzenie projektu](CONTRIBUTING.pl.md) | [Contributing (EN)](CONTRIBUTING.md)
 - [Wersjonowanie i wydania](RELEASING.pl.md) | [Releasing & Versioning (EN)](RELEASING.md)

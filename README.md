@@ -10,6 +10,7 @@ It includes animated autotiles and stamped tiles with shared frame timing, Paths
 
 ## Quick Links
 
+- [Project website](https://tsmm.atomicmc.pl) | [Strona projektu (PL)](https://tsmm.atomicmc.pl/pl/)
 - [Changelog](CHANGELOG.md) | [Lista zmian (PL)](CHANGELOG.pl.md)
 - [Contributing](CONTRIBUTING.md) | [Współtworzenie (PL)](CONTRIBUTING.pl.md)
 - [Releasing & Versioning](RELEASING.md) | [Wersjonowanie i wydania (PL)](RELEASING.pl.md)

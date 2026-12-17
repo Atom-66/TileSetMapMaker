@@ -1,0 +1,138 @@
+---
+import { RELEASES_URL, SECTION_IDS, SOURCE_COMMANDS } from '../content/shared';
+import type { IconName, SiteContent } from '../content/types';
+import { docsUrlFor } from '../i18n/routes';
+import Icon from './Icon.astro';
+
+interface Props {
+  content: SiteContent;
+}
+
+const { content } = Astro.props;
+const { common, quickStart } = content;
+const { download, source } = quickStart;
+const downloadIcons: IconName[] = ['download', 'download', 'terminal'];
+---
+
+<section class="section start" id={SECTION_IDS.start} aria-labelledby="start-title">
+  <div class="container">
+    <header class="section-head">
+      <p class="eyebrow">{quickStart.eyebrow}</p>
+      <h2 id="start-title">{quickStart.title}</h2>
+      <p class="section-head__lead">{quickStart.description}</p>
+    </header>
+
+    <div class="start-grid">
+      <article class="start-card start-card--download">
+        <p class="card-label">{download.label}</p>
+        <h3>{download.title}</h3>
+        <p class="start-card__lead">{download.description}</p>
+
+        <ul class="download-list">
+          {download.items.map((item, index) => (
+            <li class="download-item">
+              <span class="download-item__icon">
+                <Icon name={downloadIcons[index] ?? 'download'} size={18} />
+              </span>
+              <div>
+                <div class="download-item__head">
+                  <h4>{item.name}</h4>
+                  <span class="download-item__meta">{item.meta}</span>
+                </div>
+                <p>{item.description}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <a class="btn btn--primary btn--full" href={RELEASES_URL} target="_blank" rel="noopener noreferrer">
+          <Icon name="download" size={18} />
+          <span>{download.cta}</span>
+          <Icon name="arrowUpRight" size={15} class="btn__trailing" />
+          <span class="visually-hidden"> ({common.externalLinkLabel})</span>
+        </a>
+
+        <div class="start-card__notes">
+          <p><Icon name="check" size={14} /><span>{download.checksumNote}</span></p>
+          <p><Icon name="check" size={14} /><span>{download.updateNote}</span></p>
+        </div>
+      </article>
+
+      <article class="start-card start-card--source">
+        <p class="card-label">{source.label}</p>
+        <h3>{source.title}</h3>
+        <p class="start-card__lead">{source.description}</p>
+
+        <div class="requirements">
+          <p class="start-card__subhead">{source.requirementsLabel}</p>
+          <ul class="req-list">
+            {source.requirements.map((requirement) => (
+              <li><Icon name="check" size={13} /><span>{requirement}</span></li>
+            ))}
+          </ul>
+        </div>
+
+        <div class="code-block" data-code-block>
+          <div class="code-block__bar">
+            <span>{source.codeLabel}</span>
+            <button
+              class="copy-button"
+              type="button"
+              data-copy-command
+              data-copied-label={source.copiedLabel}
+              data-error-label={source.copyErrorLabel}
+              aria-label={source.copyLabel}
+            >
+              <Icon name="copy" size={13} class="copy-button__icon-copy" />
+              <Icon name="check" size={13} class="copy-button__icon-check" />
+              <span>{source.copyLabel}</span>
+            </button>
+          </div>
+          <pre tabindex="0" role="region" aria-label={source.codeLabel}><code>{SOURCE_COMMANDS.map((command, index) => <span class:list={['code-line', { 'code-line--first': index === 0 }]}>{command}</span>)}</code></pre>
+          <p class="copy-status" role="status" aria-live="polite" data-copy-status></p>
+        </div>
+
+        <a class="text-link" href={docsUrlFor(content.locale)} target="_blank" rel="noopener noreferrer">
+          <span>{source.docsLabel}</span>
+          <Icon name="arrowUpRight" size={15} />
+          <span class="visually-hidden"> ({common.externalLinkLabel})</span>
+        </a>
+      </article>
+    </div>
+  </div>
+</section>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('[data-copy-command]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const block = button.closest<HTMLElement>('[data-code-block]');
+      const lines = Array.from(block?.querySelectorAll('.code-line') ?? []).map(
+        (line) => line.textContent?.trimEnd() ?? '',
+      );
+      const code = lines.length > 0 ? lines.join('\n') : (block?.querySelector('code')?.textContent ?? '');
+      const status = block?.querySelector<HTMLElement>('[data-copy-status]');
+
+      try {
+        await navigator.clipboard.writeText(code);
+        button.classList.add('is-copied');
+
+        if (status) {
+          status.textContent = button.dataset.copiedLabel ?? '';
+          status.classList.remove('is-error');
+        }
+
+        window.setTimeout(() => {
+          button.classList.remove('is-copied');
+          if (status) {
+            status.textContent = '';
+          }
+        }, 2200);
+      } catch {
+        if (status) {
+          status.textContent = button.dataset.errorLabel ?? '';
+          status.classList.add('is-error');
+        }
+      }
+    });
+  });
+</script>

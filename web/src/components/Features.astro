@@ -1,0 +1,66 @@
+---
+import { SECTION_IDS } from '../content/shared';
+import type { SiteContent } from '../content/types';
+import { FEATURE_ICONS } from '../i18n/icons';
+import Icon from './Icon.astro';
+
+interface Props {
+  content: SiteContent;
+}
+
+const { content } = Astro.props;
+const { features } = content;
+---
+
+<section class="section features" id={SECTION_IDS.features} aria-labelledby="features-title">
+  <div class="container">
+    <header class="section-head">
+      <p class="eyebrow">{features.eyebrow}</p>
+      <h2 id="features-title">{features.title}</h2>
+      <p class="section-head__lead">{features.description}</p>
+    </header>
+
+    <div class="bento">
+      {features.items.map((item, index) => (
+        <article class:list={['feature-card', `feature-card--${item.size}`, `feature-card--${item.id}`]}>
+          <span class="feature-card__glow" aria-hidden="true"></span>
+
+          <div class="feature-card__top">
+            <span class="feature-card__icon">
+              <Icon name={FEATURE_ICONS[item.icon]} size={22} />
+            </span>
+            <span class="feature-card__index" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+          </div>
+
+          <h3>{item.title}</h3>
+          <p class="feature-card__description">{item.description}</p>
+
+          {item.keys && (
+            <div class="feature-card__keys">
+              {item.keysLabel && <p class="feature-card__label">{item.keysLabel}</p>}
+              <ul class="key-list">
+                {item.keys.map((tool) => (
+                  <li class="keycap">
+                    <kbd>{tool.key}</kbd>
+                    <span>{tool.label}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {item.chips && (
+            <div class="feature-card__chips">
+              {item.chipsLabel && <p class="feature-card__label">{item.chipsLabel}</p>}
+              <ul class="chip-list">
+                {item.chips.map((chip) => (
+                  <li>{chip}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </article>
+      ))}
+    </div>
+  </div>
+</section>

@@ -1,0 +1,46 @@
+---
+import { SECTION_IDS } from '../content/shared';
+import type { SiteContent } from '../content/types';
+import { FEATURE_ICONS } from '../i18n/icons';
+import EditorIllustration from './EditorIllustration.astro';
+import Icon from './Icon.astro';
+
+interface Props {
+  content: SiteContent;
+}
+
+const { content } = Astro.props;
+const { showcase } = content;
+---
+
+<section class="section showcase" id={SECTION_IDS.showcase} aria-labelledby="showcase-title">
+  <div class="container">
+    <header class="section-head section-head--center">
+      <p class="eyebrow">{showcase.eyebrow}</p>
+      <h2 id="showcase-title">{showcase.title}</h2>
+      <p class="section-head__lead">{showcase.description}</p>
+    </header>
+
+    <figure class="showcase__figure">
+      <EditorIllustration preview={showcase.preview} />
+      <figcaption class="showcase__caption">
+        <span class="showcase__caption-dot" aria-hidden="true"></span>
+        {showcase.preview.caption}
+      </figcaption>
+    </figure>
+
+    <ul class="callouts">
+      {showcase.callouts.map((callout) => (
+        <li class="callout">
+          <span class="callout__icon">
+            <Icon name={FEATURE_ICONS[callout.icon]} size={19} />
+          </span>
+          <div>
+            <h3>{callout.title}</h3>
+            <p>{callout.description}</p>
+          </div>
+        </li>
+      ))}
+    </ul>
+  </div>
+</section>

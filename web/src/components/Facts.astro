@@ -1,0 +1,22 @@
+---
+import type { SiteContent } from '../content/types';
+
+interface Props {
+  facts: SiteContent['facts'];
+}
+
+const { facts } = Astro.props;
+---
+
+<section class="facts" aria-label={facts.label}>
+  <div class="container">
+    <div class="facts__rail">
+      <p class="facts__label">{facts.label}</p>
+      <ul class="facts__list">
+        {facts.items.map((item) => (
+          <li>{item}</li>
+        ))}
+      </ul>
+    </div>
+  </div>
+</section>
