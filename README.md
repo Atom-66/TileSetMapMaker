@@ -120,3 +120,5 @@ python3 scripts/check_licenses.py
 ## License
 
 TileSet Map Maker source code is licensed under the **GNU General Public License v2.0 or later (`GPL-2.0-or-later`)**. See [LICENSE](LICENSE) (binding English text), [LICENSE.pl.md](LICENSE.pl.md) (non-binding Polish summary), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Website source lives in the `web/` Astro project (managed together with the desktop application in this repository).
