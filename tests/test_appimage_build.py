@@ -19,6 +19,7 @@ class TestAppImageBuild(unittest.TestCase):
         icon = self.root / "icons" / "outline" / "map.svg"
         icon.parent.mkdir(parents=True)
         icon.write_text("<svg/>", encoding="utf-8")
+        (self.root / "icons" / "app_icon.png").write_bytes(b"png")
         (self.root / "run_app.py").write_text("", encoding="utf-8")
         self.output = self.root / "dist" / (
             f"TileSetMapMaker-{platform.machine()}.AppImage"
@@ -39,7 +40,7 @@ class TestAppImageBuild(unittest.TestCase):
             return
 
         app_dir = Path(command[-2])
-        self.assertTrue((app_dir / "tileset-map-maker.svg").is_file())
+        self.assertTrue((app_dir / "tileset-map-maker.png").is_file())
         self.assertTrue((app_dir / "tileset-map-maker.desktop").is_file())
         self.assertTrue(
             (app_dir / "usr/bin/TileSetMapMaker/_internal/dependency").is_file()

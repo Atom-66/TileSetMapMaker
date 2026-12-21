@@ -235,7 +235,7 @@ class TestThemeManagerAndUIErgonomics(unittest.TestCase):
         self.assertEqual(bright.tokens["accent"], "#ffff00")
         self.assertEqual(bright.tokens["icon_active"], "#000000")
         # Built-in dark theme must NOT be mutated
-        self.assertEqual(self.mgr.get_theme("dark").tokens["accent"], "#3b82f6")
+        self.assertEqual(self.mgr.get_theme("dark").tokens["accent"], "#9be36a")
 
         # Very dark accent -> white icon/text contrast automatically
         dark_acc = apply_accent_override(self.mgr.get_theme("light"), "#111111")

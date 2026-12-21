@@ -754,7 +754,7 @@ class StampManager(QObject):
 
         if show_anchor:
             ac, ar = preset.anchor
-            painter.setPen(QColor("#38bdf8"))
+            painter.setPen(QColor("#b7f38a"))
             painter.drawRect(int(ac * ts + 1), int(ar * ts + 1), max(1, ts - 2), max(1, ts - 2))
 
         painter.end()

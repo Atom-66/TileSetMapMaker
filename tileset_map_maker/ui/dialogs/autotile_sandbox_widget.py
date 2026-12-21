@@ -317,7 +317,7 @@ class AutoTileSandboxWidget(QWidget):
             bg = QColor(colors.get("workspace_bg", "#18181b"))
             grid_c = QColor(colors.get("border", "#27272a"))
             grid_c.setAlpha(110)
-            accent = QColor(colors.get("accent", "#3b82f6"))
+            accent = QColor(colors.get("accent", "#9be36a"))
             muted = QColor(colors.get("text_muted", "#71717a"))
             border_c = QColor(colors.get("border", "#27272a"))
             return bg, grid_c, accent, muted, border_c

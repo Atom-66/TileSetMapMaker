@@ -2789,7 +2789,7 @@ def synthesize_from_tileset_context(
             blank.fill(Qt.GlobalColor.transparent)
             return blank, AutotileFormat.VX_ACE_2X3, _tr("path_gen.desc_out_of_bounds")
         blank = QImage(ts, th, QImage.Format.Format_ARGB32)
-        blank.fill(QColor("#3b82f6"))
+        blank.fill(QColor("#9be36a"))
         return (
             synthesize_from_single_tile(blank, ts, edge_style, tile_height=th),
             AutotileFormat.VX_ACE_2X3,
@@ -3913,7 +3913,7 @@ class RPGAutotile:
 
         # Fallback
         pm = QPixmap(size or self.tile_size, size or self.tile_size)
-        pm.fill(QColor("#2563eb"))
+        pm.fill(QColor("#3f8f35"))
         return pm
 
     def get_tile_slice_for_mask(

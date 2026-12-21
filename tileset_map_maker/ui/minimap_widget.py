@@ -354,7 +354,7 @@ class MinimapWidget(QWidget):
         cam_rect = QRectF(cam_x, cam_y, cam_w, cam_h).intersected(map_rect)
 
         # Draw translucent fill and crisp border for viewport box
-        vp_color = QColor(colors.get("minimap_viewport", "#38bdf8"))
+        vp_color = QColor(colors.get("minimap_viewport", "#9be36a"))
         vp_fill = QColor(vp_color)
         vp_fill.setAlpha(48)
         painter.fillRect(cam_rect, vp_fill)

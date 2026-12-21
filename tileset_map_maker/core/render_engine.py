@@ -898,7 +898,7 @@ class RenderEngine:
     def _theme_accent_color(alpha: int = 255, *, hover: bool = False) -> QColor:
         """Fetch the active theme accent/selection color without mutating or clearing any render cache."""
         key = "accent_hover" if hover else "selection_border"
-        fallback = "#60a5fa" if hover else "#3b82f6"
+        fallback = "#b7f38a" if hover else "#9be36a"
         try:
             from ..ui.styles import get_canvas_theme_colors
 

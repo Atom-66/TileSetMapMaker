@@ -31,41 +31,18 @@
 }
 
 .brand__mark {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2px;
+  display: block;
+  flex: 0 0 auto;
   width: 2.1rem;
   height: 2.1rem;
-  padding: 0.27rem;
   border: 1px solid var(--border-strong);
   border-radius: 7px;
-  background: var(--surface-strong);
+  object-fit: contain;
   transition: border-color 0.18s var(--ease);
 }
 
 .brand:hover .brand__mark {
   border-color: var(--accent-border);
-}
-
-.brand__mark i {
-  display: block;
-  border-radius: 1.5px;
-}
-
-.brand__mark i:nth-child(1) {
-  background: var(--accent);
-}
-
-.brand__mark i:nth-child(2) {
-  background: #3b6f46;
-}
-
-.brand__mark i:nth-child(3) {
-  background: #2a7a83;
-}
-
-.brand__mark i:nth-child(4) {
-  background: var(--amber);
 }
 
 .brand__name {

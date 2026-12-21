@@ -474,7 +474,7 @@ class TilesetSheetCanvas(QWidget):
 
         try:
             colors = get_theme_manager().current_theme.colors
-            accent = QColor(colors.get("accent", "#3b82f6"))
+            accent = QColor(colors.get("accent", "#9be36a"))
             bg_c = QColor(colors.get("workspace_bg", "#18181b"))
             muted_c = QColor(colors.get("text_muted", "#71717a"))
         except Exception:
@@ -2409,7 +2409,7 @@ class PathGeneratorDialog(QDialog):
     def _refresh_variant_list_widget(self, preserve_id: Optional[str] = None) -> None:
         try:
             colors = get_theme_manager().current_theme.colors
-            accent = QColor(colors.get("accent", "#3b82f6"))
+            accent = QColor(colors.get("accent", "#9be36a"))
             bg = QColor(colors.get("workspace_bg", "#18181b"))
         except Exception:
             accent = self.palette().highlight().color()

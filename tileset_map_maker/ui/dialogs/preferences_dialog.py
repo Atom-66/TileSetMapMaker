@@ -519,7 +519,7 @@ class PreferencesDialog(QDialog):
         picker_row.addWidget(self.btn_accent_picker)
 
         self.edit_accent_color = QLineEdit()
-        self.edit_accent_color.setPlaceholderText("#3b82f6 / rgb(59, 130, 246)")
+        self.edit_accent_color.setPlaceholderText("#9be36a / rgb(155, 227, 106)")
         self.edit_accent_color.setFixedWidth(165)
         self.edit_accent_color.editingFinished.connect(self._on_accent_text_edited)
         picker_row.addWidget(self.edit_accent_color)
@@ -1665,7 +1665,7 @@ class PreferencesDialog(QDialog):
         color_hex = (
             self.theme_manager.get_custom_accent()
             if is_custom
-            else self.theme_manager.get_base_active_theme().token("accent", "#3b82f6")
+            else self.theme_manager.get_base_active_theme().token("accent", "#9be36a")
         )
         self.btn_accent_picker.setStyleSheet(
             f"background-color: {color_hex}; border: 1px solid #71717a; border-radius: 3px;"

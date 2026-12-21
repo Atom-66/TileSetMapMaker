@@ -309,12 +309,12 @@ BUILTIN_DARK_TOKENS: Dict[str, str] = {
     "text_primary": "#e4e4e7",
     "text_secondary": "#a1a1aa",
     "text_disabled": "#52525b",
-    "accent": "#3b82f6",
-    "accent_hover": "#60a5fa",
-    "accent_pressed": "#1d4ed8",
-    "selection_bg": "#2b3954",
+    "accent": "#9be36a",
+    "accent_hover": "#b7f38a",
+    "accent_pressed": "#2f7d2b",
+    "selection_bg": "#2d4a30",
     "selection_text": "#ffffff",
-    "selection_border": "#3b82f6",
+    "selection_border": "#9be36a",
     "border": "#27272f",
     "border_strong": "#3f404d",
     "separator": "#2e2f38",
@@ -326,11 +326,11 @@ BUILTIN_DARK_TOKENS: Dict[str, str] = {
     "tab_active_text": "#ffffff",
     "button_bg": "#272831",
     "button_hover_bg": "#323440",
-    "button_pressed_bg": "#1d4ed8",
+    "button_pressed_bg": "#2f7d2b",
     "button_disabled_bg": "#1a1a20",
     "button_border": "#373844",
-    "active_tool_bg": "#2563eb",
-    "active_tool_border": "#93c5fd",
+    "active_tool_bg": "#3f8f35",
+    "active_tool_border": "#b7f38a",
     "input_bg": "#141518",
     "input_focus_bg": "#18191e",
     "tooltip_bg": "#1f2026",
@@ -341,11 +341,11 @@ BUILTIN_DARK_TOKENS: Dict[str, str] = {
     "icon_normal": "#d4d4d8",
     "icon_normal_secondary": "#3f404d",
     "icon_active": "#ffffff",
-    "icon_active_secondary": "#4f80ff",
+    "icon_active_secondary": "#b7f38a",
     "icon_disabled": "#52525b",
     "icon_disabled_secondary": "#27272a",
-    "hover_cursor": "#60a5fa",
-    "drag_drop_indicator": "rgba(59, 130, 246, 85)",
+    "hover_cursor": "#b7f38a",
+    "drag_drop_indicator": "rgba(155, 227, 106, 85)",
     "error": "#ef4444",
     "warning": "#f59e0b",
     "success": "#22c55e",
@@ -358,7 +358,7 @@ BUILTIN_DARK_TOKENS: Dict[str, str] = {
     "checker_a": "#222226",
     "checker_b": "#18181c",
     "minimap_bg": "#18181b",
-    "minimap_viewport": "#38bdf8",
+    "minimap_viewport": "#9be36a",
 }
 
 BUILTIN_LIGHT_TOKENS: Dict[str, str] = {
@@ -372,12 +372,12 @@ BUILTIN_LIGHT_TOKENS: Dict[str, str] = {
     "text_primary": "#1e293b",
     "text_secondary": "#475569",
     "text_disabled": "#6b7280",
-    "accent": "#1d4ed8",
-    "accent_hover": "#2563eb",
-    "accent_pressed": "#1e40af",
-    "selection_bg": "#1d4ed8",
+    "accent": "#3a8a32",
+    "accent_hover": "#2f7d2b",
+    "accent_pressed": "#256b26",
+    "selection_bg": "#3a8a32",
     "selection_text": "#ffffff",
-    "selection_border": "#1d4ed8",
+    "selection_border": "#3a8a32",
     "border": "#94a3b8",
     "border_strong": "#64748b",
     "separator": "#cbd5e1",
@@ -386,14 +386,14 @@ BUILTIN_LIGHT_TOKENS: Dict[str, str] = {
     "tab_bg": "#e2e8f0",
     "tab_hover_bg": "#cbd5e1",
     "tab_active_bg": "#ffffff",
-    "tab_active_text": "#1d4ed8",
+    "tab_active_text": "#2f7d2b",
     "button_bg": "#e2e8f0",
     "button_hover_bg": "#cbd5e1",
-    "button_pressed_bg": "#1d4ed8",
+    "button_pressed_bg": "#2f7d2b",
     "button_disabled_bg": "#e5e7eb",
     "button_border": "#64748b",
-    "active_tool_bg": "#1d4ed8",
-    "active_tool_border": "#1e40af",
+    "active_tool_bg": "#2f7d2b",
+    "active_tool_border": "#b7f38a",
     "input_bg": "#ffffff",
     "input_focus_bg": "#ffffff",
     "tooltip_bg": "#0f172a",
@@ -404,11 +404,11 @@ BUILTIN_LIGHT_TOKENS: Dict[str, str] = {
     "icon_normal": "#1e293b",
     "icon_normal_secondary": "#475569",
     "icon_active": "#ffffff",
-    "icon_active_secondary": "#1d4ed8",
+    "icon_active_secondary": "#2f7d2b",
     "icon_disabled": "#64748b",
     "icon_disabled_secondary": "#e2e8f0",
-    "hover_cursor": "#1d4ed8",
-    "drag_drop_indicator": "rgba(29, 78, 216, 80)",
+    "hover_cursor": "#2f7d2b",
+    "drag_drop_indicator": "rgba(47, 125, 43, 80)",
     "error": "#dc2626",
     "warning": "#d97706",
     "success": "#16a34a",
@@ -416,12 +416,12 @@ BUILTIN_LIGHT_TOKENS: Dict[str, str] = {
     "hud_bg": "#ffffff",
     "hud_border": "#8993a1",
     "hud_text": "#252a33",
-    "map_grid": "rgba(37, 99, 235, 65)",
+    "map_grid": "rgba(47, 125, 43, 65)",
     "tileset_grid": "rgba(30, 41, 59, 64)",
     "checker_a": "#e2e8f0",
     "checker_b": "#f8fafc",
     "minimap_bg": "#e2e8f0",
-    "minimap_viewport": "#1d4ed8",
+    "minimap_viewport": "#2f7d2b",
 }
 
 BUILTIN_HIGH_CONTRAST_TOKENS: Dict[str, str] = {
@@ -851,7 +851,7 @@ def build_qss(
     enabling fast accent-only live updates without reparsing the entire QSS stylesheet.
     """
     pt = max(MIN_UI_FONT_SIZE_PT, min(MAX_UI_FONT_SIZE_PT, int(font_size_pt)))
-    raw_accent = theme.tokens.get("accent", "#3b82f6")
+    raw_accent = theme.tokens.get("accent", "#9be36a")
     if use_palette_accent:
         t = dict(theme.tokens)
         t["accent"] = "palette(highlight)"
@@ -945,7 +945,7 @@ QMenu::item {{
 }}
 
 QMenu::item:selected {{
-    background-color: {t["accent"]};
+    background-color: {t["active_tool_bg"]};
     color: {t["icon_active"]};
 }}
 
@@ -1088,7 +1088,7 @@ QDockWidget::close-button:hover, QDockWidget::float-button:hover {{
 }}
 
 QDockWidget::close-button:pressed, QDockWidget::float-button:pressed {{
-    background-color: {t["accent"]};
+    background-color: {t["active_tool_bg"]};
     border-color: {t["accent_pressed"]};
 }}
 
@@ -1122,7 +1122,7 @@ QDockWidget::close-button:pressed, QDockWidget::float-button:pressed {{
 }}
 
 #CompactToolDockTitleBar QToolButton:pressed {{
-    background-color: {t["accent"]};
+    background-color: {t["active_tool_bg"]};
     border-color: {t["accent_pressed"]};
 }}
 
@@ -1144,12 +1144,13 @@ QDockWidget::close-button:pressed, QDockWidget::float-button:pressed {{
 }}
 
 #ToolPanel QToolButton:checked {{
-    background-color: {t["accent"]};
+    background-color: {t["active_tool_bg"]};
     border: 2px solid {t["accent_hover"]};
+    color: {t["icon_active"]};
 }}
 
 #ToolPanel QToolButton:checked:hover {{
-    background-color: {t["accent_hover"]};
+    background-color: {t["accent_pressed"]};
     border-color: {t["selection_text"]};
 }}
 
@@ -1208,14 +1209,14 @@ QDockWidget::close-button:pressed, QDockWidget::float-button:pressed {{
 
 #ContextToolBar QToolButton:checked,
 #ContextToolBar QPushButton:checked {{
-    background-color: {t["accent"]};
+    background-color: {t["active_tool_bg"]};
     border: 1px solid {t["accent_hover"]};
     color: {t["selection_text"]};
 }}
 
 #ContextToolBar QToolButton:checked:hover,
 #ContextToolBar QPushButton:checked:hover {{
-    background-color: {t["accent_hover"]};
+    background-color: {t["accent_pressed"]};
     border: 1px solid {t["selection_text"]};
     color: {t["selection_text"]};
 }}
@@ -1398,14 +1399,14 @@ QPushButton:disabled {{
 }}
 
 QPushButton.primary {{
-    background-color: {t["accent"]};
+    background-color: {t["active_tool_bg"]};
     color: {t["icon_active"]};
     border: 1px solid {t["accent_pressed"]};
 }}
 
 QPushButton.primary:hover {{
-    background-color: {t["accent_hover"]};
-    border-color: {t["accent"]};
+    background-color: {t["accent_pressed"]};
+    border-color: {t["accent_hover"]};
 }}
 
 /* Inputs */
@@ -1456,7 +1457,7 @@ QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
 
 QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed,
 QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {{
-    background-color: {t["accent"]};
+    background-color: {t["active_tool_bg"]};
 }}
 
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
@@ -1495,7 +1496,7 @@ QComboBox QAbstractItemView {{
     background-color: {t["menu_bg"]};
     color: {t["text_primary"]};
     border: 1px solid {t["menu_border"]};
-    selection-background-color: {t["accent"]};
+    selection-background-color: {t["active_tool_bg"]};
     selection-color: {t["icon_active"]};
 }}
 
@@ -1713,7 +1714,7 @@ class ThemeManager(QObject):
         self._system_light_id: str = "light"
         self._system_dark_id: str = "dark"
         self._accent_mode: str = "theme"  # "theme" | "custom"
-        self._custom_accent: str = "#3b82f6"
+        self._custom_accent: str = "#9be36a"
         self._ui_font_size: int = DEFAULT_UI_FONT_SIZE_PT
         self._os_listener_connected: bool = False
         self._qss_cache: Dict[str, str] = {}
@@ -1875,7 +1876,7 @@ class ThemeManager(QObject):
         if self.get_theme(state.get("system_dark_id", "")):
             self._system_dark_id = state["system_dark_id"]
         self._accent_mode = "custom" if state.get("accent_mode") == "custom" else "theme"
-        parsed = parse_user_color(str(state.get("custom_accent", "#3b82f6")))
+        parsed = parse_user_color(str(state.get("custom_accent", "#9be36a")))
         if parsed:
             self._custom_accent = parsed
         self._ui_font_size = max(
@@ -2255,7 +2256,7 @@ class ThemeManager(QObject):
             self._system_dark_id = dark_id
         acc_mode = str(settings.value("appearance/accent_mode", "theme") or "theme")
         self._accent_mode = "custom" if acc_mode == "custom" else "theme"
-        saved_acc = parse_user_color(str(settings.value("appearance/custom_accent", "#3b82f6") or "#3b82f6"))
+        saved_acc = parse_user_color(str(settings.value("appearance/custom_accent", "#9be36a") or "#9be36a"))
         if saved_acc:
             self._custom_accent = saved_acc
         try:

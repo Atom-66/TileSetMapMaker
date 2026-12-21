@@ -167,12 +167,13 @@ class TestAuditToolbarAndControls(unittest.TestCase):
             self.assertTrue(bar.chk_variants.isChecked())
             self.assertTrue(bar.settings.random_variant)
 
-            # Grab widget to verify visual blue color (sample background pixel away from white text glyphs)
+            # Grab widget to verify visual tile-green color (sample background pixel away from white text glyphs)
             pix = bar.chk_variants.grab()
             img = pix.toImage()
             col = img.pixelColor(4, bar.chk_variants.height() // 2)
-            self.assertGreater(col.blue(), 200)
-            self.assertLess(col.red(), 60)
+            self.assertGreater(col.green(), 110)
+            self.assertGreater(col.green(), col.red() + 40)
+            self.assertGreater(col.green(), col.blue() + 40)
             win.close()
 
 

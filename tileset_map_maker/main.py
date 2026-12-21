@@ -4,6 +4,7 @@ import sys
 import os
 from typing import Sequence, Optional
 from PyQt6.QtWidgets import QApplication
+from PyQt6.QtGui import QIcon
 from PyQt6.QtCore import QSettings
 
 from .ui.main_window import MainWindow
@@ -54,6 +55,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     app = QApplication(qt_args)
     app.setApplicationName("TileSet Map Maker")
     app.setOrganizationName("TileSetMapMaker")
+    app_icon_paths = [
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icons", "app_icon.png"),
+        os.path.join(getattr(sys, "_MEIPASS", ""), "icons", "app_icon.png"),
+    ]
+    for icon_path in app_icon_paths:
+        if os.path.isfile(icon_path):
+            app.setWindowIcon(QIcon(icon_path))
+            break
 
     if diag_backend:
         import json

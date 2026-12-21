@@ -602,7 +602,7 @@ class MapCanvas(QWidget):
             th = self.project.tile_height
             rect_px = QRectF(r.left() * tw, r.top() * th, r.width() * tw, r.height() * th)
             if effective_tool.last_validation_ok:
-                pen_color = QColor(theme_colors.get("accent_hover", theme_colors.get("selection_border", "#38bdf8")))
+                pen_color = QColor(theme_colors.get("accent_hover", theme_colors.get("selection_border", "#b7f38a")))
                 fill_color = QColor(pen_color)
                 fill_color.setAlpha(26)
             else:

@@ -137,7 +137,7 @@ class _SpritesheetRegionView(QWidget):
         )
         from ..styles import get_canvas_theme_colors
 
-        accent_c = QColor(get_canvas_theme_colors().get("selection_border", "#3b82f6"))
+        accent_c = QColor(get_canvas_theme_colors().get("selection_border", "#9be36a"))
         fill_c = QColor(accent_c)
         fill_c.setAlpha(48)
         p.fillRect(sr, fill_c)

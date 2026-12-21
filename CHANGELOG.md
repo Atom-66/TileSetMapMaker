@@ -4,6 +4,12 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.12.0] - 2026-12-21
+
+### Changed — Tile-Green Default Accent & New Application Logo
+- **Green Default Accent (`theme_manager.py`, `styles.py`, `switch_toggle.py`):** Replaced the blue default accents in the built-in Modern Dark and Studio Light themes with a green palette matched to `tsmm.atomicmc.pl` (lime `#9be36a` accent, darker `#3f8f35` active-tool surfaces for legible white icons, green selection borders, focus rings, sliders, tabs, buttons, switches and docking previews). Custom themes, accent personalization, quick accent presets, High Contrast and Forest Adventure themes, stored user accent settings and functional error/warning/info colors are unchanged.
+- **New Logo (`icons/app_icon.png`, `main.py`, `build.py`, `web/`):** Applied the new pixel-map logo as the desktop application icon, the website header/footer logo, favicon, touch/PWA icons, Open Graph cards and the Portfolio project card.
+
 ## [9.11.9] - 2026-12-14
 
 ### Fixed — Eliminate Mixed-Language Dialog Buttons & Align Qt Standard Buttons with App Language

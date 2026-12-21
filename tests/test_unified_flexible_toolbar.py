@@ -75,7 +75,7 @@ class TestUnifiedFlexibleToolbar(unittest.TestCase):
         self.assertGreater(tiny_h, narrow_h)
 
     def test_03_no_solid_blue_buttons_when_checked(self):
-        """3. Verify checked buttons (Grid, Palette, Auto-Tile, Randomizer) have bright white icons, not solid blue."""
+        """3. Verify checked buttons use the tile-green active style with bright white icons."""
         # 1. Action button: Siatka (Grid)
         self.win.act_grid.setChecked(True)
         btn_grid = self.toolbar.widgetForAction(self.win.act_grid)
@@ -86,7 +86,7 @@ class TestUnifiedFlexibleToolbar(unittest.TestCase):
                 1 for y in range(img.height()) for x in range(img.width())
                 if img.pixelColor(x, y).red() > 200 and img.pixelColor(x, y).green() > 200 and img.pixelColor(x, y).blue() > 200
             )
-            self.assertGreater(bright_count, 15, "Grid button icon must be visible white on blue!")
+            self.assertGreater(bright_count, 15, "Grid button icon must be visible white on the active green background!")
 
         # 2. Toggle button: Randomizer Variants
         chk_variants = self.win.brush_options.chk_variants
@@ -94,11 +94,13 @@ class TestUnifiedFlexibleToolbar(unittest.TestCase):
         self.assertTrue(chk_variants.isChecked())
         pix_auto = chk_variants.grab()
         img_auto = pix_auto.toImage()
-        blue_present = any(
-            img_auto.pixelColor(x, y).blue() > 200 and img_auto.pixelColor(x, y).red() < 50
+        green_present = any(
+            img_auto.pixelColor(x, y).green() > 110
+            and img_auto.pixelColor(x, y).green() > img_auto.pixelColor(x, y).red() + 40
+            and img_auto.pixelColor(x, y).green() > img_auto.pixelColor(x, y).blue() + 40
             for y in range(img_auto.height()) for x in range(img_auto.width())
         )
-        self.assertTrue(blue_present, "Variants must be highlighted with active blue background")
+        self.assertTrue(green_present, "Variants must be highlighted with the active tile-green background")
         # Text/icon must have high contrast white
         white_present = any(
             img_auto.pixelColor(x, y).red() > 220 and img_auto.pixelColor(x, y).green() > 220 and img_auto.pixelColor(x, y).blue() > 220

@@ -171,43 +171,21 @@ def build_source_archive() -> Path:
 
 
 def _generate_windows_icon(target_ico: Path) -> Optional[Path]:
-    """Generates a crisp multi-resolution Windows .ico from icons/outline/map.svg."""
-    svg_path = ROOT / "icons" / "outline" / "map.svg"
-    if not svg_path.is_file():
+    """Generates a crisp multi-resolution Windows .ico from icons/app_icon.png."""
+    png_path = ROOT / "icons" / "app_icon.png"
+    if not png_path.is_file():
         return None
     try:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PIL import Image
-        from PyQt6.QtCore import QByteArray, QRectF, Qt
-        from PyQt6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPainterPath
-        from PyQt6.QtSvg import QSvgRenderer
 
-        _app = QGuiApplication.instance() or QGuiApplication([])
-        svg_text = svg_path.read_text(encoding="utf-8").replace("currentColor", "#ffffff")
-        renderer = QSvgRenderer(QByteArray(svg_text.encode("utf-8")))
-        if not renderer.isValid():
-            return None
-
-        img = QImage(256, 256, QImage.Format.Format_ARGB32)
-        img.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(img)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(8, 8, 240, 240), 44, 44)
-        painter.fillPath(path, QColor("#2563eb"))
-        renderer.render(painter, QRectF(44, 44, 168, 168))
-        painter.end()
-
-        target_ico.parent.mkdir(parents=True, exist_ok=True)
-        png_tmp = target_ico.with_suffix(".png")
-        img.save(str(png_tmp), "PNG")
-        pil_img = Image.open(png_tmp).convert("RGBA")
-        pil_img.save(
-            target_ico,
-            format="ICO",
-            sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
-        )
-        png_tmp.unlink(missing_ok=True)
+        with Image.open(png_path) as logo:
+            img = logo.convert("RGBA")
+            target_ico.parent.mkdir(parents=True, exist_ok=True)
+            img.save(
+                target_ico,
+                format="ICO",
+                sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+            )
         return target_ico if target_ico.is_file() else None
     except Exception as exc:
         print(f"Ostrzeżenie: nie udało się wygenerować ikony EXE ({exc})", file=sys.stderr)
@@ -426,12 +404,12 @@ def build_appimage() -> None:
         _copy_license_docs(app_dir / "usr" / "share" / "doc" / "tileset-map-maker")
 
         app_icon = (
-            app_dir / "usr" / "share" / "icons" / "hicolor" / "scalable"
-            / "apps" / "tileset-map-maker.svg"
+            app_dir / "usr" / "share" / "icons" / "hicolor" / "512x512"
+            / "apps" / "tileset-map-maker.png"
         )
         app_icon.parent.mkdir(parents=True)
-        shutil.copy2(ROOT / "icons" / "outline" / "map.svg", app_icon)
-        shutil.copy2(app_icon, app_dir / "tileset-map-maker.svg")
+        shutil.copy2(ROOT / "icons" / "app_icon.png", app_icon)
+        shutil.copy2(app_icon, app_dir / "tileset-map-maker.png")
 
         (app_dir / "tileset-map-maker.desktop").write_text(
             "[Desktop Entry]\n"

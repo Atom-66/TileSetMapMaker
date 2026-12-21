@@ -1344,8 +1344,8 @@ class CustomizableToolBar(QToolBar):
         from .styles import get_canvas_theme_colors
 
         tc = get_canvas_theme_colors()
-        accent_c = QColor(tc.get("accent", "#3b82f6"))
-        hover_c = QColor(tc.get("accent_hover", "#60a5fa"))
+        accent_c = QColor(tc.get("accent", "#9be36a"))
+        hover_c = QColor(tc.get("accent_hover", "#b7f38a"))
         glow_c = QColor(hover_c)
         glow_c.setAlpha(110)
 

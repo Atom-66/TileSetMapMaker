@@ -447,8 +447,8 @@ class PixelEditorCanvas(QWidget):
         from ..styles import get_canvas_theme_colors
 
         tc = get_canvas_theme_colors()
-        accent_hover = QColor(tc.get("accent_hover", "#38bdf8"))
-        accent_sel = QColor(tc.get("selection_border", "#3b82f6"))
+        accent_hover = QColor(tc.get("accent_hover", "#b7f38a"))
+        accent_sel = QColor(tc.get("selection_border", "#9be36a"))
 
         # 5. Tile Grid
         if self.show_tile_grid and self.dialog.tile_w > 0 and self.dialog.tile_h > 0:

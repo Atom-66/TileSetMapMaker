@@ -36,7 +36,7 @@ APP_SETTING_SCHEMA: Dict[str, Dict[str, Any]] = {
     "recent_projects_limit": {"type": "int", "default": 10, "min": 3, "max": 30, "category": "general"},
     # Appearance (legacy keys preserved for compatibility)
     "theme": {"type": "str", "default": "Ciemny profesjonalny (Domyślny)", "category": "appearance"},
-    "accent": {"type": "str", "default": "Błękit królewski (#3b82f6)", "category": "appearance"},
+    "accent": {"type": "str", "default": "Zielony (#9be36a)", "category": "appearance"},
     "font_size": {"type": "str", "default": "Standardowy (12 pt)", "category": "appearance"},
     # Maps & Projects
     "tile_size": {"type": "str", "default": "32x32", "category": "maps_projects"},

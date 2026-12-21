@@ -517,7 +517,7 @@ class PathsPanel(QWidget):
             theme = get_theme_manager().get_active_theme()
             return QColor(theme.accent)
         except Exception:
-            return QColor("#3b82f6")
+            return QColor("#9be36a")
 
     def _format_item_subtitle(self, at: RPGAutotile) -> str:
         size_str = f"{at.tile_size}×{at.tile_height}"

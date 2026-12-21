@@ -38,7 +38,7 @@ class TestToolbarCustomization(unittest.TestCase):
         self.tmp_dir.cleanup()
 
     def test_toolbar_toggle_button_states_and_active_style(self):
-        """Verify ToolbarToggleButton operates as an icon button without solid blinding blue rectangles."""
+        """Verify ToolbarToggleButton operates as an icon button with the tile-green active style."""
         btn = ToolbarToggleButton("Randomizer", checked=False, icon_name="randomizer")
         self.assertIsInstance(btn, SwitchToggle, "Must inherit SwitchToggle for 100% backward compatibility")
         self.assertFalse(btn.isChecked())
@@ -50,14 +50,14 @@ class TestToolbarCustomization(unittest.TestCase):
         self.assertTrue(btn.isChecked())
         self.assertEqual(toggled_events, [True])
 
-        # Active style check: vibrant blue (#2563eb) with clear light blue border (#93c5fd) and white text/icon
-        self.assertIn("#2563eb", btn.styleSheet())
-        self.assertIn("#93c5fd", btn.styleSheet())
+        # Active style check: tile green (#3f8f35) with clear lime border (#b7f38a) and white text/icon
+        self.assertIn("#3f8f35", btn.styleSheet())
+        self.assertIn("#b7f38a", btn.styleSheet())
 
-        # Pixel-level render check: must actually paint #2563eb onto the screen
+        # Pixel-level render check: must actually paint #3f8f35 onto the screen
         btn.resize(85, 26)
         pix_on = btn.grab()
-        self.assertEqual(pix_on.toImage().pixelColor(4, 4).name(), "#2563eb")
+        self.assertEqual(pix_on.toImage().pixelColor(4, 4).name(), "#3f8f35")
 
         # Test toggle() method back to inactive
         btn.toggle()

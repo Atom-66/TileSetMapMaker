@@ -1,6 +1,6 @@
 {
   "name": "tsmm-landing-page",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "private": true,
   "type": "module",
   "description": "Official landing page for TileSet Map Maker at https://tsmm.atomicmc.pl",

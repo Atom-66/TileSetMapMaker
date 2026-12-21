@@ -12,8 +12,6 @@ const { locale, label, class: className } = Astro.props;
 ---
 
 <a class:list={['brand', className]} href={routeFor(locale)} aria-label={label}>
-  <span class="brand__mark" aria-hidden="true">
-    <i></i><i></i><i></i><i></i>
-  </span>
+  <img class="brand__mark" src="/logo.png" alt="" width="34" height="34" aria-hidden="true" />
   <span class="brand__name" aria-hidden="true">TileSet <span>Map Maker</span></span>
 </a>

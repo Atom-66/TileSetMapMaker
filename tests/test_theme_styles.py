@@ -90,7 +90,7 @@ class TestThemeStyles(unittest.TestCase):
 
         toggle.setChecked(True)
         app.processEvents()
-        self.assertIn("background-color: #1d4ed8;", toggle.styleSheet())
+        self.assertIn("background-color: #2f7d2b;", toggle.styleSheet())
         self.assertIn("color: #ffffff;", toggle.styleSheet())
 
         toggle.setEnabled(False)
@@ -160,7 +160,7 @@ class TestThemeStyles(unittest.TestCase):
         )
         self.assertEqual(
             get_icon_palette(1, QIcon.Mode.Selected, QIcon.State.Off),
-            ("#ffffff", "#1d4ed8"),
+            ("#ffffff", "#2f7d2b"),
         )
 
     def test_existing_icons_update_when_switching_to_studio_light(self):

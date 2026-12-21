@@ -4,6 +4,12 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.12.0] - 2026-12-21
+
+### Zmieniono — Domyślny zielony akcent i nowe logo aplikacji
+- **Zielony domyślny akcent (`theme_manager.py`, `styles.py`, `switch_toggle.py`):** Zastąpiono niebieskie akcenty wbudowanych motywów Modern Dark i Studio Light zieloną paletą dopasowaną do `tsmm.atomicmc.pl` (akcent limonkowy `#9be36a`, ciemniejsze tła aktywnych narzędzi `#3f8f35` dla czytelnych białych ikon, zielone obramowania zaznaczeń, pierścienie fokusu, suwaki, zakładki, przyciski, przełączniki i podglądy dokowania). Motywy własne, personalizacja kolorów, szybkie presety, motywy High Contrast i Forest Adventure, zapisane ustawienia kolorów użytkowników oraz kolory funkcjonalne błędów/ostrzeżeń/informacji pozostają bez zmian.
+- **Nowe logo (`icons/app_icon.png`, `main.py`, `build.py`, `web/`):** Zastosowano nowe logo z pikselową mapą jako ikonę aplikacji desktopowej, logo nagłówka i stopki strony projektu, favicon, ikony dotykowe/PWA, karty Open Graph oraz kartę projektu w Portfolio.
+
 ## [9.11.9] - 2026-12-14
 
 ### Naprawiono — Usunięcie mieszanych języków na przyciskach dialogowych i spójność standardowych przycisków Qt

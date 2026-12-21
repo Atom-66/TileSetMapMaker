@@ -72,6 +72,13 @@ _DARK_HEX_TO_TOKEN: Dict[str, str] = {
     "#1e3a5f": "accent_pressed",
     "#93c5fd": "active_tool_border",
     "#bfdbfe": "active_tool_border",
+    # Tile-green default accent literals (dark + light built-ins)
+    "#9be36a": "accent",
+    "#b7f38a": "accent_hover",
+    "#3f8f35": "active_tool_bg",
+    "#3a8a32": "accent",
+    "#2f7d2b": "accent_pressed",
+    "#256b26": "accent_pressed",
     "#a1a1aa": "text_secondary",
     "#b8bac2": "text_secondary",
     "#71717a": "text_secondary",
@@ -90,6 +97,24 @@ _DARK_HEX_TO_TOKEN: Dict[str, str] = {
     "#475569": "border_strong",
 }
 
+_DARK_INLINE_ACCENT_KEYS: Dict[str, str] = {
+    "#3b82f6": "accent",
+    "#60a5fa": "accent_hover",
+    "#38bdf8": "accent_hover",
+    "#2563eb": "active_tool_bg",
+    "#1d4ed8": "accent_pressed",
+    "#1e3a8a": "accent_pressed",
+    "#1e3a5f": "accent_pressed",
+    "#93c5fd": "active_tool_border",
+    "#bfdbfe": "active_tool_border",
+    "#9be36a": "accent",
+    "#b7f38a": "accent_hover",
+    "#3f8f35": "active_tool_bg",
+    "#3a8a32": "accent",
+    "#2f7d2b": "accent_pressed",
+    "#256b26": "accent_pressed",
+}
+
 _INLINE_COLOR_PATTERN = re.compile(
     "|".join(re.escape(color) for color in sorted(_DARK_HEX_TO_TOKEN, key=len, reverse=True)),
     re.IGNORECASE,
@@ -102,20 +127,8 @@ _INLINE_FONT_SIZE_RE = re.compile(r"(font-size\s*:\s*)(\d+)(px)", re.IGNORECASE)
 def _inline_map_for_theme(theme: ThemeDefinition) -> Dict[str, str]:
     t = theme.tokens
     if theme.id == "dark" and theme.builtin:
-        # Only recolor accent tokens if custom accent override changed them
-        if t.get("accent", "#3b82f6").lower() == "#3b82f6":
-            return {}
-        return {
-            "#3b82f6": t["accent"],
-            "#60a5fa": t["accent_hover"],
-            "#38bdf8": t["accent_hover"],
-            "#2563eb": t["active_tool_bg"],
-            "#1d4ed8": t["accent_pressed"],
-            "#1e3a8a": t["accent_pressed"],
-            "#1e3a5f": t["accent_pressed"],
-            "#93c5fd": t["active_tool_border"],
-            "#bfdbfe": t["active_tool_border"],
-        }
+        # Recolor only accent-bearing legacy inline literals; keep other dark hexes untouched.
+        return {hex_code: t.get(tok, hex_code) for hex_code, tok in _DARK_INLINE_ACCENT_KEYS.items()}
     mapping = {hex_code: t.get(tok, hex_code) for hex_code, tok in _DARK_HEX_TO_TOKEN.items()}
     # Preserve crisp white on buttons/accent badges for light themes
     if theme.is_light:
@@ -211,7 +224,7 @@ _ACCENT_TOKEN_KEYS = frozenset(
 )
 
 _ACCENT_HEX_RE = re.compile(
-    r"#(?:3b82f6|60a5fa|38bdf8|2563eb|1d4ed8|1e3a8a|1e3a5f|93c5fd|bfdbfe)",
+    r"#(?:3b82f6|60a5fa|38bdf8|2563eb|1d4ed8|1e3a8a|1e3a5f|93c5fd|bfdbfe|9be36a|b7f38a|3f8f35|3a8a32|2f7d2b|256b26)",
     re.IGNORECASE,
 )
 

@@ -12,34 +12,34 @@ _TOOLBAR_TOGGLE_PALETTES = {
         "border": "#3f3f46",
         "text": "#d4d4d8",
         "hover_background": "#3f3f46",
-        "hover_border": "#60a5fa",
-        "checked_background": "#2563eb",
-        "checked_border": "#93c5fd",
+        "hover_border": "#b7f38a",
+        "checked_background": "#3f8f35",
+        "checked_border": "#b7f38a",
         "checked_text": "#ffffff",
-        "checked_hover_background": "#1d4ed8",
-        "checked_hover_border": "#bfdbfe",
+        "checked_hover_background": "#2f7d2b",
+        "checked_hover_border": "#b7f38a",
         "disabled_background": "#18181b",
         "disabled_border": "#27272a",
         "disabled_text": "#52525b",
-        "pressed_background": "#1d4ed8",
-        "pressed_border": "#2563eb",
+        "pressed_background": "#2f7d2b",
+        "pressed_border": "#3f8f35",
     },
     1: {
         "background": "#e2e8f0",
         "border": "#64748b",
         "text": "#1e293b",
         "hover_background": "#cbd5e1",
-        "hover_border": "#1d4ed8",
-        "checked_background": "#1d4ed8",
-        "checked_border": "#1e40af",
+        "hover_border": "#2f7d2b",
+        "checked_background": "#2f7d2b",
+        "checked_border": "#b7f38a",
         "checked_text": "#ffffff",
-        "checked_hover_background": "#1e40af",
-        "checked_hover_border": "#172554",
+        "checked_hover_background": "#256b26",
+        "checked_hover_border": "#b7f38a",
         "disabled_background": "#ffffff",
         "disabled_border": "#e2e8f0",
         "disabled_text": "#64748b",
-        "pressed_background": "#1d4ed8",
-        "pressed_border": "#1d4ed8",
+        "pressed_background": "#2f7d2b",
+        "pressed_border": "#2f7d2b",
     },
     2: {
         "background": "#141414",
@@ -100,7 +100,7 @@ class SwitchToggle(QWidget):
     
     Features:
     - Smooth animated thumb slide between OFF and ON states.
-    - Distinct visual states: ON (accent green/blue), OFF (zinc/dark gray), hover, disabled.
+    - Distinct visual states: ON (theme accent green), OFF (zinc/dark gray), hover, disabled.
     - Clickable text label alongside the switch pill.
     - Full keyboard accessibility (Space / Enter triggers toggle).
     - Standard Qt API parity: isChecked(), setChecked(bool), toggled(bool), toggle().
@@ -271,10 +271,10 @@ class _PillWidget(QWidget):
             bg_on = QColor(t.get("border_strong", "#3f3f46"))
         elif is_hovered:
             bg_off = QColor(t.get("button_hover_bg", "#4b4b54"))
-            bg_on = QColor(t.get("accent_hover", "#3b82f6"))
+            bg_on = QColor(t.get("accent_hover", "#b7f38a"))
         else:
             bg_off = QColor(t.get("border_strong", "#393a42"))
-            bg_on = QColor(t.get("accent", "#2563eb"))
+            bg_on = QColor(t.get("accent", "#9be36a"))
 
         # Blend colors according to pos (0.0 to 1.0)
         r = int(bg_off.red() + (bg_on.red() - bg_off.red()) * pos)
@@ -319,8 +319,8 @@ class ToolbarToggleButton(SwitchToggle):
     
     States:
     - Inactive: standard toolbar button (#27272a, border #3f3f46, text #d4d4d8, normal icon)
-    - Active: bright blue (#2563eb, border #93c5fd, text #ffffff, active icon)
-    - Hover: #3f3f46 (inactive) or #1d4ed8 (active) with accented border
+    - Active: theme accent green (#3f8f35 dark / #2f7d2b light, accent border, white text/icon)
+    - Hover: #3f3f46 (inactive) or pressed accent (active) with accented border
     - Disabled: muted zinc (#18181b, border #27272a, text #52525b)
     """
 

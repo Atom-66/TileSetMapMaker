@@ -677,8 +677,8 @@ class TilesetCanvas(QWidget):
                     if rects:
                         painter.drawRects(rects)
 
-        accent_border = QColor(theme_colors.get("selection_border", "#3b82f6"))
-        accent_hover = QColor(theme_colors.get("accent_hover", theme_colors.get("selection_border", "#38bdf8")))
+        accent_border = QColor(theme_colors.get("selection_border", "#9be36a"))
+        accent_hover = QColor(theme_colors.get("accent_hover", theme_colors.get("selection_border", "#b7f38a")))
 
         # Layer 5a: Outer border
         if dest_rect.adjusted(-3, -3, 3, 3).intersects(dirty_f):
@@ -1125,7 +1125,7 @@ class TilesetTreeWidget(QTreeWidget):
         mime.setData("application/x-tmm-library-items", b"1")
         drag.setMimeData(mime)
         pixmap = QPixmap(100, 30)
-        pixmap.fill(QColor("#2563eb"))
+        pixmap.fill(QColor("#3f8f35"))
         painter = QPainter(pixmap)
         painter.setPen(QColor("white"))
         painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, str(len(self._drag_items)))
@@ -2993,7 +2993,7 @@ class TilesetPaletteWidget(QWidget):
                 ox = (32 - scaled.width()) // 2
                 oy = (32 - scaled.height()) // 2
                 p.drawPixmap(ox, oy, scaled)
-                p.setPen(QColor(get_canvas_theme_colors().get("selection_border", "#3b82f6")))
+                p.setPen(QColor(get_canvas_theme_colors().get("selection_border", "#9be36a")))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRect(ox - 1, oy - 1, scaled.width() + 1, scaled.height() + 1)
         p.end()

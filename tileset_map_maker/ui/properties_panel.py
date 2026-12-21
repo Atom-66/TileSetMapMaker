@@ -110,7 +110,7 @@ def create_checkerboard_preview(
         oy = (target_h - scaled.height()) // 2
         p.drawPixmap(ox, oy, scaled)
 
-        p.setPen(QColor(colors.get("selection_border", "#3b82f6")))
+        p.setPen(QColor(colors.get("selection_border", "#9be36a")))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(ox - 1, oy - 1, scaled.width() + 1, scaled.height() + 1)
     else:
