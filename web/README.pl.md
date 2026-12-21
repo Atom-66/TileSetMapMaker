@@ -61,20 +61,15 @@ web/
 - Fakty i opisy funkcji pochodzą z `README.md` / `README.pl.md`. Nowe treści muszą być rzeczowe i aktualizowane w obu językach jednocześnie.
 - Przyciski pobierania prowadzą do `https://github.com/Atom-66/TileSetMapMaker/releases/latest`, więc strona nie wymaga aktualizowania numeru wersji.
 
-## Ilustracja Showcase i prawdziwe zrzuty ekranu
+## Zrzut ekranu w Showcase
 
-W repozytorium nie ma jeszcze zrzutów ekranu aplikacji. Rama Showcase renderuje autorską, pixel-artową mapę SVG z `MapArtwork.astro` wewnątrz `EditorIllustration.astro`, a podpis wprost informuje, że to ilustracja. Kadr w hero korzysta z tej samej grafiki.
+Showcase korzysta z `Screenshot.astro` i pliku `public/showcase.png` serwowanego jako `/showcase.png`. Podczas budowania komponent sprawdza, czy plik istnieje; gdy jest obecny, renderuje leniwie ładowaną figurę 16:10 z przetłumaczonym tekstem alternatywnym i podpisem, a gdy go brak — czystą kompozycję tekstową z `showcase.fallback`.
 
-Aby podmienić ilustrację Showcase na prawdziwy zrzut ekranu:
+Aby dodać zrzut ekranu:
 
-1. Dodaj obraz **1600 × 1000** (16:10, najlepiej WebP lub AVIF) do `public/media/`, np. `public/media/showcase.webp`.
-2. W **obu** plikach `src/content/en.ts` i `src/content/pl.ts` ustaw:
-   - `showcase.preview.image` na `'/media/showcase.webp'`;
-   - `showcase.preview.imageAlt` na opisowy, przetłumaczony tekst alternatywny;
-   - `showcase.preview.caption` na tekst, który nie nazywa już sceny ilustracją.
+1. Dodaj prawdziwy zrzut ekranu aplikacji do `public/showcase.png` — PNG **1600 × 1000** (16:10).
+2. Utrzymuj `showcase.preview.image`, `showcase.preview.imageAlt`, `showcase.preview.caption` oraz `showcase.fallback` spójne w **obu** plikach `src/content/en.ts` i `src/content/pl.ts`.
 3. Uruchom `npm run check && npm run build` i sprawdź sekcję Showcase na desktopie oraz mobile.
-
-Ustawienie `image: null` i `imageAlt: null` w obu plikach przywraca ilustrację. Rama edytora (pasek tytułu, narzędzia, dok) zostaje wokół obu wersji; zrzut ekranu ładuje się leniwie poniżej pierwszego ekranu.
 
 ## SEO i grafiki społecznościowe
 

@@ -99,13 +99,6 @@ export interface SiteContent {
     secondaryCta: string;
     featuresCta: string;
     meta: string[];
-    visual: {
-      projectName: string;
-      ariaLabel: string;
-      zoom: string;
-      tileInfo: string;
-      badges: Array<{ label: string; value: string }>;
-    };
   };
   facts: {
     label: string;
@@ -122,17 +115,13 @@ export interface SiteContent {
     title: string;
     description: string;
     preview: {
-      projectName: string;
-      mapAriaLabel: string;
       image: string | null;
       imageAlt: string | null;
-      toolsLabel: string;
-      layersLabel: string;
-      tilesetLabel: string;
-      tileInfo: string;
-      zoom: string;
-      layers: string[];
       caption: string;
+    };
+    fallback: {
+      title: string;
+      body: string;
     };
     callouts: ShowcaseCallout[];
   };

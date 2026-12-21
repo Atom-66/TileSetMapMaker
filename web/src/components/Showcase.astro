@@ -2,8 +2,8 @@
 import { SECTION_IDS } from '../content/shared';
 import type { SiteContent } from '../content/types';
 import { FEATURE_ICONS } from '../i18n/icons';
-import EditorIllustration from './EditorIllustration.astro';
 import Icon from './Icon.astro';
+import Screenshot from './Screenshot.astro';
 
 interface Props {
   content: SiteContent;
@@ -21,13 +21,13 @@ const { showcase } = content;
       <p class="section-head__lead">{showcase.description}</p>
     </header>
 
-    <figure class="showcase__figure">
-      <EditorIllustration preview={showcase.preview} />
-      <figcaption class="showcase__caption">
-        <span class="showcase__caption-dot" aria-hidden="true"></span>
-        {showcase.preview.caption}
-      </figcaption>
-    </figure>
+    <Screenshot
+      class="showcase__screenshot"
+      src={showcase.preview.image}
+      alt={showcase.preview.imageAlt}
+      caption={showcase.preview.caption}
+      fallback={showcase.fallback}
+    />
 
     <ul class="callouts">
       {showcase.callouts.map((callout) => (

@@ -1,85 +1,31 @@
-.features::before {
-  content: '';
-  position: absolute;
-  top: 8rem;
-  right: 0;
-  z-index: -1;
-  width: 32rem;
-  height: 32rem;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(34, 211, 238, 0.06), transparent 72%);
-  filter: blur(32px);
-  pointer-events: none;
-}
-
 .bento {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 1.1rem;
+  gap: 1rem;
 }
 
 .feature-card {
   position: relative;
-  isolation: isolate;
   display: flex;
   flex-direction: column;
   grid-column: span 5;
   min-width: 0;
   padding: clamp(1.4rem, 2.3vw, 1.85rem);
-  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: linear-gradient(158deg, rgba(18, 29, 48, 0.78), rgba(10, 16, 27, 0.72));
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
-  box-shadow:
-    inset 0 1px 0 rgba(243, 246, 251, 0.05),
-    0 20px 50px -38px rgba(0, 0, 0, 0.9);
+  background: var(--surface);
   transition:
-    border-color 0.28s var(--ease),
-    transform 0.28s var(--ease),
-    box-shadow 0.28s var(--ease);
+    border-color 0.18s var(--ease),
+    background-color 0.18s var(--ease);
 }
 
 .feature-card--wide {
   grid-column: span 7;
 }
 
-.feature-card::after {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: -1;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(243, 246, 251, 0.18), transparent);
-  pointer-events: none;
-}
-
-.feature-card__glow {
-  position: absolute;
-  top: -9rem;
-  right: -7rem;
-  z-index: -1;
-  width: 19rem;
-  height: 19rem;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(155, 227, 106, 0.14), transparent);
-  opacity: 0.6;
-  pointer-events: none;
-  transition: opacity 0.35s var(--ease);
-}
-
 .feature-card:hover {
-  border-color: rgba(155, 227, 106, 0.28);
-  transform: translateY(-4px);
-  box-shadow:
-    inset 0 1px 0 rgba(243, 246, 251, 0.09),
-    0 32px 64px -34px rgba(0, 0, 0, 0.95),
-    0 0 40px -24px rgba(155, 227, 106, 0.4);
-}
-
-.feature-card:hover .feature-card__glow {
-  opacity: 1;
+  border-color: var(--border-strong);
+  background: var(--surface-strong);
 }
 
 .feature-card__top {
@@ -95,13 +41,10 @@
   place-items: center;
   width: 2.7rem;
   height: 2.7rem;
-  border: 1px solid var(--accent-border);
-  border-radius: 12px;
-  background: linear-gradient(150deg, rgba(155, 227, 106, 0.18), rgba(155, 227, 106, 0.06));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
   color: var(--accent);
-  box-shadow:
-    inset 0 1px 0 rgba(243, 246, 251, 0.12),
-    0 10px 22px -14px rgba(155, 227, 106, 0.6);
 }
 
 .feature-card__index {
@@ -161,19 +104,16 @@
   min-width: 0;
   padding: 0.34rem 0.45rem;
   border: 1px solid var(--border);
-  border-radius: 9px;
-  background: rgba(6, 9, 17, 0.42);
+  border-radius: 7px;
+  background: var(--bg-raised);
   color: var(--muted-strong);
   font-size: 0.77rem;
   line-height: 1.4;
-  transition:
-    border-color 0.2s var(--ease),
-    background-color 0.2s var(--ease);
+  transition: border-color 0.18s var(--ease);
 }
 
 .keycap:hover {
   border-color: var(--accent-border);
-  background: rgba(155, 227, 106, 0.05);
 }
 
 .keycap kbd {
@@ -185,7 +125,7 @@
   padding: 0 0.3rem;
   border: 1px solid rgba(148, 163, 184, 0.28);
   border-bottom-width: 2px;
-  border-radius: 6px;
+  border-radius: 5px;
   background: rgba(148, 163, 184, 0.09);
   color: var(--text);
   font-family: var(--font-mono);
@@ -214,18 +154,18 @@
   padding: 0.3rem 0.6rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: rgba(148, 163, 184, 0.05);
+  background: var(--bg-raised);
   color: var(--muted-strong);
   font-family: var(--font-mono);
   font-size: 0.64rem;
   line-height: 1.4;
   transition:
-    border-color 0.2s var(--ease),
-    color 0.2s var(--ease);
+    border-color 0.18s var(--ease),
+    color 0.18s var(--ease);
 }
 
 .chip-list li:hover {
-  border-color: var(--cyan-border);
+  border-color: var(--accent-border);
   color: var(--text);
 }
 
@@ -244,19 +184,7 @@
 }
 
 @media (max-width: 640px) {
-  .feature-card {
-    background: #0d1421;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
   .bento {
     gap: 0.85rem;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .feature-card:hover {
-    transform: none;
   }
 }

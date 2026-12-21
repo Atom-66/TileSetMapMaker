@@ -25,7 +25,7 @@
   padding: 0.42rem 0.7rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: rgba(15, 23, 38, 0.6);
+  background: var(--surface);
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 0.69rem;
@@ -35,46 +35,19 @@
 }
 
 .not-found__portfolio:hover {
-  border-color: var(--cyan-border);
-  color: var(--cyan-strong);
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 
 .not-found__card {
   position: relative;
   display: grid;
   gap: clamp(1.75rem, 4vw, 2.6rem);
-  overflow: hidden;
   padding: clamp(1.5rem, 4vw, 3.1rem);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  background: linear-gradient(160deg, rgba(18, 29, 48, 0.86), rgba(8, 13, 23, 0.9));
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
-  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(243, 246, 251, 0.07);
-}
-
-.not-found__card::before {
-  content: '';
-  position: absolute;
-  top: -14rem;
-  right: -8rem;
-  width: 32rem;
-  height: 32rem;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(155, 227, 106, 0.13), transparent 72%);
-  pointer-events: none;
-}
-
-.not-found__card::after {
-  content: '';
-  position: absolute;
-  bottom: -16rem;
-  left: -10rem;
-  width: 30rem;
-  height: 30rem;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(34, 211, 238, 0.09), transparent 72%);
-  pointer-events: none;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .not-found__art {
@@ -100,12 +73,8 @@
   aspect-ratio: 1;
   padding: 5px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  background: linear-gradient(145deg, #16233a, #0b1322);
-  box-shadow:
-    0 20px 54px -20px rgba(155, 227, 106, 0.55),
-    inset 0 1px 0 rgba(243, 246, 251, 0.1);
-  transform: rotate(-3deg);
+  border-radius: 10px;
+  background: var(--surface-strong);
 }
 
 .not-found__glyph i {
@@ -202,14 +171,6 @@
     padding-left: 0;
     border-top: 1px solid var(--border);
     border-left: 0;
-  }
-}
-
-@media (max-width: 640px) {
-  .not-found__card {
-    background: #0d1421;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
 }
 

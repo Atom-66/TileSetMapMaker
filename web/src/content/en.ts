@@ -36,17 +36,6 @@ export const en = {
     secondaryCta: 'View source code',
     featuresCta: 'Explore the features',
     meta: ['Windows & Linux', 'Free & open source', 'English & Polish'],
-    visual: {
-      projectName: 'riverbend.tmmap',
-      ariaLabel:
-        'Illustration of a top-down pixel-art map with a river, a wooden bridge, a cottage and a forest.',
-      zoom: '100%',
-      tileInfo: 'Tile 16 × 16',
-      badges: [
-        { label: 'Paths generator', value: 'Auto · Prebuilt · Synthesis' },
-        { label: 'Stamps', value: 'Multi-layer prefabs' },
-      ],
-    },
   },
   facts: {
     label: 'Technology and formats',
@@ -204,20 +193,17 @@ export const en = {
     eyebrow: 'Showcase',
     title: 'The whole map, in view.',
     description:
-      'A look at the workspace language: the tile canvas in the middle, tools at hand, tilesets and layers at the edge. The scene below is an illustration — the real app is an offline desktop program.',
+      'A look at the workspace: the tile canvas in the middle, tools at hand, tilesets and layers at the edge.',
     preview: {
-      projectName: 'riverbend.tmmap',
-      mapAriaLabel:
-        'Illustrated top-down tile map with grass, a winding river, a wooden bridge, a path, a cottage, trees and a selected tile.',
-      image: null,
-      imageAlt: null,
-      toolsLabel: 'Tools',
-      layersLabel: 'Layers',
-      tilesetLabel: 'Tileset Preview',
-      tileInfo: 'Tile 16 × 16',
-      zoom: '100%',
-      layers: ['Objects', 'Collision', 'Decor', 'Ground'],
-      caption: 'Illustrative visualization — not an in-app screenshot.',
+      image: '/showcase.png',
+      imageAlt:
+        'Screenshot of the TileSet Map Maker desktop editor with a tile map canvas in the centre, a tool palette on the left, and tileset and layer panels on the right.',
+      caption: 'TileSet Map Maker workspace screenshot.',
+    },
+    fallback: {
+      title: 'A native desktop workspace.',
+      body:
+        'TileSet Map Maker brings the tile canvas, tools, tilesets and layers together in one window on Windows and Linux — with no browser or account required.',
     },
     callouts: [
       {

@@ -61,20 +61,15 @@ web/
 - Facts and feature claims come from the repository `README.md` / `README.pl.md`. Keep new copy factual and update both languages together.
 - Download buttons point to `https://github.com/Atom-66/TileSetMapMaker/releases/latest`, so the page never needs a version number updated.
 
-## Showcase illustration and real screenshots
+## Showcase screenshot
 
-No in-app screenshots are committed yet. The Showcase frame renders an original SVG pixel-art map from `MapArtwork.astro` inside `EditorIllustration.astro`, and the caption clearly labels it as an illustration. The hero crop uses the same artwork.
+The Showcase uses `Screenshot.astro` with `public/showcase.png` served as `/showcase.png`. At build time the component checks whether the file exists; when it is present it renders a lazy-loaded 16:10 figure with localized alt text and caption, and when it is absent it renders a clean text-only composition from `showcase.fallback`.
 
-To replace the Showcase illustration with a real screenshot:
+To provide the screenshot:
 
-1. Add a **1600 × 1000** image (16:10, WebP or AVIF preferred) under `public/media/`, for example `public/media/showcase.webp`.
-2. In **both** `src/content/en.ts` and `src/content/pl.ts`, set:
-   - `showcase.preview.image` to `'/media/showcase.webp'`;
-   - `showcase.preview.imageAlt` to a descriptive, localized alt text;
-   - `showcase.preview.caption` to text that no longer calls the scene an illustration.
+1. Add a real app screenshot at `public/showcase.png` — **1600 × 1000** PNG (16:10).
+2. Keep `showcase.preview.image`, `showcase.preview.imageAlt`, `showcase.preview.caption` and `showcase.fallback` in sync in **both** `src/content/en.ts` and `src/content/pl.ts`.
 3. Run `npm run check && npm run build` and review the Showcase section on desktop and mobile.
-
-Set `image: null` and `imageAlt: null` in both files to fall back to the illustration. The editor frame (title bar, tools, dock) stays rendered around either version; the screenshot is lazy-loaded below the fold.
 
 ## SEO and social assets
 

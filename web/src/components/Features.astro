@@ -23,8 +23,6 @@ const { features } = content;
     <div class="bento">
       {features.items.map((item, index) => (
         <article class:list={['feature-card', `feature-card--${item.size}`, `feature-card--${item.id}`]}>
-          <span class="feature-card__glow" aria-hidden="true"></span>
-
           <div class="feature-card__top">
             <span class="feature-card__icon">
               <Icon name={FEATURE_ICONS[item.icon]} size={22} />

@@ -36,17 +36,6 @@ export const pl = {
     secondaryCta: 'Zobacz kod źródłowy',
     featuresCta: 'Poznaj funkcje',
     meta: ['Windows i Linux', 'Otwarty kod źródłowy', 'English i Polski'],
-    visual: {
-      projectName: 'riverbend.tmmap',
-      ariaLabel:
-        'Ilustracja mapy kafelkowej 2D z lotu ptaka: rzeka, drewniany most, domek i las.',
-      zoom: '100%',
-      tileInfo: 'Kafel 16 × 16',
-      badges: [
-        { label: 'Generator ścieżek', value: 'Auto · Gotowe kafelki · Synteza' },
-        { label: 'Stemple', value: 'Wielowarstwowe prefabrykaty' },
-      ],
-    },
   },
   facts: {
     label: 'Technologia i formaty',
@@ -204,20 +193,17 @@ export const pl = {
     eyebrow: 'Podgląd',
     title: 'Cała mapa w jednym widoku.',
     description:
-      'Spojrzenie na język przestrzeni roboczej: płótno mapy pośrodku, narzędzia pod ręką, tilesety i warstwy z boku. Poniższa scena jest ilustracją — prawdziwa aplikacja działa offline na pulpicie.',
+      'Spojrzenie na przestrzeń roboczą: płótno mapy pośrodku, narzędzia pod ręką, tilesety i warstwy z boku.',
     preview: {
-      projectName: 'riverbend.tmmap',
-      mapAriaLabel:
-        'Ilustracja mapy kafelkowej 2D z trawą, wijącą się rzeką, drewnianym mostem, ścieżką, domkiem, drzewami i zaznaczonym kaflem.',
-      image: null,
-      imageAlt: null,
-      toolsLabel: 'Narzędzia',
-      layersLabel: 'Warstwy',
-      tilesetLabel: 'Podgląd tilesetu',
-      tileInfo: 'Kafel 16 × 16',
-      zoom: '100%',
-      layers: ['Obiekty', 'Kolizje', 'Dekoracje', 'Teren'],
-      caption: 'Wizualizacja poglądowa — nie jest to zrzut ekranu aplikacji.',
+      image: '/showcase.png',
+      imageAlt:
+        'Zrzut ekranu desktopowego edytora TileSet Map Maker: płótno mapy kafelkowej pośrodku, pasek narzędzi po lewej oraz panele tilesetu i warstw po prawej.',
+      caption: 'Zrzut ekranu przestrzeni roboczej TileSet Map Maker.',
+    },
+    fallback: {
+      title: 'Natywna przestrzeń robocza na pulpicie.',
+      body:
+        'TileSet Map Maker łączy płótno mapy, narzędzia, tilesety i warstwy w jednym oknie na Windows i Linux — bez przeglądarki i bez konta.',
     },
     callouts: [
       {
