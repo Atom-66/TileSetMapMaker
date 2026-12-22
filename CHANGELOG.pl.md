@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.13.0] - 2026-12-22
+
+### Dodano — Oficjalny instalator jedną komendą dla Linuksa
+- **Publiczny instalator (`install.sh`, https://tsmm.atomicmc.pl/install.sh):** jedna komenda (`curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash`) wykrywa dystrybucję i architekturę, pobiera najnowsze stabilne wydanie z GitHub Releases, weryfikuje podpis Ed25519 pliku `SHA256SUMS.txt` oraz sumę SHA-256 wybranego pakietu przed instalacją, a następnie instaluje natywny pakiet: Arch/Garuda/CachyOS/EndeavourOS/Manjaro otrzymują `tileset-map-maker-<wersja>-1-x86_64.pkg.tar.zst` przez `pacman -U`, a pozostałe dystrybucje korzystają z opublikowanego AppImage z wpisem `.desktop`, ikoną i licencjami w `/opt/tileset-map-maker`. Ponowne uruchomienie jest idempotentne i zachowuje konfigurację użytkownika; `--uninstall` zachowuje dane użytkownika, a `--purge` je usuwa.
+- **Pipeline wydań:** każde nowe stabilne wydanie automatycznie buduje i dołącza pakiet Arch `.pkg.tar.zst` oraz podpisuje `SHA256SUMS.txt` wspólnym kluczem Ed25519 Atom-66; strona pokazuje komendę instalacyjną z przyciskiem kopiowania i link do czytelnego skryptu, a README/README.pl opisują instalację, aktualizację, ręczne pakiety i deinstalację.
+- **Strona:** dodano blok komendy instalacyjnej z przyciskiem kopiowania, informacje o natywnym pakiecie i podglądzie skryptu, pozostawiając instalator Windows, Windows Portable oraz ręczne pobieranie AppImage.
+
 ## [9.12.0] - 2026-12-21
 
 ### Zmieniono — Domyślny zielony akcent i nowe logo aplikacji

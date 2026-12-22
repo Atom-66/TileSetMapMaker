@@ -544,12 +544,40 @@ jobs:
           path: release-artifacts
           merge-multiple: true
 
+      - name: Build Arch package (.pkg.tar.zst)
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -e VERSION="$VERSION" \
+            -v "$PWD:/src:ro" -v "$PWD/release-artifacts:/out" \
+            archlinux:base-devel bash -euxc '
+              pacman -Syu --noconfirm --needed base-devel binutils tar zstd libarchive
+              useradd -m builder
+              mkdir -p /build /tmp/out
+              cp /src/packaging/arch/PKGBUILD /build/PKGBUILD
+              sed -i "s/^pkgver=.*/pkgver=${VERSION}/" /build/PKGBUILD
+              cp "/src/release-artifacts/TileSetMapMaker-${VERSION}-Linux-x86_64.AppImage" /build/
+              cp /src/LICENSE /src/LICENSE.pl.md /src/THIRD_PARTY_NOTICES.md /src/AUTHORS.md /build/
+              chown -R builder /build /tmp/out
+              su builder -c "cd /build && PKGDEST=/tmp/out makepkg --nodeps --noconfirm --skipinteg"
+              pkgfile=$(ls /tmp/out/tileset-map-maker-${VERSION}-*.pkg.tar.zst | head -n1)
+              bsdtar -tf "$pkgfile" | grep -qx "opt/tileset-map-maker/AppRun"
+              bsdtar -tf "$pkgfile" | grep -qx "usr/bin/tileset-map-maker"
+              cp "$pkgfile" /out/
+              chmod 644 /out/*.pkg.tar.zst
+            '
+          ls -lh release-artifacts/tileset-map-maker-*.pkg.tar.zst
+
       - name: Verify release bundle, generate bilingual notes & publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
           UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -566,13 +594,15 @@ jobs:
           WIN_PORTABLE="TileSetMapMaker-${VERSION}-Windows-x86_64-Portable.exe"
           WIN_SETUP="TileSetMapMaker-${VERSION}-Windows-x86_64-Setup.exe"
           LIN_FILE="TileSetMapMaker-${VERSION}-Linux-x86_64.AppImage"
+          ARCH_FILE="tileset-map-maker-${VERSION}-1-x86_64.pkg.tar.zst"
           SRC_FILE="TileSetMapMaker-${VERSION}-src.tar.gz"
 
-          for f in "$WIN_PORTABLE" "$WIN_SETUP" "$LIN_FILE" "$SRC_FILE" LICENSE LICENSE.pl.md THIRD_PARTY_NOTICES.md AUTHORS.md; do
+          for f in "$WIN_PORTABLE" "$WIN_SETUP" "$LIN_FILE" "$ARCH_FILE" "$SRC_FILE" LICENSE LICENSE.pl.md THIRD_PARTY_NOTICES.md AUTHORS.md; do
             test -s "$f" || { echo "ERROR: Missing or empty release file: $f" >&2; exit 1; }
           done
 
-          sha256sum "$WIN_PORTABLE" "$WIN_SETUP" "$LIN_FILE" "$SRC_FILE" > SHA256SUMS.txt
+          rm -f SHA256SUMS.txt SHA256SUMS.txt.sig
+          sha256sum "$WIN_PORTABLE" "$WIN_SETUP" "$LIN_FILE" "$ARCH_FILE" "$SRC_FILE" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
           python ../scripts/generate_update_manifest.py \
@@ -585,7 +615,15 @@ jobs:
             --require-public-key \
             --verify
 
-          for f in "update-manifest.json" "update-manifest.json.sig" "SHA256SUMS.txt"; do
+          test -n "${RELEASE_SIGNING_KEY:-}" || { echo "ERROR: RELEASE_SIGNING_KEY secret missing" >&2; exit 1; }
+          printf '%s' "$RELEASE_SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/release-signing.pem"
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/release-signing.pem" -rawin \
+            -in SHA256SUMS.txt -out SHA256SUMS.txt.sig
+          openssl pkeyutl -verify -pubin -inkey "$PWD/../packaging/release-signing-public.pem" \
+            -rawin -in SHA256SUMS.txt -sigfile SHA256SUMS.txt.sig
+          rm -f "$RUNNER_TEMP/release-signing.pem"
+
+          for f in "update-manifest.json" "update-manifest.json.sig" "SHA256SUMS.txt" "SHA256SUMS.txt.sig"; do
             test -s "$f" || { echo "ERROR: Missing or empty manifest/signature file: $f" >&2; exit 1; }
           done
 
@@ -593,8 +631,10 @@ jobs:
             "$WIN_PORTABLE"
             "$WIN_SETUP"
             "$LIN_FILE"
+            "$ARCH_FILE"
             "$SRC_FILE"
             "SHA256SUMS.txt"
+            "SHA256SUMS.txt.sig"
             "update-manifest.json"
             "update-manifest.json.sig"
             "LICENSE"
@@ -616,9 +656,9 @@ jobs:
             --notes-file "../release-notes.md" \
             "${EXTRA_FLAGS[@]}"
 
-          # Verify published release completeness (all 3 binary variants + signed manifest)
+          # Verify published release completeness (all binary variants + signed manifest)
           PUBLISHED_ASSETS=$(gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')
-          for req in "$WIN_PORTABLE" "$WIN_SETUP" "$LIN_FILE" "SHA256SUMS.txt" "update-manifest.json" "update-manifest.json.sig"; do
+          for req in "$WIN_PORTABLE" "$WIN_SETUP" "$LIN_FILE" "$ARCH_FILE" "SHA256SUMS.txt" "SHA256SUMS.txt.sig" "update-manifest.json" "update-manifest.json.sig"; do
             echo "$PUBLISHED_ASSETS" | grep -Fxq "$req" || {
               echo "ERROR: Published release $TAG is missing required asset: $req" >&2
               exit 1
@@ -631,5 +671,6 @@ jobs:
             echo "- Windows Installer: \`${WIN_SETUP}\`"
             echo "- Windows Portable: \`${WIN_PORTABLE}\`"
             echo "- Linux AppImage: \`${LIN_FILE}\`"
+            echo "- Linux Arch package: \`${ARCH_FILE}\`"
             echo "- Source (GPL): \`${SRC_FILE}\`"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -22,14 +22,19 @@ It includes animated autotiles and stamped tiles with shared frame timing, Paths
 
 Pre-built standalone binaries (no Python installation required) are published automatically on [GitHub Releases](https://github.com/Atom-66/TileSetMapMaker/releases):
 
+- **Linux one-command installer (recommended):**
+  ```bash
+  curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash
+  ```
+  Detects the distribution/architecture, verifies the Ed25519-signed `SHA256SUMS.txt` and package SHA-256, then installs the native `.pkg.tar.zst` package with `pacman -U` on Arch/Garuda/CachyOS/EndeavourOS/Manjaro, or installs the AppImage payload to `/opt/tileset-map-maker` with desktop entry and icon on other distributions. Re-run the same command to update. Uninstall with `... | bash -s -- --uninstall` (keeps user data) or `--uninstall --purge`; inspect the readable script at <https://tsmm.atomicmc.pl/install.sh> or [`install.sh`](install.sh).
 - **Windows Installer (x86_64 — Recommended):** Download and run `TileSetMapMaker-<version>-Windows-x86_64-Setup.exe`. Installs per-user by default (no admin/UAC required), creates Start Menu and optional Desktop shortcuts, registers in Windows Apps & Features, upgrades cleanly in-place, and preserves all user projects and settings on uninstall.
 - **Windows Portable (x86_64):** Download `TileSetMapMaker-<version>-Windows-x86_64-Portable.exe` and run it directly without installation.
-- **Linux (x86_64 AppImage — Fedora, Ubuntu, Debian, Arch, openSUSE):**
+- **Linux manual AppImage (x86_64 — Fedora, Ubuntu, Debian, Arch, openSUSE):**
   ```bash
   chmod +x TileSetMapMaker-<version>-Linux-x86_64.AppImage
   ./TileSetMapMaker-<version>-Linux-x86_64.AppImage
   ```
-- **Integrity verification:** Compare checksums against `SHA256SUMS.txt` attached to every release. Note: the built-in Ed25519 manifest signature verifies release integrity for the updater and does not replace a Windows Authenticode code-signing certificate (Windows SmartScreen may still prompt for unsigned community builds).
+- **Integrity verification:** Compare checksums against `SHA256SUMS.txt` and its Ed25519 signature `SHA256SUMS.txt.sig` attached to every release. Note: the built-in Ed25519 manifest signature verifies release integrity for the updater and does not replace a Windows Authenticode code-signing certificate (Windows SmartScreen may still prompt for unsigned community builds).
 - **Automatic updates:** Built-in GitHub Releases updater with Ed25519 signature & SHA-256 verification, strict distribution-variant matching (`Windows Installed` updates via `Setup.exe`, `Windows Portable` updates via `Portable.exe` with synchronized versioned filename, `Linux AppImage` updates atomically with synchronized versioned filename), rollback, and configurable update modes in **Edit → Preferences → Updates** (or **Help → Check for Updates...**).
 
 All three packages include identical functionality (including compiled Rust Core) and full **English** and **Polski** interface translations — switch languages anytime in **Edit → Preferences → General**.

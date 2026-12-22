@@ -4,6 +4,13 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.13.0] - 2026-12-22
+
+### Added — Official one-command Linux installer
+- **Public installer (`install.sh`, https://tsmm.atomicmc.pl/install.sh):** one command (`curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash`) detects the distribution and architecture, downloads the latest stable GitHub Release, verifies the Ed25519 signature over `SHA256SUMS.txt` and the SHA-256 checksum of the selected package before installation, then installs the native package: Arch/Garuda/CachyOS/EndeavourOS/Manjaro get `tileset-map-maker-<version>-1-x86_64.pkg.tar.zst` via `pacman -U`, other distributions use the published AppImage fallback with desktop entry, icon and licenses installed under `/opt/tileset-map-maker`. Re-running is idempotent and preserves user configuration; `--uninstall` keeps user data and `--purge` removes it.
+- **Release pipeline:** every new stable release now automatically builds and attaches the Arch `.pkg.tar.zst` package and signs `SHA256SUMS.txt` with the shared Atom-66 Ed25519 release key; the website shows the installation command with a copy button and links the readable script, and README/README.pl document installation, updates, manual packages and uninstall.
+- **Website:** added the install command block with copy button, native package information and script preview link while keeping Windows installers, Windows Portable and manual AppImage downloads available.
+
 ## [9.12.0] - 2026-12-21
 
 ### Changed — Tile-Green Default Accent & New Application Logo

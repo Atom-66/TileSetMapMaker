@@ -239,6 +239,12 @@ export const en = {
       cta: 'Open latest release',
       items: [
         {
+          name: 'Linux one-command installer',
+          meta: 'Arch/Garuda · native pacman package',
+          description:
+            'Downloads the latest stable release, verifies the signed checksums, installs the .pkg.tar.zst package with pacman (or AppImage payload on other distros) and supports clean uninstall.',
+        },
+        {
           name: 'Windows Installer',
           meta: 'x86_64 · Recommended',
           description:
@@ -252,11 +258,18 @@ export const en = {
         {
           name: 'Linux AppImage',
           meta: 'x86_64 · Fedora, Ubuntu, Debian, Arch, openSUSE',
-          description: 'Make it executable and run it — no system packages to chase.',
+          description: 'Make it executable and run it — manual download remains available.',
         },
       ],
+      installTitle: 'Install on Linux with one command',
+      installDescription:
+        'The installer is public and readable before running at tsmm.atomicmc.pl/install.sh. Re-running updates to the latest stable release; --uninstall keeps your settings and --purge removes them.',
+      installCommand: 'curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash',
+      installCopyLabel: 'Copy install command',
+      installCopiedLabel: 'Copied',
+      installPreviewLabel: 'Preview install script',
       checksumNote:
-        'Checksums are attached to every release as SHA256SUMS.txt.',
+        'Every release includes SHA256SUMS.txt signed as SHA256SUMS.txt.sig (Ed25519) and SHA-256 checksums for all packages.',
       updateNote:
         'Built-in auto-updates verify Ed25519 signatures and SHA-256 checksums.',
     },

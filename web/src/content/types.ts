@@ -135,6 +135,12 @@ export interface SiteContent {
       description: string;
       cta: string;
       items: DownloadItem[];
+      installTitle: string;
+      installDescription: string;
+      installCommand: string;
+      installCopyLabel: string;
+      installCopiedLabel: string;
+      installPreviewLabel: string;
       checksumNote: string;
       updateNote: string;
     };

@@ -22,14 +22,19 @@ Edytor obsługuje animowane autotile i kafelki stempli ze wspólnym zegarem klat
 
 Gotowe, samodzielne paczki (bez konieczności instalowania Pythona) są publikowane automatycznie w [GitHub Releases](https://github.com/Atom-66/TileSetMapMaker/releases):
 
+- **Instalator Linux jedną komendą (zalecany):**
+  ```bash
+  curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash
+  ```
+  Wykrywa dystrybucję/architekturę, weryfikuje podpisany Ed25519 plik `SHA256SUMS.txt` oraz sumę SHA-256 pakietu, a następnie instaluje natywny pakiet `.pkg.tar.zst` przez `pacman -U` na Arch/Garuda/CachyOS/EndeavourOS/Manjaro albo AppImage w `/opt/tileset-map-maker` z wpisem `.desktop` i ikoną na pozostałych dystrybucjach. Ponowne uruchomienie aktualizuje aplikację. Deinstalacja: `... | bash -s -- --uninstall` (zachowuje dane) lub `--uninstall --purge`; czytelny skrypt: <https://tsmm.atomicmc.pl/install.sh> oraz [`install.sh`](install.sh).
 - **Windows Instalator (x86_64 — zalecany):** Pobierz i uruchom `TileSetMapMaker-<wersja>-Windows-x86_64-Setup.exe`. Domyślnie instaluje się dla bieżącego użytkownika (bez uprawnień administratora/UAC), tworzy skróty w Menu Start i opcjonalnie na Pulpicie, rejestruje się w *Aplikacjach i funkcjach* Windows, aktualizuje się w miejscu i zachowuje wszystkie projekty oraz ustawienia użytkownika podczas odinstalowania.
 - **Windows Portable (x86_64):** Pobierz `TileSetMapMaker-<wersja>-Windows-x86_64-Portable.exe` i uruchom bezpośrednio bez instalacji.
-- **Linux (x86_64 AppImage — Fedora, Ubuntu, Debian, Arch, openSUSE):**
+- **Linux ręczny AppImage (x86_64 — Fedora, Ubuntu, Debian, Arch, openSUSE):**
   ```bash
   chmod +x TileSetMapMaker-<wersja>-Linux-x86_64.AppImage
   ./TileSetMapMaker-<wersja>-Linux-x86_64.AppImage
   ```
-- **Weryfikacja integralności:** Porównaj sumy kontrolne z plikiem `SHA256SUMS.txt` dołączanym do każdego wydania. Uwaga: wbudowany podpis Ed25519 manifestu weryfikuje integralność paczek w aktualizatorze, ale nie zastępuje certyfikatu Windows Authenticode (Windows SmartScreen może nadal wyświetlać ostrzeżenie dla niepodpisanych certyfikatem wydań społecznościowych).
+- **Weryfikacja integralności:** Porównaj sumy kontrolne z plikiem `SHA256SUMS.txt` oraz jego podpisem Ed25519 `SHA256SUMS.txt.sig` dołączanymi do każdego wydania. Uwaga: wbudowany podpis Ed25519 manifestu weryfikuje integralność paczek w aktualizatorze, ale nie zastępuje certyfikatu Windows Authenticode (Windows SmartScreen może nadal wyświetlać ostrzeżenie dla niepodpisanych certyfikatem wydań społecznościowych).
 - **Automatyczne aktualizacje:** Wbudowany system aktualizacji z GitHub Releases z weryfikacją podpisu Ed25519 i sum kontrolnych SHA-256, ścisłym dopasowaniem wariantu dystrybucji (`Windows (zainstalowany)` aktualizuje się przez `Setup.exe`, `Windows Portable` przez `Portable.exe` z synchronizacją nazwy pliku, `Linux AppImage` atomowo z synchronizacją nazwy pliku), rollbackiem oraz konfiguracją trybów w **Edycja → Preferencje → Aktualizacje** (lub **Pomoc → Sprawdź aktualizacje...**).
 
 Wszystkie trzy warianty zawierają identyczną funkcjonalność (w tym skompilowany Rust Core) oraz pełne tłumaczenie **English** i **Polski** — język można przełączyć w dowolnym momencie w **Edycja → Preferencje → Ogólne**.

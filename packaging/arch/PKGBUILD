@@ -1,0 +1,44 @@
+# Maintainer: Atom-66 <wojtekkrawiec66@gmail.com>
+# Native Arch package wrapping the official Linux x86_64 release payload.
+pkgname=tileset-map-maker
+pkgver=9.13.0
+pkgrel=1
+pkgdesc="Open-source 2D tile-based map editor with PyQt6 and Rust core"
+arch=('x86_64')
+url="https://tsmm.atomicmc.pl"
+license=('GPL-2.0-or-later')
+depends=('hicolor-icon-theme')
+provides=('tileset-map-maker')
+options=('!strip' '!debug')
+source=("TileSetMapMaker-${pkgver}-Linux-x86_64.AppImage"
+        "LICENSE" "LICENSE.pl.md" "THIRD_PARTY_NOTICES.md" "AUTHORS.md")
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+noextract=("TileSetMapMaker-${pkgver}-Linux-x86_64.AppImage")
+
+build() {
+  cd "$srcdir"
+  chmod +x "TileSetMapMaker-${pkgver}-Linux-x86_64.AppImage"
+  "./TileSetMapMaker-${pkgver}-Linux-x86_64.AppImage" --appimage-extract
+  test -x squashfs-root/AppRun
+  test -f squashfs-root/tileset-map-maker.desktop
+  test -f squashfs-root/tileset-map-maker.png
+}
+
+package() {
+  cd "$srcdir"
+  install -d "$pkgdir/opt/$pkgname"
+  cp -a squashfs-root/. "$pkgdir/opt/$pkgname/"
+  install -d "$pkgdir/usr/bin"
+  printf '#!/bin/sh\nexec /opt/%s/AppRun "$@"\n' "$pkgname" > "$pkgdir/usr/bin/$pkgname"
+  chmod 755 "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 squashfs-root/tileset-map-maker.desktop \
+    "$pkgdir/usr/share/applications/tileset-map-maker.desktop"
+  sed -i 's|^Exec=.*|Exec=tileset-map-maker %F|' \
+    "$pkgdir/usr/share/applications/tileset-map-maker.desktop"
+  install -Dm644 squashfs-root/tileset-map-maker.png \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/tileset-map-maker.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 LICENSE.pl.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE.pl.md"
+  install -Dm644 THIRD_PARTY_NOTICES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
+  install -Dm644 AUTHORS.md "$pkgdir/usr/share/licenses/$pkgname/AUTHORS.md"
+}

@@ -11,7 +11,7 @@ interface Props {
 const { content } = Astro.props;
 const { common, quickStart } = content;
 const { download, source } = quickStart;
-const downloadIcons: IconName[] = ['download', 'download', 'terminal'];
+const downloadIcons: IconName[] = ['terminal', 'download', 'download', 'download'];
 ---
 
 <section class="section start" id={SECTION_IDS.start} aria-labelledby="start-title">
@@ -51,6 +51,34 @@ const downloadIcons: IconName[] = ['download', 'download', 'terminal'];
           <Icon name="arrowUpRight" size={15} class="btn__trailing" />
           <span class="visually-hidden"> ({common.externalLinkLabel})</span>
         </a>
+
+        <div class="start-card__install">
+          <h4>{download.installTitle}</h4>
+          <p>{download.installDescription}</p>
+          <div class="code-block" data-code-block>
+            <div class="code-block__bar">
+              <span>Linux · terminal</span>
+              <button
+                class="copy-button"
+                type="button"
+                data-copy-command
+                data-copied-label={download.installCopiedLabel}
+                data-error-label={source.copyErrorLabel}
+                aria-label={download.installCopyLabel}
+              >
+                <Icon name="copy" size={13} class="copy-button__icon-copy" />
+                <Icon name="check" size={13} class="copy-button__icon-check" />
+                <span>{download.installCopyLabel}</span>
+              </button>
+            </div>
+            <pre tabindex="0" role="region" aria-label={download.installTitle}><code><span class="code-line code-line--first">{download.installCommand}</span></code></pre>
+            <p class="copy-status" role="status" aria-live="polite" data-copy-status></p>
+          </div>
+          <a class="text-link" href="/install.sh" target="_blank" rel="noopener noreferrer">
+            <span>{download.installPreviewLabel}</span>
+            <Icon name="arrowUpRight" size={15} />
+          </a>
+        </div>
 
         <div class="start-card__notes">
           <p><Icon name="check" size={14} /><span>{download.checksumNote}</span></p>

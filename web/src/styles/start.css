@@ -117,6 +117,31 @@
   margin-top: 20px;
 }
 
+.start-card__install {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--color-border);
+}
+
+.start-card__install h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.start-card__install > p {
+  margin: 6px 0 12px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.start-card__install .text-link {
+  display: inline-flex;
+  margin-top: 10px;
+}
+
 .start-card__notes {
   display: grid;
   gap: 8px;

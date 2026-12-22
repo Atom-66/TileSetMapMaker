@@ -239,6 +239,12 @@ export const pl = {
       cta: 'Otwórz najnowsze wydanie',
       items: [
         {
+          name: 'Instalator Linux jedną komendą',
+          meta: 'Arch/Garuda · natywny pakiet pacman',
+          description:
+            'Pobiera najnowsze stabilne wydanie, weryfikuje podpisane sumy kontrolne, instaluje pakiet .pkg.tar.zst przez pacman (lub AppImage na innych dystrybucjach) i obsługuje czystą deinstalację.',
+        },
+        {
           name: 'Windows Installer',
           meta: 'x86_64 · Zalecany',
           description:
@@ -252,11 +258,18 @@ export const pl = {
         {
           name: 'Linux AppImage',
           meta: 'x86_64 · Fedora, Ubuntu, Debian, Arch, openSUSE',
-          description: 'Nadaj prawo wykonywania i uruchom — bez szukania pakietów systemowych.',
+          description: 'Nadaj prawo wykonywania i uruchom — ręczne pobieranie nadal dostępne.',
         },
       ],
+      installTitle: 'Instalacja na Linux jedną komendą',
+      installDescription:
+        'Instalator jest publiczny i można go przejrzeć przed uruchomieniem pod adresem tsmm.atomicmc.pl/install.sh. Ponowne uruchomienie aktualizuje do najnowszego stabilnego wydania; --uninstall zachowuje ustawienia, a --purge je usuwa.',
+      installCommand: 'curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash',
+      installCopyLabel: 'Kopiuj komendę instalacji',
+      installCopiedLabel: 'Skopiowano',
+      installPreviewLabel: 'Podejrzyj skrypt instalatora',
       checksumNote:
-        'Sumy kontrolne są dołączane do każdego wydania w pliku SHA256SUMS.txt.',
+        'Każde wydanie zawiera SHA256SUMS.txt podpisany jako SHA256SUMS.txt.sig (Ed25519) oraz sumy SHA-256 wszystkich pakietów.',
       updateNote:
         'Wbudowane autoaktualizacje weryfikują podpisy Ed25519 i sumy SHA-256.',
     },
