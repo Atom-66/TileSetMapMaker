@@ -508,7 +508,7 @@ jobs:
           (cd "$TMP_DIR" && "$GITHUB_WORKSPACE/$OUT_IMG" --appimage-extract >/dev/null)
           test -x "$TMP_DIR/squashfs-root/AppRun"
           test -s "$TMP_DIR/squashfs-root/tileset-map-maker.desktop"
-          test -s "$TMP_DIR/squashfs-root/tileset-map-maker.svg"
+          test -s "$TMP_DIR/squashfs-root/tileset-map-maker.png"
           test -s "$TMP_DIR/squashfs-root/LICENSE"
           test -s "$TMP_DIR/squashfs-root/THIRD_PARTY_NOTICES.md"
           test -s "$TMP_DIR/squashfs-root/AUTHORS.md"
