@@ -50,6 +50,7 @@ web/
     pages/404.astro         # bilingual, noindex
     components/             # Header, Hero, Features, Showcase, QuickStart, Footer…
     styles/                 # global.css + section stylesheets, design tokens in base.css
+  docs/design-system.md     # token mapping, type scale and component conventions
 ```
 
 ## Content and translations

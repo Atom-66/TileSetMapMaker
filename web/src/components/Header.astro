@@ -48,12 +48,18 @@ const externalSuffix = `(${common.externalLinkLabel})`;
 
       <LanguageSwitch content={content} />
 
-      <details class="mobile-menu" data-mobile-menu>
-        <summary class="mobile-menu__toggle">
+      <div class="mobile-menu" data-mobile-menu>
+        <button
+          class="mobile-menu__toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="mobile-menu-panel"
+          data-mobile-menu-toggle
+        >
           <span class="mobile-menu__icon" aria-hidden="true"><i></i><i></i><i></i></span>
           <span>{common.menuLabel}</span>
-        </summary>
-        <div class="mobile-menu__panel">
+        </button>
+        <div class="mobile-menu__panel" id="mobile-menu-panel" hidden data-mobile-menu-panel>
           <nav class="mobile-menu__nav" aria-label={common.navLabel}>
             <a href={`#${SECTION_IDS.features}`}>{nav.features}</a>
             <a href={`#${SECTION_IDS.showcase}`}>{nav.showcase}</a>
@@ -73,32 +79,60 @@ const externalSuffix = `(${common.externalLinkLabel})`;
             <LanguageSwitch content={content} />
           </div>
         </div>
-      </details>
+      </div>
     </div>
   </div>
 </header>
 
 <script>
-  const menu = document.querySelector<HTMLDetailsElement>('[data-mobile-menu]');
+  const menu = document.querySelector<HTMLElement>('[data-mobile-menu]');
 
   if (menu) {
-    const summary = menu.querySelector<HTMLElement>('summary');
-    const closeMenu = () => menu.removeAttribute('open');
+    const toggle = menu.querySelector<HTMLButtonElement>('[data-mobile-menu-toggle]');
+    const panel = menu.querySelector<HTMLElement>('[data-mobile-menu-panel]');
 
-    menu.querySelectorAll('a').forEach((link) => link.addEventListener('click', closeMenu));
+    if (toggle && panel) {
+      const closeMenu = (restoreFocus = false) => {
+        panel.hidden = true;
+        toggle.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) {
+          toggle.focus();
+        }
+      };
 
-    document.addEventListener('click', (event) => {
-      if (menu.open && event.target instanceof Node && !menu.contains(event.target)) {
-        closeMenu();
-      }
-    });
+      const openMenu = () => {
+        panel.hidden = false;
+        toggle.setAttribute('aria-expanded', 'true');
+      };
 
-    menu.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && menu.open) {
-        closeMenu();
-        summary?.focus();
-      }
-    });
+      toggle.addEventListener('click', () => {
+        if (panel.hidden) {
+          openMenu();
+        } else {
+          closeMenu();
+        }
+      });
+
+      panel.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => closeMenu()));
+
+      document.addEventListener('click', (event) => {
+        if (!panel.hidden && event.target instanceof Node && !menu.contains(event.target)) {
+          closeMenu();
+        }
+      });
+
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !panel.hidden) {
+          closeMenu(true);
+        }
+      });
+
+      window.addEventListener('resize', () => {
+        if (window.innerWidth > 960 && !panel.hidden) {
+          closeMenu();
+        }
+      });
+    }
   }
 
   document.querySelectorAll<HTMLAnchorElement>('[data-language-switch]').forEach((link) => {

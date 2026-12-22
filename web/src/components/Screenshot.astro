@@ -10,10 +10,11 @@ interface Props {
     title: string;
     body: string;
   };
+  loading?: 'lazy' | 'eager';
   class?: string;
 }
 
-const { src, alt, caption, fallback, class: className } = Astro.props;
+const { src, alt, caption, fallback, loading = 'lazy', class: className } = Astro.props;
 
 const relativePath = src?.startsWith('/') ? src.slice(1) : src;
 const hasImage = Boolean(
@@ -34,8 +35,9 @@ const hasImage = Boolean(
           alt={alt ?? ''}
           width="1600"
           height="1000"
-          loading="lazy"
+          loading={loading}
           decoding="async"
+          fetchpriority={loading === 'eager' ? 'high' : undefined}
         />
       </div>
       {caption && <figcaption class="screenshot__caption">{caption}</figcaption>}

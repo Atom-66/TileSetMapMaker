@@ -2,55 +2,66 @@
 import { GITHUB_URL, RELEASES_URL, SECTION_IDS } from '../content/shared';
 import type { SiteContent } from '../content/types';
 import Icon from './Icon.astro';
+import Screenshot from './Screenshot.astro';
 
 interface Props {
   content: SiteContent;
 }
 
 const { content } = Astro.props;
-const { common, hero } = content;
+const { common, hero, showcase } = content;
 ---
 
 <section class="hero" aria-labelledby="hero-title">
   <div class="container hero__inner">
-    <p class="eyebrow">
-      <span class="eyebrow__pulse" aria-hidden="true"></span>
-      {hero.eyebrow}
-    </p>
+    <div class="hero__copy">
+      <p class="eyebrow">{hero.eyebrow}</p>
 
-    <h1 class="hero__title" id="hero-title">
-      {hero.titleLines[0]}<br />{' '}
-      <span class="text-accent">{hero.titleLines[1]}</span>
-    </h1>
+      <h1 class="hero__title" id="hero-title">
+        {hero.titleLines[0]}<br />{' '}
+        <span class="text-accent">{hero.titleLines[1]}</span>
+      </h1>
 
-    <p class="hero__lead">{hero.description}</p>
+      <p class="hero__lead">{hero.description}</p>
 
-    <div class="hero__actions">
-      <a class="btn btn--primary" href={RELEASES_URL} target="_blank" rel="noopener noreferrer">
-        <Icon name="download" size={18} />
-        <span>{hero.primaryCta}</span>
-        <Icon name="arrowUpRight" size={15} class="btn__trailing" />
-        <span class="visually-hidden"> ({common.externalLinkLabel})</span>
+      <div class="hero__actions">
+        <a class="btn btn--primary" href={RELEASES_URL} target="_blank" rel="noopener noreferrer">
+          <Icon name="download" size={18} />
+          <span>{hero.primaryCta}</span>
+          <Icon name="arrowUpRight" size={15} class="btn__trailing" />
+          <span class="visually-hidden"> ({common.externalLinkLabel})</span>
+        </a>
+        <a class="btn btn--secondary" href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
+          <Icon name="github" size={18} />
+          <span>{hero.secondaryCta}</span>
+          <span class="visually-hidden"> ({common.externalLinkLabel})</span>
+        </a>
+      </div>
+
+      <a class="text-link text-link--down hero__features-link" href={`#${SECTION_IDS.features}`}>
+        <span>{hero.featuresCta}</span>
+        <Icon name="arrowDown" size={16} />
       </a>
-      <a class="btn btn--secondary" href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
-        <Icon name="github" size={18} />
-        <span>{hero.secondaryCta}</span>
-        <span class="visually-hidden"> ({common.externalLinkLabel})</span>
-      </a>
+
+      <ul class="hero__meta">
+        {hero.meta.map((item) => (
+          <li>
+            <Icon name="check" size={14} />
+            <span>{item}</span>
+          </li>
+        ))}
+      </ul>
     </div>
 
-    <a class="text-link text-link--down hero__features-link" href={`#${SECTION_IDS.features}`}>
-      <span>{hero.featuresCta}</span>
-      <Icon name="arrowDown" size={16} />
-    </a>
-
-    <ul class="hero__meta">
-      {hero.meta.map((item) => (
-        <li>
-          <Icon name="check" size={14} />
-          <span>{item}</span>
-        </li>
-      ))}
-    </ul>
+    <div class="hero__visual">
+      <Screenshot
+        class="hero__shot"
+        src={showcase.preview.image}
+        alt={showcase.preview.imageAlt}
+        caption={showcase.preview.caption}
+        fallback={showcase.fallback}
+        loading="eager"
+      />
+    </div>
   </div>
 </section>

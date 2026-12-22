@@ -50,6 +50,7 @@ web/
     pages/404.astro         # dwujęzyczna, noindex
     components/             # Header, Hero, Features, Showcase, QuickStart, Footer…
     styles/                 # global.css + style sekcji, tokeny w base.css
+  docs/design-system.md     # mapowanie tokenów, skala typografii i konwencje komponentów
 ```
 
 ## Treść i tłumaczenia
