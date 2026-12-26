@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.13.1] - 2026-12-26
+
+### Naprawiono — Crash okna Nowa mapa po kliknięciu Utwórz mapę
+- **Brakujący import `QDialog` (`main_window.py`):** Zaimportowano `QDialog` w `MainWindow`; wcześniej kliknięcie **Utwórz mapę** powodowało `NameError: name 'QDialog' is not defined` po zamknięciu okna dialogowego, co PyQt przerywało jako nieobsłużony wyjątek.
+- **Bezpieczna obsługa błędów (`main_window.py`, `localization.py`):** Otoczono okno Nowa mapa i tworzenie mapy obsługą wyjątków, która zapisuje błąd w logu i wyświetla zlokalizowany komunikat `QMessageBox.critical` zamiast zamykać aplikację.
+- **Parsowanie rozmiaru kafelków (`map_settings_dialog.py`):** Dodano bezpieczne parsowanie danych presetów (`32x32`, Unicode `32×32`, krotki) z awaryjnym użyciem pól liczbowych dla uszkodzonych danych w oknach **Nowa mapa** i **Ustawienia mapy**.
+
 ## [9.13.0] - 2026-12-22
 
 ### Dodano — Oficjalny instalator jedną komendą dla Linuksa

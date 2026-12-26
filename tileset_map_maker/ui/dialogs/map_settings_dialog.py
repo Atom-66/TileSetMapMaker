@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 from PyQt6.QtWidgets import (
     QDialog,
     QVBoxLayout,
@@ -25,6 +25,30 @@ from ...core.config_manager import (
     DEFAULT_MAP_TILE_SIZE_MAX,
     DEFAULT_MAP_TILE_SIZE_MIN,
 )
+
+
+def _parse_tile_size_data(data: Any) -> Optional[Tuple[int, int]]:
+    """Safely parses a combo item's tile-size payload.
+
+    Accepts tuple/list pairs or strings such as ``"32x32"`` / ``"32×32"``
+    (including surrounding whitespace). Returns None for invalid payloads so
+    callers can fall back to the spin boxes instead of crashing.
+    """
+    if isinstance(data, (tuple, list)) and len(data) == 2:
+        try:
+            return int(data[0]), int(data[1])
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(data, str):
+        return None
+    cleaned = data.strip().lower().replace("×", "x").replace(" ", "")
+    if "x" not in cleaned:
+        return None
+    pw_s, ph_s = cleaned.split("x", 1)
+    try:
+        return int(pw_s), int(ph_s)
+    except ValueError:
+        return None
 
 
 class MapSettingsDialog(QDialog):
@@ -154,16 +178,15 @@ class MapSettingsDialog(QDialog):
         data = self.combo_tile_size.currentData()
         is_custom = data == "custom"
         self.custom_tile_widget.setVisible(is_custom)
-        if isinstance(data, str) and "x" in data:
-            pw_s, ph_s = data.split("x", 1)
-            self.spin_tile_w.setValue(int(pw_s))
-            self.spin_tile_h.setValue(int(ph_s))
+        parsed = _parse_tile_size_data(data)
+        if parsed is not None:
+            self.spin_tile_w.setValue(parsed[0])
+            self.spin_tile_h.setValue(parsed[1])
 
     def _selected_tile_dimensions(self) -> Tuple[int, int]:
-        data = self.combo_tile_size.currentData()
-        if isinstance(data, str) and "x" in data:
-            pw_s, ph_s = data.split("x", 1)
-            return (int(pw_s), int(ph_s))
+        parsed = _parse_tile_size_data(self.combo_tile_size.currentData())
+        if parsed is not None:
+            return parsed
         return (self.spin_tile_w.value(), self.spin_tile_h.value())
 
     def _save_settings(self) -> None:
@@ -283,17 +306,16 @@ class NewMapDialog(QDialog):
         data = self.combo_tile_size.currentData()
         is_custom = data == "custom"
         self.custom_tile_widget.setVisible(is_custom)
-        if isinstance(data, str) and "x" in data:
-            pw_s, ph_s = data.split("x", 1)
-            self.spin_tile_w.setValue(int(pw_s))
-            self.spin_tile_h.setValue(int(ph_s))
+        parsed = _parse_tile_size_data(data)
+        if parsed is not None:
+            self.spin_tile_w.setValue(parsed[0])
+            self.spin_tile_h.setValue(parsed[1])
 
     def get_values(self) -> Tuple[str, int, int, int, int]:
         """Returns (name, map_width, map_height, tile_width, tile_height)."""
-        data = self.combo_tile_size.currentData()
-        if isinstance(data, str) and "x" in data:
-            pw_s, ph_s = data.split("x", 1)
-            tw, th = int(pw_s), int(ph_s)
+        parsed = _parse_tile_size_data(self.combo_tile_size.currentData())
+        if parsed is not None:
+            tw, th = parsed
         else:
             tw, th = self.spin_tile_w.value(), self.spin_tile_h.value()
         return (

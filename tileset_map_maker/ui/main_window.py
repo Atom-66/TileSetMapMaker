@@ -7,6 +7,7 @@ from PyQt6.QtCore import Qt, QSize, QSettings, QTimer
 from PyQt6.QtWidgets import (
     QMainWindow,
     QWidget,
+    QDialog,
     QHBoxLayout,
     QVBoxLayout,
     QDockWidget,
@@ -1879,23 +1880,35 @@ class MainWindow(QMainWindow):
             default_tile_height=def_th,
             parent=self,
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            name, width, height, tw, th = dialog.get_values()
-            if name:
-                new_m = self.project.add_map(
-                    name=name,
-                    width=width,
-                    height=height,
-                    tile_size=tw,
-                    tile_width=tw,
-                    tile_height=th,
-                )
-                if def_layers > 1:
-                    base_prefix = "Layer" if self.localization.get_language() == "en" else "Warstwa"
-                    for idx in range(2, def_layers + 1):
-                        new_m.add_layer(f"{base_prefix} {idx}")
-                    new_m.active_layer_id = new_m.layers[0].id
-                self._on_map_switched(new_m.id)
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        except Exception as exc:
+            self.diagnostics.logger.exception("Failed to show the New Map dialog")
+            QMessageBox.critical(self, tr("map.new_title"), f"{tr('error.new_map')}\n{exc}")
+            return
+        if accepted:
+            try:
+                name, width, height, tw, th = dialog.get_values()
+                if name:
+                    new_m = self.project.add_map(
+                        name=name,
+                        width=width,
+                        height=height,
+                        tile_size=tw,
+                        tile_width=tw,
+                        tile_height=th,
+                    )
+                    if new_m is None:
+                        raise RuntimeError("Project.add_map returned no map")
+                    if def_layers > 1:
+                        base_prefix = "Layer" if self.localization.get_language() == "en" else "Warstwa"
+                        for idx in range(2, def_layers + 1):
+                            new_m.add_layer(f"{base_prefix} {idx}")
+                        new_m.active_layer_id = new_m.layers[0].id
+                    self._on_map_switched(new_m.id)
+            except Exception as exc:
+                self.diagnostics.logger.exception("Failed to create a new map")
+                QMessageBox.critical(self, tr("map.new_title"), f"{tr('error.new_map')}\n{exc}")
 
     def _on_map_closed(self, map_id: str) -> None:
         self.map_histories.pop(map_id, None)

@@ -4,6 +4,13 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.13.1] - 2026-12-26
+
+### Fixed — New Map dialog crash on Create Map
+- **Missing `QDialog` import (`main_window.py`):** Imported `QDialog` in `MainWindow`; previously clicking **Create Map** raised `NameError: name 'QDialog' is not defined` after the dialog closed, which PyQt aborted as an unhandled exception.
+- **Robust error handling (`main_window.py`, `localization.py`):** Wrapped the New Map dialog and map creation in exception guards that log the failure and show a localized `QMessageBox.critical` message instead of crashing the application.
+- **Tile size payload parsing (`map_settings_dialog.py`):** Added safe parsing for preset payloads (`32x32`, Unicode `32×32`, tuples) with spin-box fallback for malformed data in both **New Map** and **Map Settings** dialogs.
+
 ## [9.13.0] - 2026-12-22
 
 ### Added — Official one-command Linux installer
