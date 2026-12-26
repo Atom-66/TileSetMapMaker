@@ -2,7 +2,7 @@ import sitemap from '@astrojs/sitemap';
 import { defineConfig } from 'astro/config';
 
 export default defineConfig({
-  site: 'https://tsmm.atomicmc.pl',
+  site: 'https://tsmm.atomcode.pl',
   output: 'static',
   trailingSlash: 'always',
   build: {

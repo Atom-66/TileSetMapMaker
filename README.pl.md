@@ -10,7 +10,7 @@ Edytor obsługuje animowane autotile i kafelki stempli ze wspólnym zegarem klat
 
 ## Szybkie odnośniki
 
-- [Strona projektu](https://tsmm.atomicmc.pl/pl/) | [Project website (EN)](https://tsmm.atomicmc.pl/)
+- [Strona projektu](https://tsmm.atomcode.pl/pl/) | [Project website (EN)](https://tsmm.atomcode.pl/)
 - [Lista zmian (Changelog)](CHANGELOG.pl.md) | [Changelog (EN)](CHANGELOG.md)
 - [Współtworzenie projektu](CONTRIBUTING.pl.md) | [Contributing (EN)](CONTRIBUTING.md)
 - [Wersjonowanie i wydania](RELEASING.pl.md) | [Releasing & Versioning (EN)](RELEASING.md)
@@ -24,9 +24,9 @@ Gotowe, samodzielne paczki (bez konieczności instalowania Pythona) są publikow
 
 - **Instalator Linux jedną komendą (zalecany):**
   ```bash
-  curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash
+  curl -fsSL https://tsmm.atomcode.pl/install.sh | bash
   ```
-  Wykrywa dystrybucję/architekturę, weryfikuje podpisany Ed25519 plik `SHA256SUMS.txt` oraz sumę SHA-256 pakietu, a następnie instaluje natywny pakiet `.pkg.tar.zst` przez `pacman -U` na Arch/Garuda/CachyOS/EndeavourOS/Manjaro albo AppImage w `/opt/tileset-map-maker` z wpisem `.desktop` i ikoną na pozostałych dystrybucjach. Ponowne uruchomienie aktualizuje aplikację. Deinstalacja: `... | bash -s -- --uninstall` (zachowuje dane) lub `--uninstall --purge`; czytelny skrypt: <https://tsmm.atomicmc.pl/install.sh> oraz [`install.sh`](install.sh).
+  Wykrywa dystrybucję/architekturę, weryfikuje podpisany Ed25519 plik `SHA256SUMS.txt` oraz sumę SHA-256 pakietu, a następnie instaluje natywny pakiet `.pkg.tar.zst` przez `pacman -U` na Arch/Garuda/CachyOS/EndeavourOS/Manjaro albo AppImage w `/opt/tileset-map-maker` z wpisem `.desktop` i ikoną na pozostałych dystrybucjach. Ponowne uruchomienie aktualizuje aplikację. Deinstalacja: `... | bash -s -- --uninstall` (zachowuje dane) lub `--uninstall --purge`; czytelny skrypt: <https://tsmm.atomcode.pl/install.sh> oraz [`install.sh`](install.sh).
 - **Windows Instalator (x86_64 — zalecany):** Pobierz i uruchom `TileSetMapMaker-<wersja>-Windows-x86_64-Setup.exe`. Domyślnie instaluje się dla bieżącego użytkownika (bez uprawnień administratora/UAC), tworzy skróty w Menu Start i opcjonalnie na Pulpicie, rejestruje się w *Aplikacjach i funkcjach* Windows, aktualizuje się w miejscu i zachowuje wszystkie projekty oraz ustawienia użytkownika podczas odinstalowania.
 - **Windows Portable (x86_64):** Pobierz `TileSetMapMaker-<wersja>-Windows-x86_64-Portable.exe` i uruchom bezpośrednio bez instalacji.
 - **Linux ręczny AppImage (x86_64 — Fedora, Ubuntu, Debian, Arch, openSUSE):**

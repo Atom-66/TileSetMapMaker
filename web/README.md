@@ -2,7 +2,7 @@
 
 # TileSet Map Maker — project website
 
-Static landing page for **TileSet Map Maker**, published at [https://tsmm.atomicmc.pl](https://tsmm.atomicmc.pl). The site lives in `web/` as a separate Astro project so the desktop editor, its Python packaging and `APP_VERSION` stay independent.
+Static landing page for **TileSet Map Maker**, published at [https://tsmm.atomcode.pl](https://tsmm.atomcode.pl). The site lives in `web/` as a separate Astro project so the desktop editor, its Python packaging and `APP_VERSION` stay independent.
 
 ## Requirements
 
@@ -75,12 +75,12 @@ To provide the screenshot:
 ## SEO and social assets
 
 - `BaseLayout.astro` generates localized titles, descriptions, canonical URLs, `hreflang` (`en`, `pl`, `x-default`), Open Graph and Twitter tags, and JSON-LD (`SoftwareApplication`, `WebSite`).
-- All absolute URLs use `https://tsmm.atomicmc.pl`; the Astro `site` value is set in `astro.config.mjs`. Do not add a `base` path.
+- All absolute URLs use `https://tsmm.atomcode.pl`; the Astro `site` value is set in `astro.config.mjs`. Do not add a `base` path.
 - Open Graph cards are `public/og/og-en.png` and `public/og/og-pl.png` (1200 × 630 PNG). If the tagline or visual language changes, replace both files with matching 1200 × 630 PNGs rendered with the same palette and fonts.
 - `@astrojs/sitemap` writes `sitemap-index.xml`; `public/robots.txt` points to it. Update both when routes change.
 - The 404 page is bilingual, includes both language links and is marked `noindex, follow`.
 
-## Deploy to `tsmm.atomicmc.pl`
+## Deploy to `tsmm.atomcode.pl`
 
 ### Cloudflare Pages (recommended)
 
@@ -91,7 +91,7 @@ To provide the screenshot:
    - **Build output directory:** `dist`
    - **Environment variable:** `NODE_VERSION=22` (it must resolve to 22.23.4 or newer; any newer supported LTS is fine)
 3. Deploy. Preview deployments are created for other branches and pull requests.
-4. Open **Custom domains** and add `tsmm.atomicmc.pl`. If the domain is already managed in Cloudflare, the DNS record is created automatically. If DNS is hosted elsewhere, create a CNAME from `tsmm` to the assigned `<project>.pages.dev` hostname. TLS is issued automatically.
+4. Open **Custom domains** and add `tsmm.atomcode.pl`. If the domain is already managed in Cloudflare, the DNS record is created automatically. If DNS is hosted elsewhere, create a CNAME from `tsmm` to the assigned `<project>.pages.dev` hostname. TLS is issued automatically.
 5. `public/_headers` adds basic security headers and immutable caching for `/_astro/*`. It is consumed by Cloudflare Pages only.
 
 Optional direct upload after a local build:
@@ -105,14 +105,14 @@ npx wrangler pages deploy dist --project-name <your-pages-project>
 
 1. Import the repository and set **Root Directory** to `web`.
 2. Framework preset: **Astro**; build command `npm run build`; output directory `dist`; Node.js 22.23.4+.
-3. Add `tsmm.atomicmc.pl` under project domains; Vercel provisions DNS instructions and TLS.
+3. Add `tsmm.atomcode.pl` under project domains; Vercel provisions DNS instructions and TLS.
 4. `_headers` is Cloudflare-specific and ignored by Vercel; configure equivalent headers in the Vercel project if needed.
 
 ### Post-deploy check
 
-- `https://tsmm.atomicmc.pl/` and `https://tsmm.atomicmc.pl/pl/` load with valid padlocks and correct language switch.
+- `https://tsmm.atomcode.pl/` and `https://tsmm.atomcode.pl/pl/` load with valid padlocks and correct language switch.
 - `/robots.txt`, `/sitemap-index.xml`, `/og/og-en.png`, `/og/og-pl.png` and a non-existent path return the expected content/404.
-- View source confirms canonical and `hreflang` URLs use `https://tsmm.atomicmc.pl`.
+- View source confirms canonical and `hreflang` URLs use `https://tsmm.atomcode.pl`.
 
 ## License
 

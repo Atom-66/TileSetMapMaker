@@ -1,6 +1,6 @@
 # Design System — Matte Technical
 
-The site uses a small, flat visual system shared across atomicmc.pl projects. It is
+The site uses a small, flat visual system shared across atomcode.pl projects. It is
 built around matte dark surfaces, hairline borders, restrained type and a single
 natural tile-green accent taken from the TileSet Map Maker logo. No runtime theme
 layer or external font CDN is involved: everything is plain CSS plus self-hosted
@@ -9,7 +9,7 @@ Fontsource variable fonts bundled by Astro.
 ## Tokens
 
 Tokens live in `src/styles/base.css` on `:root` and keep the common names used by
-the other atomicmc.pl sites.
+the other atomcode.pl sites.
 
 | Token | Value | Use |
 | --- | --- | --- |

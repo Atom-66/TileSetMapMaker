@@ -9,7 +9,7 @@ export const en = {
     description:
       'A desktop 2D map editor for RPG and MMORPG worlds. Paint tiles, generate paths, build multi-layer stamps, edit pixels and export to PNG, TMX, GIF or APNG.',
     ogImage: '/og/og-en.png',
-    ogImageAlt: 'TileSet Map Maker — open-source 2D tile map editor. Python, PyQt6 and Rust. tsmm.atomicmc.pl',
+    ogImageAlt: 'TileSet Map Maker — open-source 2D tile map editor. Python, PyQt6 and Rust. tsmm.atomcode.pl',
   },
   common: {
     skipLink: 'Skip to content',
@@ -18,7 +18,7 @@ export const en = {
     languageCode: 'PL',
     languageSwitchLabel: 'Switch to Polish',
     githubLabel: 'TileSet Map Maker on GitHub',
-    portfolioLabel: 'atomicmc.pl — main portfolio',
+    portfolioLabel: 'atomcode.pl — main portfolio',
     logoLabel: 'TileSet Map Maker — home',
     externalLinkLabel: 'opens in a new tab',
   },
@@ -263,8 +263,8 @@ export const en = {
       ],
       installTitle: 'Install on Linux with one command',
       installDescription:
-        'The installer is public and readable before running at tsmm.atomicmc.pl/install.sh. Re-running updates to the latest stable release; --uninstall keeps your settings and --purge removes them.',
-      installCommand: 'curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash',
+        'The installer is public and readable before running at tsmm.atomcode.pl/install.sh. Re-running updates to the latest stable release; --uninstall keeps your settings and --purge removes them.',
+      installCommand: 'curl -fsSL https://tsmm.atomcode.pl/install.sh | bash',
       installCopyLabel: 'Copy install command',
       installCopiedLabel: 'Copied',
       installPreviewLabel: 'Preview install script',
@@ -299,9 +299,9 @@ export const en = {
       license: 'GPL-2.0-or-later license',
     },
     elsewhereLabel: 'Elsewhere',
-    portfolioCta: 'atomicmc.pl',
+    portfolioCta: 'atomcode.pl',
     licenseNote: 'Free software under the GNU General Public License v2.0 or later.',
-    copyright: '© 2026 atomicmc.pl',
+    copyright: '© 2026 atomcode.pl',
   },
   notFound: {
     eyebrow: '404 · Tile not found',

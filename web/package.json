@@ -3,7 +3,7 @@
   "version": "1.3.0",
   "private": true,
   "type": "module",
-  "description": "Official landing page for TileSet Map Maker at https://tsmm.atomicmc.pl",
+  "description": "Official landing page for TileSet Map Maker at https://tsmm.atomcode.pl",
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",

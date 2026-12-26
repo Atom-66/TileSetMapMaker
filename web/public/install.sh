@@ -2,11 +2,11 @@
 # TileSet Map Maker — official one-command Linux installer.
 #
 # Install/update (always latest stable GitHub Release, no clone needed):
-#   curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash
+#   curl -fsSL https://tsmm.atomcode.pl/install.sh | bash
 #
 # Uninstall (keeps user configuration/data):
-#   curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash -s -- --uninstall
-#   curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+#   curl -fsSL https://tsmm.atomcode.pl/install.sh | bash -s -- --uninstall
+#   curl -fsSL https://tsmm.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 #
 # Options:
 #   --version <vX.Y.Z>   install a specific stable GitHub release tag (default: latest)
@@ -26,7 +26,7 @@ set -euo pipefail
 APP_NAME="${APP_NAME:-TileSet Map Maker}"
 APP_SLUG="${APP_SLUG:-tileset-map-maker}"
 REPO="Atom-66/TileSetMapMaker"
-SITE="https://tsmm.atomicmc.pl"
+SITE="https://tsmm.atomcode.pl"
 APP_CMD="${APP_CMD:-tileset-map-maker}"
 VERSION_ARG="${VERSION_ARG:---version}"
 ARCH_PKG="tileset-map-maker"

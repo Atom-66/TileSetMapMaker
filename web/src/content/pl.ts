@@ -9,7 +9,7 @@ export const pl = {
     description:
       'Desktopowy edytor map 2D do gier RPG i MMORPG. Maluj kafle, generuj ścieżki, twórz wielowarstwowe stemple, edytuj piksele i eksportuj do PNG, TMX, GIF lub APNG.',
     ogImage: '/og/og-pl.png',
-    ogImageAlt: 'TileSet Map Maker — otwarty edytor map kafelkowych 2D. Python, PyQt6 i Rust. tsmm.atomicmc.pl',
+    ogImageAlt: 'TileSet Map Maker — otwarty edytor map kafelkowych 2D. Python, PyQt6 i Rust. tsmm.atomcode.pl',
   },
   common: {
     skipLink: 'Przejdź do treści',
@@ -18,7 +18,7 @@ export const pl = {
     languageCode: 'EN',
     languageSwitchLabel: 'Przełącz na angielski',
     githubLabel: 'TileSet Map Maker na GitHubie',
-    portfolioLabel: 'atomicmc.pl — portfolio główne',
+    portfolioLabel: 'atomcode.pl — portfolio główne',
     logoLabel: 'TileSet Map Maker — strona główna',
     externalLinkLabel: 'otwiera się w nowej karcie',
   },
@@ -263,8 +263,8 @@ export const pl = {
       ],
       installTitle: 'Instalacja na Linux jedną komendą',
       installDescription:
-        'Instalator jest publiczny i można go przejrzeć przed uruchomieniem pod adresem tsmm.atomicmc.pl/install.sh. Ponowne uruchomienie aktualizuje do najnowszego stabilnego wydania; --uninstall zachowuje ustawienia, a --purge je usuwa.',
-      installCommand: 'curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash',
+        'Instalator jest publiczny i można go przejrzeć przed uruchomieniem pod adresem tsmm.atomcode.pl/install.sh. Ponowne uruchomienie aktualizuje do najnowszego stabilnego wydania; --uninstall zachowuje ustawienia, a --purge je usuwa.',
+      installCommand: 'curl -fsSL https://tsmm.atomcode.pl/install.sh | bash',
       installCopyLabel: 'Kopiuj komendę instalacji',
       installCopiedLabel: 'Skopiowano',
       installPreviewLabel: 'Podejrzyj skrypt instalatora',
@@ -299,10 +299,10 @@ export const pl = {
       license: 'Licencja GPL-2.0-or-later',
     },
     elsewhereLabel: 'W sieci',
-    portfolioCta: 'atomicmc.pl',
+    portfolioCta: 'atomcode.pl',
     licenseNote:
       'Wolne oprogramowanie na licencji GNU General Public License v2.0 lub późniejszej.',
-    copyright: '© 2026 atomicmc.pl',
+    copyright: '© 2026 atomcode.pl',
   },
   notFound: {
     eyebrow: '404 · Nie znaleziono kafla',

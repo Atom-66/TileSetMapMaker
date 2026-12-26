@@ -10,7 +10,7 @@ It includes animated autotiles and stamped tiles with shared frame timing, Paths
 
 ## Quick Links
 
-- [Project website](https://tsmm.atomicmc.pl) | [Strona projektu (PL)](https://tsmm.atomicmc.pl/pl/)
+- [Project website](https://tsmm.atomcode.pl) | [Strona projektu (PL)](https://tsmm.atomcode.pl/pl/)
 - [Changelog](CHANGELOG.md) | [Lista zmian (PL)](CHANGELOG.pl.md)
 - [Contributing](CONTRIBUTING.md) | [Współtworzenie (PL)](CONTRIBUTING.pl.md)
 - [Releasing & Versioning](RELEASING.md) | [Wersjonowanie i wydania (PL)](RELEASING.pl.md)
@@ -24,9 +24,9 @@ Pre-built standalone binaries (no Python installation required) are published au
 
 - **Linux one-command installer (recommended):**
   ```bash
-  curl -fsSL https://tsmm.atomicmc.pl/install.sh | bash
+  curl -fsSL https://tsmm.atomcode.pl/install.sh | bash
   ```
-  Detects the distribution/architecture, verifies the Ed25519-signed `SHA256SUMS.txt` and package SHA-256, then installs the native `.pkg.tar.zst` package with `pacman -U` on Arch/Garuda/CachyOS/EndeavourOS/Manjaro, or installs the AppImage payload to `/opt/tileset-map-maker` with desktop entry and icon on other distributions. Re-run the same command to update. Uninstall with `... | bash -s -- --uninstall` (keeps user data) or `--uninstall --purge`; inspect the readable script at <https://tsmm.atomicmc.pl/install.sh> or [`install.sh`](install.sh).
+  Detects the distribution/architecture, verifies the Ed25519-signed `SHA256SUMS.txt` and package SHA-256, then installs the native `.pkg.tar.zst` package with `pacman -U` on Arch/Garuda/CachyOS/EndeavourOS/Manjaro, or installs the AppImage payload to `/opt/tileset-map-maker` with desktop entry and icon on other distributions. Re-run the same command to update. Uninstall with `... | bash -s -- --uninstall` (keeps user data) or `--uninstall --purge`; inspect the readable script at <https://tsmm.atomcode.pl/install.sh> or [`install.sh`](install.sh).
 - **Windows Installer (x86_64 — Recommended):** Download and run `TileSetMapMaker-<version>-Windows-x86_64-Setup.exe`. Installs per-user by default (no admin/UAC required), creates Start Menu and optional Desktop shortcuts, registers in Windows Apps & Features, upgrades cleanly in-place, and preserves all user projects and settings on uninstall.
 - **Windows Portable (x86_64):** Download `TileSetMapMaker-<version>-Windows-x86_64-Portable.exe` and run it directly without installation.
 - **Linux manual AppImage (x86_64 — Fedora, Ubuntu, Debian, Arch, openSUSE):**
