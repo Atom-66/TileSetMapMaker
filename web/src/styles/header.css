@@ -121,29 +121,38 @@
 .lang-switch {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--color-border-strong);
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-button);
-  background: transparent;
+  background: var(--color-surface);
+}
+
+.lang-switch a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 28px;
+  padding: 5px 8px;
+  border-radius: calc(var(--radius-button) - 2px);
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1;
   letter-spacing: 0.04em;
-  transition:
-    color var(--transition-fast) ease,
-    border-color var(--transition-fast) ease,
-    background-color var(--transition-fast) ease;
+  text-decoration: none;
+  transition: color var(--transition-fast) ease, background-color var(--transition-fast) ease;
 }
 
-.lang-switch:hover {
-  border-color: #7a8590;
-  background: var(--color-surface);
+.lang-switch a:hover {
   color: var(--color-text);
+}
+
+.lang-switch a[aria-current="page"] {
+  background: var(--color-surface-hover);
+  color: var(--color-accent-strong);
 }
 
 .mobile-menu {

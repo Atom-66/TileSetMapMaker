@@ -25,6 +25,8 @@ const externalSuffix = `(${common.externalLinkLabel})`;
     </nav>
 
     <div class="header__actions">
+      <LanguageSwitch content={content} />
+
       <a
         class="portfolio-link"
         href={PORTFOLIO_URL}
@@ -45,8 +47,6 @@ const externalSuffix = `(${common.externalLinkLabel})`;
       >
         <Icon name="github" size={18} />
       </a>
-
-      <LanguageSwitch content={content} />
 
       <div class="mobile-menu" data-mobile-menu>
         <button

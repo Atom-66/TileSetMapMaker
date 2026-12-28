@@ -1,7 +1,5 @@
 ---
 import type { SiteContent } from '../content/types';
-import { otherLocale, routeFor } from '../i18n/routes';
-import Icon from './Icon.astro';
 
 interface Props {
   content: SiteContent;
@@ -9,17 +7,23 @@ interface Props {
 }
 
 const { content, class: className } = Astro.props;
-const target = otherLocale(content.locale);
+const isPl = content.locale === 'pl';
+const label = isPl ? 'Język' : 'Language';
 ---
 
-<a
-  class:list={['lang-switch', className]}
-  href={routeFor(target)}
-  hreflang={target}
-  lang={target}
-  aria-label={content.common.languageSwitchLabel}
-  data-language-switch
->
-  <Icon name="globe" size={15} />
-  <span>{content.common.languageCode}</span>
-</a>
+<div class:list={['lang-switch', className]} role="group" aria-label={label}>
+  <a
+    href="/"
+    lang="en"
+    hreflang="en"
+    data-language-switch
+    aria-current={!isPl ? 'page' : undefined}
+  >EN</a>
+  <a
+    href="/pl/"
+    lang="pl"
+    hreflang="pl"
+    data-language-switch
+    aria-current={isPl ? 'page' : undefined}
+  >PL</a>
+</div>
