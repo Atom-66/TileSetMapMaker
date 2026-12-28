@@ -9,6 +9,7 @@
 .header__inner {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 24px;
   height: var(--header-height);
 }
@@ -46,8 +47,7 @@
 .desktop-nav {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-inline: auto;
+  gap: 2px;
 }
 
 .desktop-nav a {
@@ -73,49 +73,38 @@
   margin-left: auto;
 }
 
-.portfolio-link {
+.nav-cta {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   height: 36px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-button);
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
   line-height: 1;
+  white-space: nowrap;
   transition:
     color var(--transition-fast) ease,
     border-color var(--transition-fast) ease,
     background-color var(--transition-fast) ease;
 }
 
-.portfolio-link:hover {
-  border-color: #7a8590;
-  background: var(--color-surface);
-  color: var(--color-text);
+.nav-cta:hover {
+  border-color: var(--color-accent);
+  background: var(--color-surface-hover);
+  color: var(--color-accent-text);
 }
 
-.icon-link {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-button);
-  background: transparent;
-  color: var(--color-text-muted);
-  transition:
-    color var(--transition-fast) ease,
-    border-color var(--transition-fast) ease,
-    background-color var(--transition-fast) ease;
-}
-
-.icon-link:hover {
-  border-color: #7a8590;
-  background: var(--color-surface);
-  color: var(--color-text);
+.nav-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  background: var(--color-border-strong);
 }
 
 .lang-switch {
@@ -294,6 +283,12 @@
     display: none;
   }
 
+  .header__actions > .nav-cta,
+  .header__actions > .nav-sep,
+  .header__actions > .lang-switch {
+    display: none;
+  }
+
   .mobile-menu {
     display: block;
   }
@@ -306,12 +301,6 @@
 
   .header__actions {
     gap: 6px;
-  }
-
-  .header__actions > .portfolio-link,
-  .header__actions > .icon-link,
-  .header__actions > .lang-switch {
-    display: none;
   }
 
   .brand {
