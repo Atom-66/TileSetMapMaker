@@ -25,6 +25,10 @@ const externalSuffix = `(${common.externalLinkLabel})`;
         <a href={`#${SECTION_IDS.start}`}>{nav.start}</a>
       </nav>
 
+      <span class="nav-sep" aria-hidden="true"></span>
+
+      <LanguageSwitch content={content} />
+
       <a
         class="nav-cta"
         href={GITHUB_URL}
@@ -35,10 +39,6 @@ const externalSuffix = `(${common.externalLinkLabel})`;
         <span aria-hidden="true">↗</span>
         <span class="visually-hidden"> {externalSuffix}</span>
       </a>
-
-      <span class="nav-sep" aria-hidden="true"></span>
-
-      <LanguageSwitch content={content} />
 
       <div class="mobile-menu" data-mobile-menu>
         <button
