@@ -17,15 +17,33 @@ jobs:
   i18n-check:
     name: Bilingual i18n & docs check
     runs-on: ubuntu-22.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements-build.txt
+
+      - name: Install Qt system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 \
+            libgl1 \
+            libxkbcommon0 \
+            libdbus-1-3 \
+            libfontconfig1 \
+            libxcb-cursor0
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-build.txt
 
       - name: Verify EN/PL translations, docs pairs & bilingual release notes
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: python scripts/check_i18n.py
 
   tests:
