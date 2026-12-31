@@ -42,15 +42,30 @@ from .drag_drop_helpers import (
     normalize_folder_path,
     remap_folder_path,
 )
+from .grid_folder_view import (
+    FolderGridList,
+    GridBreadcrumb,
+    GRID_KIND_FOLDER,
+    GRID_KIND_UP,
+    GRID_VALUE_ROLE,
+    configure_grid_metrics,
+    create_folder_tile,
+    create_up_tile,
+    direct_child_folders,
+    grid_item_kind,
+    grid_item_value,
+    mark_item_tile,
+)
 from .icons import IconFactory
 from .widgets.responsive_flow_layout import ResponsiveFlowLayout
 
 
 STAMP_MIME = "application/x-tmm-stamp-items"
 STAMP_FOLDER_MIME = "application/x-tmm-stamp-folder"
+_STAMP_ALL_TARGET = "__all_folders__"
 
 
-class StampsListWidget(QListWidget):
+class StampsListWidget(FolderGridList):
     """Stamps grid/list drag source with an accurate grabbed-item preview."""
 
     def __init__(self, panel: "StampsLibraryPanel", parent: Optional[QWidget] = None):
@@ -59,7 +74,8 @@ class StampsListWidget(QListWidget):
         self._pressed_item: Optional[QListWidgetItem] = None
         self._drag_ids: List[str] = []
         self.setDragEnabled(True)
-        self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
 
     def mousePressEvent(self, event) -> None:
@@ -67,16 +83,42 @@ class StampsListWidget(QListWidget):
             self._pressed_item = self.itemAt(event.position().toPoint())
         super().mousePressEvent(event)
 
+    def _clear_drag_state(self) -> None:
+        self._drag_ids = []
+        self._pressed_item = None
+        self.clear_drop_target()
+        self.panel.folder_tree.clear_drop_target()
+
     def startDrag(self, supported_actions: Qt.DropAction) -> None:
         items = list(self.selectedItems())
         pressed = self._pressed_item
         if pressed is not None and self.row(pressed) >= 0:
+            if grid_item_kind(pressed) == GRID_KIND_FOLDER:
+                path = normalize_folder_path(grid_item_value(pressed) or "")
+                if path:
+                    icon = pressed.icon()
+                    if icon is None or icon.isNull():
+                        icon = IconFactory.get_icon("folder", 32)
+                    pixmap = build_drag_pixmap(icon, folder_name(path), count=1)
+                    payload = json.dumps({"folder": path}).encode("utf-8")
+                    drag = create_item_drag(
+                        self, STAMP_FOLDER_MIME, payload, pixmap, drag_class=QDrag
+                    )
+                    try:
+                        drag.exec(Qt.DropAction.MoveAction)
+                    finally:
+                        self._clear_drag_state()
+                return
+            if grid_item_kind(pressed) == GRID_KIND_UP:
+                return
             if not pressed.isSelected():
                 items = [pressed]
             elif pressed not in items:
                 items.insert(0, pressed)
         ids: List[str] = []
         for item in items:
+            if grid_item_kind(item) not in ("", "item"):
+                continue
             sid = item.data(Qt.ItemDataRole.UserRole)
             if sid and sid not in ids:
                 ids.append(sid)
@@ -99,9 +141,7 @@ class StampsListWidget(QListWidget):
         try:
             drag.exec(Qt.DropAction.MoveAction)
         finally:
-            self._drag_ids = []
-            self._pressed_item = None
-            self.panel.folder_tree.clear_drop_target()
+            self._clear_drag_state()
 
 
 class StampsFolderTree(DropHighlightTreeWidget):
@@ -380,8 +420,20 @@ class StampsLibraryPanel(QWidget):
         folder_row.addWidget(self.slider_thumb, 0, Qt.AlignmentFlag.AlignTop)
         root.addLayout(folder_row)
 
+        # Grid folder breadcrumb (visible in Grid view)
+        self.grid_breadcrumb = GridBreadcrumb(self)
+        self.grid_breadcrumb.set_root(tr("stamp.folder.all"), None)
+        self.grid_breadcrumb.pathRequested.connect(self._on_grid_breadcrumb_requested)
+        self.grid_breadcrumb.setVisible(False)
+        root.addWidget(self.grid_breadcrumb)
+
         # Main stamps list/grid view
         self.list_stamps = StampsListWidget(self, self)
+        self.list_stamps.configure_drop(
+            default_target=self._grid_default_drop_target,
+            can_drop=self._grid_can_drop_stamps,
+            perform_drop=self._grid_perform_stamps_drop,
+        )
         self.list_stamps.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list_stamps.setResizeMode(QListView.ResizeMode.Adjust)
         self.list_stamps.setWordWrap(True)
@@ -564,8 +616,7 @@ class StampsLibraryPanel(QWidget):
     def _apply_view_mode(self) -> None:
         if self._view_mode == "grid":
             self.list_stamps.setViewMode(QListView.ViewMode.IconMode)
-            self.list_stamps.setIconSize(QSize(self._thumb_size, self._thumb_size))
-            self.list_stamps.setGridSize(QSize(self._thumb_size + 28, self._thumb_size + 42))
+            configure_grid_metrics(self.list_stamps, self._thumb_size)
             self.list_stamps.setSpacing(4)
         elif self._view_mode == "list":
             self.list_stamps.setViewMode(QListView.ViewMode.ListMode)
@@ -578,6 +629,9 @@ class StampsLibraryPanel(QWidget):
             self.list_stamps.setIconSize(QSize(24, 24))
             self.list_stamps.setGridSize(QSize())
             self.list_stamps.setSpacing(1)
+        self.grid_breadcrumb.setVisible(
+            self._view_mode == "grid" and not self._stamp_grid_flat_filtered()
+        )
 
     def _on_thumb_size_changed(self, value: int) -> None:
         self._thumb_size = value
@@ -615,46 +669,146 @@ class StampsLibraryPanel(QWidget):
             lines.append(f"⚠ {tr('stamp.error.missing_tileset')}: {', '.join(missing)}")
         return "\n".join(lines)
 
+    def _stamp_grid_flat_filtered(self) -> bool:
+        if self.edit_search.text().strip():
+            return True
+        filt = self.cmb_filter.currentData() or "all"
+        return filt in ("favorites", "recent")
+
+    def _stamp_scope_filter(self) -> str:
+        filt = self.cmb_filter.currentData() or "all"
+        return filt if filt in ("global", "project") else "all"
+
+    def _stamp_direct_child_folders(self) -> List[str]:
+        all_folders = self.stamp_manager.list_folders()
+        current = "" if self._folder_filter is None else normalize_folder_path(self._folder_filter)
+        return direct_child_folders(current, all_folders)
+
+    def _stamp_folder_count(self, folder_path: str) -> int:
+        scope = self._stamp_scope_filter()
+        clean = normalize_folder_path(folder_path)
+        prefix = clean + "/" if clean else ""
+        count = 0
+        for preset in self.stamp_manager.stamps.values():
+            if scope in ("global", "project") and preset.scope != scope:
+                continue
+            folder = normalize_folder_path(preset.folder)
+            if folder == clean or (prefix and folder.startswith(prefix)):
+                count += 1
+        return count
+
+    def _stamp_up_value(self) -> Optional[str]:
+        current = self._folder_filter
+        if current is None:
+            return None
+        clean = normalize_folder_path(current)
+        if clean == "":
+            return _STAMP_ALL_TARGET
+        parent = folder_parent(clean)
+        return parent if parent else ""
+
+    def _resolve_stamp_target(self, value: Optional[str]) -> Optional[str]:
+        if value == _STAMP_ALL_TARGET:
+            return None
+        return None if value is None else normalize_folder_path(value)
+
+    def _update_stamp_grid_breadcrumb(self) -> None:
+        current = self._folder_filter
+        if current is None:
+            self.grid_breadcrumb.set_root(tr("stamp.folder.all"), None)
+            self.grid_breadcrumb.set_path("")
+        elif normalize_folder_path(current) == "":
+            self.grid_breadcrumb.set_root(tr("stamp.folder.root"), "")
+            self.grid_breadcrumb.set_path("")
+        else:
+            self.grid_breadcrumb.set_root(tr("stamp.folder.all"), None)
+            self.grid_breadcrumb.set_path(normalize_folder_path(current))
+        self.grid_breadcrumb.setVisible(
+            self._view_mode == "grid" and not self._stamp_grid_flat_filtered()
+        )
+
+    def _stamp_item_text(self, preset: StampPreset) -> str:
+        star = "★ " if preset.favorite else ""
+        if self._view_mode == "grid":
+            return f"{star}{preset.name}\n{preset.width}×{preset.height} · {preset.layer_count}L"
+        if self._view_mode == "list":
+            scope_tag = "P" if preset.scope == "project" else "G"
+            return f"{star}{preset.name}  [{preset.width}×{preset.height}, {preset.layer_count}L, {scope_tag}]"
+        return f"{star}{preset.name} ({preset.width}×{preset.height})"
+
     def refresh(self) -> None:
         selected_ids = set(self.selected_stamp_ids())
         self._refresh_folder_tree()
         filt = self.cmb_filter.currentData() or "all"
         sort_by = self.cmb_sort.currentData() or "name"
-        folder = self._folder_filter
-
-        scope = filt if filt in ("global", "project") else "all"
-        stamps = self.stamp_manager.query_stamps(
-            search=self.edit_search.text(),
-            scope=scope,
-            folder=folder,
-            favorites_only=(filt == "favorites"),
-            recent_only=(filt == "recent"),
-            sort_by=sort_by,
-        )
-        self.lbl_title.setText(tr("stamp.library.title", count=len(stamps)))
+        search = self.edit_search.text()
+        scope = self._stamp_scope_filter()
+        favorites_only = filt == "favorites"
+        recent_only = filt == "recent"
+        is_grid = self._view_mode == "grid"
+        flat_filtered = is_grid and self._stamp_grid_flat_filtered()
 
         self.list_stamps.blockSignals(True)
         self.list_stamps.clear()
         icon_px = self.list_stamps.iconSize().width() or self._thumb_size
 
-        for preset in stamps:
-            star = "★ " if preset.favorite else ""
-            if self._view_mode == "grid":
-                text = f"{star}{preset.name}\n{preset.width}×{preset.height} · {preset.layer_count}L"
-            elif self._view_mode == "list":
-                scope_tag = "P" if preset.scope == "project" else "G"
-                text = f"{star}{preset.name}  [{preset.width}×{preset.height}, {preset.layer_count}L, {scope_tag}]"
-            else:
-                text = f"{star}{preset.name} ({preset.width}×{preset.height})"
+        folders_to_show: List[str] = []
+        if is_grid and not flat_filtered:
+            folders_to_show = self._stamp_direct_child_folders()
 
+        if is_grid and flat_filtered:
+            stamps = self.stamp_manager.query_stamps(
+                search=search,
+                scope=scope,
+                folder=None,
+                favorites_only=favorites_only,
+                recent_only=recent_only,
+                sort_by=sort_by,
+            )
+        else:
+            stamps = self.stamp_manager.query_stamps(
+                search=search,
+                scope=scope,
+                folder=self._folder_filter,
+                favorites_only=favorites_only,
+                recent_only=recent_only,
+                sort_by=sort_by,
+            )
+            if is_grid and not flat_filtered:
+                current = self._folder_filter
+                if current is None:
+                    # "All Folders" keeps every stamp visible alongside folder tiles.
+                    pass
+                else:
+                    clean = normalize_folder_path(current)
+                    stamps = [
+                        s for s in stamps
+                        if normalize_folder_path(s.folder) == clean
+                    ]
+        self.lbl_title.setText(tr("stamp.library.title", count=len(stamps)))
+
+        if is_grid and not flat_filtered:
+            up_value = self._stamp_up_value()
+            if up_value is not None:
+                up_tile = create_up_tile("" if up_value == _STAMP_ALL_TARGET else up_value, icon_px)
+                up_tile.setData(GRID_VALUE_ROLE, up_value)
+                self.list_stamps.addItem(up_tile)
+            for child in folders_to_show:
+                tile = create_folder_tile(child, self._stamp_folder_count(child), icon_px)
+                self.list_stamps.addItem(tile)
+
+        for preset in stamps:
+            text = self._stamp_item_text(preset)
             pm = self.stamp_manager.get_thumbnail(preset.id, self.asset_manager, size=icon_px)
             item = QListWidgetItem(QIcon(pm), text)
             item.setData(Qt.ItemDataRole.UserRole, preset.id)
+            mark_item_tile(item, preset.id)
             item.setToolTip(self._build_tooltip(preset))
             self.list_stamps.addItem(item)
             if preset.id == self.stamp_manager.active_stamp_id or preset.id in selected_ids:
                 item.setSelected(True)
         self.list_stamps.blockSignals(False)
+        self._update_stamp_grid_breadcrumb()
 
     def selected_stamp_ids(self) -> List[str]:
         return [
@@ -664,17 +818,114 @@ class StampsLibraryPanel(QWidget):
         ]
 
     def _on_item_clicked(self, item: QListWidgetItem) -> None:
+        if grid_item_kind(item) in (GRID_KIND_FOLDER, GRID_KIND_UP):
+            return
         sid = item.data(Qt.ItemDataRole.UserRole)
         if sid:
             self.stamp_manager.set_active_stamp(sid)
 
     def _on_item_double_clicked(self, item: QListWidgetItem) -> None:
+        kind = grid_item_kind(item)
+        if kind == GRID_KIND_FOLDER:
+            self._navigate_stamp_folder(grid_item_value(item) or "")
+            return
+        if kind == GRID_KIND_UP:
+            value = grid_item_value(item)
+            self._navigate_stamp_folder(self._resolve_stamp_target(value))
+            return
         sid = item.data(Qt.ItemDataRole.UserRole)
         if sid:
             self.stamp_manager.set_active_stamp(sid)
             self.stamp_activated.emit(sid)
 
+    def _clear_stamp_grid_filters(self) -> None:
+        if self.edit_search.text():
+            self.edit_search.blockSignals(True)
+            self.edit_search.clear()
+            self.edit_search.blockSignals(False)
+        if (self.cmb_filter.currentData() or "all") != "all":
+            self.cmb_filter.blockSignals(True)
+            idx = self.cmb_filter.findData("all")
+            if idx >= 0:
+                self.cmb_filter.setCurrentIndex(idx)
+            self.cmb_filter.blockSignals(False)
+
+    def _navigate_stamp_folder(self, target: object) -> None:
+        if target is None:
+            resolved: Optional[str] = None
+        else:
+            clean = normalize_folder_path(str(target))
+            if clean and clean not in set(self.stamp_manager.list_folders()):
+                return
+            resolved = clean
+        self._clear_stamp_grid_filters()
+        self._folder_filter = resolved
+        self.refresh()
+        self.list_stamps.verticalScrollBar().setValue(0)
+
+    def _on_grid_breadcrumb_requested(self, path: object) -> None:
+        self._navigate_stamp_folder(path)
+
+    # -- Grid folder drag & drop -----------------------------------------
+    def _grid_default_drop_target(self) -> str:
+        if self._folder_filter:
+            return normalize_folder_path(self._folder_filter)
+        return ""
+
+    def _parse_stamp_grid_drop(self, mime, target: str):
+        if mime is None:
+            return None
+        has_stamps = mime.hasFormat(STAMP_MIME)
+        has_folder = mime.hasFormat(STAMP_FOLDER_MIME)
+        if not has_stamps and not has_folder:
+            return None
+        target_clean = normalize_folder_path(target)
+        folders = set(self.stamp_manager.list_folders())
+        if target_clean and target_clean not in folders:
+            return None
+        try:
+            if has_stamps:
+                raw = bytes(mime.data(STAMP_MIME)).decode("utf-8")
+                data = json.loads(raw)
+                ids = [str(sid) for sid in data.get("ids", []) if sid]
+                if not ids or not any(self.stamp_manager.get_stamp(sid) for sid in ids):
+                    return None
+                return ("stamps", ids, target_clean)
+            raw = bytes(mime.data(STAMP_FOLDER_MIME)).decode("utf-8")
+            data = json.loads(raw)
+            old_path = normalize_folder_path(data.get("folder"))
+            if not old_path or old_path not in folders:
+                return None
+            if folder_is_same_or_descendant(target_clean, old_path):
+                return None
+            return ("folder", old_path, target_clean)
+        except Exception:
+            return None
+
+    def _grid_can_drop_stamps(self, mime, target: str) -> bool:
+        if self._view_mode != "grid":
+            return False
+        return self._parse_stamp_grid_drop(mime, target) is not None
+
+    def _grid_perform_stamps_drop(self, mime, target: str) -> bool:
+        parsed = self._parse_stamp_grid_drop(mime, target)
+        if parsed is None:
+            return False
+        kind, payload, target_clean = parsed
+        if kind == "stamps":
+            return self._move_stamps_to_folder(payload, target_clean)
+        return self._move_stamp_folder(payload, target_clean)
+
     def _show_context_menu(self, pos) -> None:
+        menu_item = self.list_stamps.itemAt(pos)
+        if menu_item is not None and grid_item_kind(menu_item) == GRID_KIND_FOLDER:
+            folder_path = grid_item_value(menu_item) or ""
+            menu = QMenu(self)
+            menu.addAction(
+                tr("grid.action.open"), lambda: self._navigate_stamp_folder(folder_path)
+            )
+            menu.exec(self.list_stamps.viewport().mapToGlobal(pos))
+            return
         ids = self.selected_stamp_ids()
         menu = QMenu(self)
 

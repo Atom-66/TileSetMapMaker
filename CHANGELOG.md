@@ -4,6 +4,18 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.15.1] - 2026-12-31
+
+### Fixed — Folders remain visible and usable in Grid View across Tileset Library, Paths and Stamps
+- **Root cause (`tileset_palette_widget.py`, `paths_panel.py`, `stamps_panel.py`):** Switching to Grid View used a separate flat `QListWidget` populated only from the filtered item list (`_sorted_filtered_tilesets()` / `_rebuild_grid()` / `query_stamps()`), so folder nodes were never emitted as tiles; the grid click/double-click handlers also only understood asset/path/stamp rows, so there was no way to enter a folder or go back up. Stamps listed folder tiles nowhere in the grid either, even though its folder tree remained above.
+- **Shared grid folder navigation (`ui/grid_folder_view.py`):** Added shared `FolderGridList`, `GridBreadcrumb` and folder-tile helpers. Grid views now render explicit, theme-accented folder tiles with a folder icon, folder name and recursive item count (with correct singular/plural labels), plus a `..` parent tile and clickable `All/root › …` breadcrumb for returning up the hierarchy.
+- **Tileset Library grid:** Grid navigation keeps the current folder (`_grid_folder`), shows direct child folders and direct items, supports recursive search/favorites/recent filters across collapsed/nested folders (flat filtered results while filtering), preserves selection and expands the matching tree path when switching back to list/compact, and keeps sort and thumbnail-size controls working.
+- **Paths grid:** Folders and nested subfolders now appear as folder tiles with counts; double-click navigates in, `..`/breadcrumb goes up, search/filter searches recursively across all folders, active path selection and expansion are preserved when switching views, and folder moves/renames remap the active grid folder path.
+- **Stamps grid:** Top-level and child folders are shown as folder tiles above the current folder's stamps (keeping "All Folders" showing every stamp alongside folder tiles), double-click enters subfolders, `..` returns to the parent/All Folders, breadcrumb follows the folder filter, search/favorites/recent filter across nested folders, and the folder filter plus stamp selection survive Grid ↔ List ↔ Compact switching.
+- **Drag & drop into folders in grid:** Folder tiles in all three grids are accent-highlighted drop targets (`FolderGridList`), accept the panel's existing item/folder MIME payloads, prevent moving a folder into itself/descendant, and persist changes through the existing library move paths. Grid items can also be dragged out with accurate previews and multi-item counts.
+- **Grid sizing and labels (`grid_folder_view.py`):** Consistent two-line icon-grid metrics keep folder counts and long names readable without clipping, and folder/parent icons use the active theme accent color.
+- **Tests (`tests/test_grid_folder_navigation.py`):** Added focused regression coverage for nested folder visibility/navigation, `..`/breadcrumb traversal, recursive search and filters, accent-highlighted grid folder drops, selection and expansion transfer across view modes, and stamp folder navigation with synthetic data; verified offscreen renders of all three panels in Grid View with folders and items.
+
 ## [9.15.0] - 2026-12-31
 
 ### Added — Redesigned Terrain Generator with one-sheet resource mapping, nature scatter and layer routing

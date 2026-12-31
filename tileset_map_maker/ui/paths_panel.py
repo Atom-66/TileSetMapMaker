@@ -54,11 +54,25 @@ from .drag_drop_helpers import (
     build_drag_pixmap,
     collect_folder_paths,
     create_item_drag,
+    folder_ancestors,
     folder_is_same_or_descendant,
     folder_name,
     folder_parent,
     normalize_folder_path,
     remap_folder_path,
+)
+from .grid_folder_view import (
+    FolderGridList,
+    GridBreadcrumb,
+    GRID_KIND_FOLDER,
+    configure_grid_metrics,
+    create_folder_tile,
+    create_up_tile,
+    direct_child_folders,
+    folder_count_for,
+    grid_item_kind,
+    grid_item_value,
+    mark_item_tile,
 )
 from .icons import IconFactory
 from .theme_manager import get_theme_manager
@@ -400,6 +414,7 @@ class PathsPanel(QWidget):
         self._expanded_folders: Set[str] = {
             normalize_folder_path(str(x)) for x in saved_exp if normalize_folder_path(str(x))
         }
+        self._grid_folder: str = ""
 
         self._init_ui()
         get_localization().languageChanged.connect(self._apply_language)
@@ -524,20 +539,28 @@ class PathsPanel(QWidget):
         self.tree.itemCollapsed.connect(self._on_folder_collapsed)
         self.stack.addWidget(self.tree)
 
-        # 1: Grid View
-        self.grid_list = QListWidget(self.stack)
-        self.grid_list.setViewMode(QListView.ViewMode.IconMode)
-        self.grid_list.setResizeMode(QListView.ResizeMode.Adjust)
-        self.grid_list.setMovement(QListView.Movement.Static)
-        self.grid_list.setWrapping(True)
-        self.grid_list.setWordWrap(True)
-        self.grid_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.grid_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.grid_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        # 1: Grid View (folder tiles + responsive IconMode)
+        self.grid_page = QWidget(self.stack)
+        grid_layout = QVBoxLayout(self.grid_page)
+        grid_layout.setContentsMargins(0, 0, 0, 0)
+        grid_layout.setSpacing(2)
+        self.grid_breadcrumb = GridBreadcrumb(self.grid_page)
+        self.grid_breadcrumb.set_root(tr("grid.root_paths"), "")
+        self.grid_breadcrumb.pathRequested.connect(self._on_grid_breadcrumb_requested)
+        grid_layout.addWidget(self.grid_breadcrumb)
+        self.grid_list = FolderGridList(self.grid_page)
+        self.grid_list.configure_drop(
+            default_target=lambda: self._grid_folder,
+            can_drop=self._grid_can_drop_paths,
+            perform_drop=self._grid_perform_paths_drop,
+            drag_provider=self._grid_paths_drag_payload,
+            drag_cleanup=self._grid_paths_drag_cleanup,
+        )
         self.grid_list.customContextMenuRequested.connect(self._on_grid_context_menu)
         self.grid_list.itemClicked.connect(self._on_grid_item_clicked)
         self.grid_list.itemDoubleClicked.connect(self._on_grid_item_double_clicked)
-        self.stack.addWidget(self.grid_list)
+        grid_layout.addWidget(self.grid_list, 1)
+        self.stack.addWidget(self.grid_page)
 
         root.addWidget(self.stack, 1)
 
@@ -591,6 +614,7 @@ class PathsPanel(QWidget):
         self.edit_search.setPlaceholderText(tr("paths_panel.search_placeholder"))
         self.btn_view_list.setToolTip(tr("paths_panel.view.list"))
         self.btn_view_grid.setToolTip(tr("paths_panel.view.grid"))
+        self.grid_breadcrumb.set_root(tr("grid.root_paths"), "")
         self.lbl_empty.setText(tr("paths_panel.empty"))
         self._populate_filter_combo()
         self._populate_sort_combo()
@@ -691,6 +715,35 @@ class PathsPanel(QWidget):
     def set_view_mode(self, mode: str) -> None:
         if mode not in ("list", "grid"):
             return
+        previous = self._view_mode
+        if mode == "grid" and previous != "grid":
+            # Keep the folder context from the tree when entering grid mode.
+            cur = self.tree.currentItem()
+            if cur is not None:
+                kind = cur.data(0, _ROLE_ITEM_TYPE)
+                if kind == "folder":
+                    candidate = normalize_folder_path(cur.data(0, _ROLE_ITEM_ID))
+                elif kind == "path":
+                    at = self._get_autotile(cur.data(0, _ROLE_ITEM_ID))
+                    candidate = normalize_folder_path(getattr(at, "folder", "") if at else "")
+                else:
+                    candidate = ""
+                if candidate == "" or candidate in set(self._all_folder_paths()):
+                    self._grid_folder = candidate
+        elif mode == "list" and previous == "grid":
+            folders_to_expand = set()
+            if self._grid_folder:
+                folders_to_expand.update(folder_ancestors(self._grid_folder))
+            if self._active_path_id:
+                active = self._get_autotile(self._active_path_id)
+                active_folder = normalize_folder_path(getattr(active, "folder", "") if active else "")
+                if active_folder:
+                    folders_to_expand.update(folder_ancestors(active_folder))
+            if folders_to_expand:
+                self._expanded_folders.update(folders_to_expand)
+                self._settings.setValue(
+                    "paths_panel/expanded_folders", sorted(self._expanded_folders)
+                )
         self._view_mode = mode
         self._settings.setValue("paths_panel/view_mode", mode)
         self._apply_view_mode_ui()
@@ -822,7 +875,11 @@ class PathsPanel(QWidget):
         prefix = "★ " if at.is_favorite else ""
         for i in range(self.grid_list.count()):
             item = self.grid_list.item(i)
-            if item and item.data(_ROLE_ITEM_ID) == at.id:
+            if (
+                item
+                and item.data(_ROLE_ITEM_TYPE) == "path"
+                and item.data(_ROLE_ITEM_ID) == at.id
+            ):
                 item.setText(f"{prefix}{at.name}\n{at.tile_size}×{at.tile_height}")
                 item.setIcon(QIcon(pm))
                 item.setToolTip(self._format_item_tooltip(at))
@@ -884,31 +941,70 @@ class PathsPanel(QWidget):
         self.tree.blockSignals(False)
         self.tree.verticalScrollBar().setValue(vscroll)
 
+    def _grid_is_filtered(self) -> bool:
+        if self.edit_search.text().strip():
+            return True
+        return str(self.cmb_filter.currentData() or "all") != "all"
+
+    def _ensure_grid_folder_valid(self) -> None:
+        if self._grid_folder and self._grid_folder not in set(self._all_folder_paths()):
+            self._grid_folder = ""
+
     def _rebuild_grid(self, items: List[RPGAutotile]) -> None:
+        self._ensure_grid_folder_valid()
         vscroll = self.grid_list.verticalScrollBar().value()
+        selected_ids = {
+            item.data(_ROLE_ITEM_ID)
+            for item in self.grid_list.selectedItems()
+            if item.data(_ROLE_ITEM_TYPE) == "path"
+        }
         self.grid_list.blockSignals(True)
         self.grid_list.clear()
 
         sz = self._thumb_size
-        self.grid_list.setIconSize(QSize(sz, sz))
-        self.grid_list.setGridSize(QSize(sz + 32, sz + 42))
+        configure_grid_metrics(self.grid_list, sz)
         accent = self._accent_color()
+        filtered = self._grid_is_filtered()
+        self.grid_breadcrumb.set_path(self._grid_folder)
 
-        for at in items:
+        if not filtered and self._grid_folder:
+            self.grid_list.addItem(create_up_tile(folder_parent(self._grid_folder), sz))
+
+        all_folders = self._all_folder_paths()
+        if not filtered:
+            item_folders = [normalize_folder_path(getattr(a, "folder", "")) for a in self._all_active_autotiles()]
+            for child in direct_child_folders(self._grid_folder, all_folders):
+                count = folder_count_for(child, item_folders)
+                tile = create_folder_tile(child, count, sz)
+                tile.setData(_ROLE_ITEM_TYPE, "folder")
+                tile.setData(_ROLE_ITEM_ID, child)
+                self.grid_list.addItem(tile)
+
+        if filtered:
+            visible_items = list(items)
+        else:
+            visible_items = [
+                at for at in items
+                if normalize_folder_path(getattr(at, "folder", "")) == self._grid_folder
+            ]
+
+        for at in visible_items:
             prefix = "★ " if at.is_favorite else ""
             litem = QListWidgetItem(f"{prefix}{at.name}\n{at.tile_size}×{at.tile_height}")
+            mark_item_tile(litem, at.id)
             litem.setData(_ROLE_ITEM_TYPE, "path")
             litem.setData(_ROLE_ITEM_ID, at.id)
             pm = at.get_composite_preview_pixmap(sz, self.asset_manager)
             litem.setIcon(QIcon(pm))
             litem.setToolTip(self._format_item_tooltip(at))
-            litem.setTextAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+            if at.id == self._active_path_id or at.id in selected_ids:
+                litem.setSelected(True)
             if at.id == self._active_path_id:
                 litem.setForeground(QBrush(accent))
                 font = litem.font()
                 font.setBold(True)
                 litem.setFont(font)
-                litem.setSelected(True)
+                self.grid_list.setCurrentItem(litem)
             self.grid_list.addItem(litem)
 
         self.grid_list.blockSignals(False)
@@ -955,8 +1051,114 @@ class PathsPanel(QWidget):
             self._activate_path_by_id(item.data(_ROLE_ITEM_ID))
 
     def _on_grid_item_double_clicked(self, item: QListWidgetItem) -> None:
+        kind = grid_item_kind(item)
+        if kind == "folder":
+            self._navigate_grid_folder(grid_item_value(item) or "")
+            return
+        if kind == "up":
+            self._navigate_grid_folder(grid_item_value(item) or "")
+            return
         if item.data(_ROLE_ITEM_TYPE) == "path":
             self.edit_path_requested.emit(item.data(_ROLE_ITEM_ID))
+
+    def _clear_path_grid_filters(self) -> None:
+        if self.edit_search.text():
+            self.edit_search.blockSignals(True)
+            self.edit_search.clear()
+            self.edit_search.blockSignals(False)
+        if str(self.cmb_filter.currentData() or "all") != "all":
+            self.cmb_filter.blockSignals(True)
+            idx = self.cmb_filter.findData("all")
+            if idx >= 0:
+                self.cmb_filter.setCurrentIndex(idx)
+            self.cmb_filter.blockSignals(False)
+
+    def _navigate_grid_folder(self, path: Optional[str]) -> None:
+        target = normalize_folder_path(path)
+        if target and target not in set(self._all_folder_paths()):
+            return
+        self._clear_path_grid_filters()
+        self._grid_folder = target
+        self.refresh()
+        self.grid_list.verticalScrollBar().setValue(0)
+
+    def _on_grid_breadcrumb_requested(self, path: object) -> None:
+        self._navigate_grid_folder(None if path is None else str(path))
+
+    # -- Grid folder drag & drop -----------------------------------------
+    @staticmethod
+    def _decode_path_mime(mime) -> Optional[Dict[str, List[str]]]:
+        if mime is None or not mime.hasFormat(_PATH_ITEMS_MIME):
+            return None
+        try:
+            raw = bytes(mime.data(_PATH_ITEMS_MIME)).decode("utf-8")
+            data = json.loads(raw)
+            paths = [str(x) for x in data.get("paths", []) if x]
+            folders = [
+                normalize_folder_path(x)
+                for x in data.get("folders", [])
+                if normalize_folder_path(x)
+            ]
+            if not paths and not folders:
+                return None
+            return {"paths": paths, "folders": folders}
+        except Exception:
+            return None
+
+    def _grid_can_drop_paths(self, mime, target: str) -> bool:
+        payload = self._decode_path_mime(mime)
+        if payload is None:
+            return False
+        return self._validate_path_drop(payload, target)
+
+    def _grid_perform_paths_drop(self, mime, target: str) -> bool:
+        payload = self._decode_path_mime(mime)
+        if payload is None:
+            return False
+        return self._move_path_items_to_folder(payload, target)
+
+    def _grid_paths_drag_payload(self):
+        grid = self.grid_list
+        items = list(grid.selectedItems())
+        pressed = grid._pressed_item
+        if pressed is not None and grid.row(pressed) >= 0 and pressed not in items:
+            items = [pressed] if not pressed.isSelected() else [pressed, *items]
+        payload: Dict[str, List[str]] = {"paths": [], "folders": []}
+        primary: Optional[QListWidgetItem] = None
+        for item in items:
+            kind = grid_item_kind(item)
+            value = grid_item_value(item)
+            if kind == GRID_KIND_FOLDER and value:
+                if value not in payload["folders"] and value in set(self._all_folder_paths()):
+                    payload["folders"].append(value)
+                    if primary is None or item is pressed:
+                        primary = item
+            elif kind == "item" and value:
+                if value not in payload["paths"] and self._get_autotile(value) is not None:
+                    payload["paths"].append(value)
+                    if primary is None or item is pressed:
+                        primary = item
+        if len(payload["folders"]) > 1:
+            folders = payload["folders"]
+            payload["folders"] = [
+                f for f in folders
+                if not any(other != f and f.startswith(other + "/") for other in folders)
+            ]
+        if not payload["paths"] and not payload["folders"]:
+            return None
+        if primary is None:
+            return None
+        title = primary.text().splitlines()[0].lstrip("★ ") if primary.text() else ""
+        icon = primary.icon()
+        if icon is None or icon.isNull():
+            icon = IconFactory.get_icon(
+                "folder" if grid_item_kind(primary) == GRID_KIND_FOLDER else "path", 32
+            )
+        count = len(payload["paths"]) + len(payload["folders"])
+        return (icon, title, count, _PATH_ITEMS_MIME, json.dumps(payload).encode("utf-8"))
+
+    def _grid_paths_drag_cleanup(self) -> None:
+        self.grid_list.clear_drop_target()
 
     def _on_folder_expanded(self, item: QTreeWidgetItem) -> None:
         if item.data(0, _ROLE_ITEM_TYPE) == "folder" and not self.edit_search.text().strip():
@@ -1200,6 +1402,7 @@ class PathsPanel(QWidget):
             self._settings.setValue(
                 "paths_panel/expanded_folders", sorted(self._expanded_folders)
             )
+            self._grid_folder = remap_folder_path(self._grid_folder, mapping)
             for at in self._all_autotile_objects():
                 current_folder = normalize_folder_path(getattr(at, "folder", ""))
                 new_folder = remap_folder_path(current_folder, mapping)
@@ -1267,6 +1470,7 @@ class PathsPanel(QWidget):
         self._expanded_folders = {
             remap_folder_path(folder, mapping) for folder in self._expanded_folders
         }
+        self._grid_folder = remap_folder_path(self._grid_folder, mapping)
         self._settings.setValue(
             "paths_panel/expanded_folders", sorted(self._expanded_folders)
         )
@@ -1385,7 +1589,26 @@ class PathsPanel(QWidget):
 
     def _on_grid_context_menu(self, pos) -> None:
         item = self.grid_list.itemAt(pos)
-        if item is not None and item.data(_ROLE_ITEM_TYPE) == "path":
+        if item is None:
+            menu = QMenu(self)
+            menu.addAction(tr("paths_panel.action.new_folder"), lambda: self._create_folder())
+            menu.exec(self.grid_list.viewport().mapToGlobal(pos))
+            return
+        kind = grid_item_kind(item)
+        if kind == "folder":
+            folder_path = grid_item_value(item) or ""
+            menu = QMenu(self)
+            menu.addAction(
+                tr("grid.action.open"),
+                lambda: self._navigate_grid_folder(folder_path),
+            )
+            menu.addAction(
+                tr("paths_panel.folder.rename_title"),
+                lambda: self._rename_folder(folder_path),
+            )
+            menu.exec(self.grid_list.viewport().mapToGlobal(pos))
+            return
+        if item.data(_ROLE_ITEM_TYPE) == "path":
             self._show_path_context_menu(
                 item.data(_ROLE_ITEM_ID), self.grid_list.viewport().mapToGlobal(pos)
             )

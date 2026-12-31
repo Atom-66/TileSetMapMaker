@@ -74,8 +74,23 @@ from .drag_drop_helpers import (
     DropHighlightTreeWidget,
     build_drag_pixmap,
     create_item_drag,
+    folder_ancestors,
     folder_is_same_or_descendant,
+    folder_parent,
     normalize_folder_path,
+)
+from .grid_folder_view import (
+    FolderGridList,
+    GridBreadcrumb,
+    GRID_KIND_FOLDER,
+    configure_grid_metrics,
+    create_folder_tile,
+    create_up_tile,
+    direct_child_folders,
+    folder_count_for,
+    grid_item_kind,
+    grid_item_value,
+    mark_item_tile,
 )
 from .tileset_slicer_dialog import TilesetSlicerDialog
 from .dialogs.tileset_import_dialog import TilesetImportDialog
@@ -1513,6 +1528,7 @@ class TilesetPaletteWidget(QWidget):
         self.btn_settings.setToolTip(tr("palette.settings_tooltip"))
         self.txt_library_search.setPlaceholderText(tr("palette.search_placeholder"))
         self.btn_clear_search.setText(tr("palette.search_clear"))
+        self.grid_breadcrumb.set_root(tr("grid.root_library"), "")
         self.canvas.update()
         self.refresh_tilesets()
         self.refresh_autotiles()
@@ -1810,6 +1826,7 @@ class TilesetPaletteWidget(QWidget):
         self._library_view_mode: str = "list"
         self._library_sort_mode: str = "name"
         self._library_filter_mode: str = "all"
+        self._grid_folder: str = ""
         self._favorite_asset_ids: Set[str] = set()
         self._recent_asset_ids: List[str] = []
         self._grid_thumb_cache: Dict[Tuple[str, int], QIcon] = {}
@@ -1906,23 +1923,30 @@ class TilesetPaletteWidget(QWidget):
         self.tree.itemDoubleClicked.connect(self._on_tree_double_clicked)
         bottom_layout.addWidget(self.tree, 1)
 
-        # Thumbnail Grid View (shown when user switches to Grid mode)
-        self.grid_list = QListWidget(self.bottom_widget)
-        self.grid_list.setViewMode(QListWidget.ViewMode.IconMode)
-        self.grid_list.setResizeMode(QListWidget.ResizeMode.Adjust)
-        self.grid_list.setMovement(QListWidget.Movement.Static)
-        self.grid_list.setWordWrap(True)
-        self.grid_list.setSpacing(6)
-        self.grid_list.setIconSize(QSize(56, 56))
-        self.grid_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.grid_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        # Grid navigation breadcrumb + Thumbnail Grid View (Grid mode)
+        self.grid_breadcrumb = GridBreadcrumb(self.bottom_widget)
+        self.grid_breadcrumb.set_root(tr("grid.root_library"), "")
+        self.grid_breadcrumb.pathRequested.connect(self._on_grid_breadcrumb_requested)
+        self.grid_breadcrumb.setVisible(False)
+        bottom_layout.addWidget(self.grid_breadcrumb)
+
+        self.grid_list = FolderGridList(self.bottom_widget)
+        self.grid_list.configure_drop(
+            default_target=lambda: self._grid_folder,
+            can_drop=self._grid_can_drop_library,
+            perform_drop=self._grid_perform_library_drop,
+            drag_provider=self._grid_drag_payload,
+            drag_cleanup=self._grid_drag_cleanup,
+        )
+        self.grid_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.grid_list.customContextMenuRequested.connect(self._on_grid_context_menu)
         self.grid_list.setMinimumWidth(0)
         self.grid_list.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
         )
         self.grid_list.setVisible(False)
         self.grid_list.itemClicked.connect(self._on_grid_item_clicked)
-        self.grid_list.itemDoubleClicked.connect(lambda _it: self._open_slicer_dialog())
+        self.grid_list.itemDoubleClicked.connect(self._on_grid_item_double_clicked)
         bottom_layout.addWidget(self.grid_list, 1)
 
         # Empty search/filter state overlay
@@ -2388,11 +2412,13 @@ class TilesetPaletteWidget(QWidget):
             self.library_empty_widget.setVisible(True)
             self.tree.setVisible(False)
             self.grid_list.setVisible(False)
+            self.grid_breadcrumb.setVisible(False)
         else:
             self.library_empty_widget.setVisible(False)
             is_grid = self._library_view_mode == "grid"
             self.tree.setVisible(not is_grid)
             self.grid_list.setVisible(is_grid)
+            self.grid_breadcrumb.setVisible(is_grid and not filter_active)
 
     def _on_library_selection_changed(self) -> None:
         modifiers = QApplication.keyboardModifiers()
@@ -3450,6 +3476,32 @@ class TilesetPaletteWidget(QWidget):
     def set_library_view_mode(self, mode: str) -> None:
         if mode not in ("list", "compact", "grid"):
             mode = "list"
+        previous = self._library_view_mode
+        if mode == "grid" and previous != "grid":
+            for item in self.tree.selected_library_items():
+                key = self.tree._item_key(item)
+                if key is not None:
+                    self._hidden_selection.add(key)
+        elif mode != "grid" and previous == "grid":
+            grid_keys = {
+                ("tileset", str(item.data(Qt.ItemDataRole.UserRole)))
+                for item in self.grid_list.selectedItems()
+                if item.data(Qt.ItemDataRole.UserRole)
+                and grid_item_kind(item) != GRID_KIND_FOLDER
+            }
+            if grid_keys:
+                self._hidden_selection = grid_keys
+            if self._grid_folder:
+                expanded = list(self.expanded_folders)
+                for ancestor in folder_ancestors(self._grid_folder):
+                    if ancestor not in expanded:
+                        expanded.append(ancestor)
+                self.expanded_folders = expanded
+            self.tree.blockSignals(True)
+            self.tree.clearSelection()
+            self.tree.blockSignals(False)
+            self._library_view_mode = mode
+            self.refresh_tilesets()
         self._library_view_mode = mode
         self.btn_view_list.setChecked(mode == "list")
         self.btn_view_compact.setChecked(mode == "compact")
@@ -3458,11 +3510,14 @@ class TilesetPaletteWidget(QWidget):
         if self._library_showing_empty:
             self.tree.setVisible(False)
             self.grid_list.setVisible(False)
+            self.grid_breadcrumb.setVisible(False)
             self.library_empty_widget.setVisible(True)
         else:
             self.tree.setVisible(not is_grid)
             self.grid_list.setVisible(is_grid)
             self.library_empty_widget.setVisible(False)
+            filter_active = bool(self.txt_library_search.text().strip()) or self._library_filter_mode != "all"
+            self.grid_breadcrumb.setVisible(is_grid and not filter_active)
         self.slider_thumb_size.setVisible(is_grid)
         if mode == "compact":
             self.tree.setIconSize(QSize(14, 14))
@@ -3470,7 +3525,7 @@ class TilesetPaletteWidget(QWidget):
         elif mode == "list":
             self.tree.setIconSize(QSize(24, 24))
             self.tree.setIndentation(18)
-        else:
+        elif is_grid:
             self._populate_grid_view()
 
     def _on_library_sort_changed(self, _index: int) -> None:
@@ -3485,8 +3540,7 @@ class TilesetPaletteWidget(QWidget):
         self._apply_library_filter()
 
     def _on_thumb_size_changed(self, size: int) -> None:
-        self.grid_list.setIconSize(QSize(size, size))
-        self.grid_list.setGridSize(QSize(size + 28, size + 28))
+        configure_grid_metrics(self.grid_list, size)
         if self._library_view_mode == "grid":
             self._populate_grid_view()
 
@@ -3514,13 +3568,76 @@ class TilesetPaletteWidget(QWidget):
             assets.sort(key=lambda a: a.name.casefold())
         return assets
 
+    def _grid_is_filtered(self) -> bool:
+        return bool(self.txt_library_search.text().strip()) or self._library_filter_mode != "all"
+
+    def _ensure_grid_folder_valid(self) -> None:
+        if not self._grid_folder:
+            return
+        node = self.asset_manager.category_tree.get_node(self._grid_folder)
+        if node is None or node.path != self._grid_folder:
+            self._grid_folder = ""
+
+    def _library_folder_paths(self) -> List[str]:
+        paths = set(self.asset_manager.category_tree.get_all_paths())
+        for asset in self.asset_manager.assets.values():
+            if asset.asset_type != AssetType.TILESET:
+                continue
+            clean = normalize_folder_path(asset.category_path)
+            if clean:
+                paths.update(folder_ancestors(clean))
+        return sorted(paths, key=str.casefold)
+
+    def _library_folder_count(self, folder_path: str) -> int:
+        prefix = folder_path + "/" if folder_path else ""
+        count = 0
+        for asset in self.asset_manager.assets.values():
+            if asset.asset_type != AssetType.TILESET:
+                continue
+            cat = normalize_folder_path(asset.category_path)
+            if cat == folder_path or (prefix and cat.startswith(prefix)):
+                count += 1
+        return count
+
     def _populate_grid_view(self) -> None:
+        self._ensure_grid_folder_valid()
         size = self.slider_thumb_size.value()
-        self.grid_list.setIconSize(QSize(size, size))
-        self.grid_list.setGridSize(QSize(size + 28, size + 28))
+        configure_grid_metrics(self.grid_list, size)
+        selected_ids = {
+            str(item.data(Qt.ItemDataRole.UserRole))
+            for item in self.grid_list.selectedItems()
+            if item.data(Qt.ItemDataRole.UserRole)
+            and grid_item_kind(item) != GRID_KIND_FOLDER
+        }
+        selected_ids.update(
+            value for kind, value in self._hidden_selection if kind == "tileset"
+        )
+        if self.active_asset_id:
+            selected_ids.add(self.active_asset_id)
+
+        scroll = self.grid_list.verticalScrollBar().value()
         self.grid_list.blockSignals(True)
         self.grid_list.clear()
-        for asset in self._sorted_filtered_tilesets():
+        self.grid_breadcrumb.set_path(self._grid_folder)
+        filtered = self._grid_is_filtered()
+
+        if not filtered and self._grid_folder:
+            self.grid_list.addItem(create_up_tile(folder_parent(self._grid_folder), size))
+
+        if not filtered:
+            for child_path in direct_child_folders(self._grid_folder, self._library_folder_paths()):
+                count = self._library_folder_count(child_path)
+                tile = create_folder_tile(child_path, count, size)
+                self.grid_list.addItem(tile)
+
+        assets = self._sorted_filtered_tilesets()
+        if not filtered:
+            assets = [
+                a for a in assets
+                if normalize_folder_path(a.category_path) == self._grid_folder
+            ]
+
+        for asset in assets:
             cache_key = (asset.id, size)
             icon = self._grid_thumb_cache.get(cache_key)
             if icon is None:
@@ -3530,15 +3647,195 @@ class TilesetPaletteWidget(QWidget):
             star = "★ " if asset.id in self._favorite_asset_ids else ""
             item = QListWidgetItem(icon, f"{star}{asset.name}")
             item.setData(Qt.ItemDataRole.UserRole, asset.id)
+            mark_item_tile(item, asset.id)
             item.setToolTip(f"{asset.name}\n{asset.file_path}")
+            if asset.id in selected_ids:
+                item.setSelected(True)
             self.grid_list.addItem(item)
             if asset.id == self.active_asset_id:
                 self.grid_list.setCurrentItem(item)
         self.grid_list.blockSignals(False)
+        self.grid_list.verticalScrollBar().setValue(scroll)
 
     def _on_grid_item_clicked(self, item: QListWidgetItem) -> None:
+        if grid_item_kind(item) == GRID_KIND_FOLDER or grid_item_kind(item) == "up":
+            return
         asset_id = item.data(Qt.ItemDataRole.UserRole)
         if asset_id:
             asset = self.asset_manager.get_asset(asset_id)
             if asset:
                 self.set_active_asset(asset)
+
+    def _on_grid_item_double_clicked(self, item: QListWidgetItem) -> None:
+        kind = grid_item_kind(item)
+        if kind == GRID_KIND_FOLDER or kind == "up":
+            self._navigate_grid_folder(grid_item_value(item) or "")
+            return
+        self._open_slicer_dialog()
+
+    def _clear_library_grid_filters(self) -> None:
+        self.library_search_timer.stop()
+        if self.txt_library_search.text():
+            self.txt_library_search.blockSignals(True)
+            self.txt_library_search.clear()
+            self.txt_library_search.blockSignals(False)
+        if self._library_filter_mode != "all":
+            self.combo_lib_filter.blockSignals(True)
+            idx = self.combo_lib_filter.findData("all")
+            if idx >= 0:
+                self.combo_lib_filter.setCurrentIndex(idx)
+            self._library_filter_mode = "all"
+            self.combo_lib_filter.blockSignals(False)
+
+    def _navigate_grid_folder(self, path: Optional[str]) -> None:
+        target = normalize_folder_path(path)
+        if target:
+            node = self.asset_manager.category_tree.get_node(target)
+            if node is None or node.path != target:
+                return
+        self._clear_library_grid_filters()
+        self._grid_folder = target
+        self._grid_thumb_cache.clear()
+        self._populate_grid_view()
+        self.grid_list.verticalScrollBar().setValue(0)
+
+    def _on_grid_breadcrumb_requested(self, path: object) -> None:
+        self._navigate_grid_folder(None if path is None else str(path))
+
+    # -- Grid folder drag & drop -----------------------------------------
+    def _decode_library_grid_mime(self, mime) -> List[Tuple[str, str]]:
+        if mime is None or not mime.hasFormat(TilesetTreeWidget.LIBRARY_MIME):
+            return []
+        try:
+            raw = bytes(mime.data(TilesetTreeWidget.LIBRARY_MIME))
+            if not raw or raw == b"1":
+                return []
+            decoded = json.loads(raw.decode("utf-8"))
+            return [(str(kind), str(value)) for kind, value in decoded]
+        except Exception:
+            return []
+
+    def _grid_can_drop_library(self, mime, target: str) -> bool:
+        items = self._decode_library_grid_mime(mime)
+        if not items:
+            return False
+        if not all(self.tree._key_is_valid(key) for key in items):
+            return False
+        destination = normalize_folder_path(target)
+        node = self.asset_manager.category_tree.get_node(destination)
+        if destination and (node is None or node.path != destination):
+            return False
+        for kind, value in items:
+            if kind == "folder" and folder_is_same_or_descendant(destination, value):
+                return False
+        return True
+
+    def _grid_perform_library_drop(self, mime, target: str) -> bool:
+        items = self._decode_library_grid_mime(mime)
+        if not items:
+            return False
+        return self._move_library_items(items, normalize_folder_path(target))
+
+    def _grid_drag_payload(self):
+        grid = self.grid_list
+        items = list(grid.selectedItems())
+        pressed = grid._pressed_item
+        if pressed is not None and grid.row(pressed) >= 0 and pressed not in items:
+            items = [pressed] if not pressed.isSelected() else [pressed, *items]
+        entries: List[Tuple[str, str]] = []
+        primary: Optional[QListWidgetItem] = None
+        for item in items:
+            kind = grid_item_kind(item)
+            if kind == GRID_KIND_FOLDER:
+                value = grid_item_value(item) or ""
+                entry = ("folder", value)
+            elif kind == "item":
+                value = grid_item_value(item)
+                entry = ("tileset", value or "")
+            else:
+                continue
+            if entry[1] and entry not in entries and self.tree._key_is_valid(entry):
+                entries.append(entry)
+                if primary is None or item is pressed:
+                    primary = item
+        if not entries or primary is None:
+            return None
+        icon = primary.icon()
+        if icon is None or icon.isNull():
+            if grid_item_kind(primary) == GRID_KIND_FOLDER:
+                icon = IconFactory.get_icon("folder", 32)
+            else:
+                icon = IconFactory.get_icon("map", 32)
+        if grid_item_kind(primary) == GRID_KIND_FOLDER:
+            title = grid_item_value(primary) or ""
+            title = title.rsplit("/", 1)[-1]
+        else:
+            asset = self.asset_manager.get_asset(primary.data(Qt.ItemDataRole.UserRole))
+            title = asset.name if asset else primary.text().lstrip("★ ")
+        payload = json.dumps([[kind, value] for kind, value in entries]).encode("utf-8")
+        return (icon, title, len(entries), TilesetTreeWidget.LIBRARY_MIME, payload)
+
+    def _grid_drag_cleanup(self) -> None:
+        self.grid_list.clear_drop_target()
+
+    # -- Grid context menu ----------------------------------------------
+    def _select_tree_item_for_key(self, kind: str, value: str) -> Optional[QTreeWidgetItem]:
+        item = self.tree._find_item_by_key((kind, value))
+        if item is not None:
+            self.tree.setCurrentItem(item)
+        return item
+
+    def _on_grid_context_menu(self, pos) -> None:
+        item = self.grid_list.itemAt(pos)
+        menu = QMenu(self)
+        if item is not None:
+            kind = grid_item_kind(item)
+            if kind == GRID_KIND_FOLDER:
+                folder_path = grid_item_value(item) or ""
+                act_open = menu.addAction(tr("grid.action.open"))
+                act_files = menu.addAction(tr("palette.folder_context_add_files"))
+                act_sub = menu.addAction(tr("palette.folder_context_new_subfolder"))
+                menu.addSeparator()
+                act_rename = menu.addAction(tr("palette.folder_context_rename"))
+                act_delete = menu.addAction(tr("palette.folder_context_delete"))
+                action = menu.exec(self.grid_list.viewport().mapToGlobal(pos))
+                if action == act_open:
+                    self._navigate_grid_folder(folder_path)
+                elif action == act_files:
+                    self._import_files_action(target_category=folder_path)
+                elif action == act_sub:
+                    self._create_folder_action(parent_path=folder_path)
+                elif action == act_rename:
+                    tree_item = self._select_tree_item_for_key("folder", folder_path)
+                    if tree_item is not None:
+                        self._rename_action()
+                elif action == act_delete:
+                    tree_item = self._select_tree_item_for_key("folder", folder_path)
+                    if tree_item is not None:
+                        self._delete_action()
+                return
+            if kind == "item":
+                asset_id = grid_item_value(item) or ""
+                act_rename = menu.addAction(tr("palette.folder_context_rename_tileset"))
+                act_move = menu.addAction(tr("palette.folder_context_move_tileset"))
+                menu.addSeparator()
+                act_delete = menu.addAction(tr("palette.folder_context_delete_tileset"))
+                action = menu.exec(self.grid_list.viewport().mapToGlobal(pos))
+                if action == act_rename:
+                    tree_item = self._select_tree_item_for_key("tileset", asset_id)
+                    if tree_item is not None:
+                        self._rename_action()
+                elif action == act_move:
+                    self._move_tileset_dialog(asset_id)
+                elif action == act_delete:
+                    tree_item = self._select_tree_item_for_key("tileset", asset_id)
+                    if tree_item is not None:
+                        self._delete_action()
+                return
+        act_add = menu.addAction(tr("palette.folder_context_import_files"))
+        act_folder = menu.addAction(tr("palette.folder_context_new"))
+        action = menu.exec(self.grid_list.viewport().mapToGlobal(pos))
+        if action == act_add:
+            self._import_files_action(target_category=self._grid_folder)
+        elif action == act_folder:
+            self._create_folder_action(parent_path=self._grid_folder)
