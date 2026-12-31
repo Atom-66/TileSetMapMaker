@@ -4,6 +4,11 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.16.1] - 2026-12-31
+
+### Fixed — Cleaner "Restore the default panel layout" icon
+- **New vector icon (`icons/outline/layout-reset.svg`):** Replaced the unreadable distorted `R`-like glyph with a clean 24×24 Tabler-style outline icon: a simplified panel layout frame (header bar and sidebar split) with a clear counter-clockwise circular reset arrow inside the lower-right panel. The SVG uses `currentColor` only, so it is colored by the central `IconFactory` theme palette (normal, hover/active and disabled states in dark and light themes). The shared `reset_ui` key is used by the main toolbar reset button, View → Layout → Restore Default Layout and Workspace → Restore Default Workspace.
+
 ## [9.16.0] - 2026-12-31
 
 ### Added — Manual drag & drop ordering in Tileset Library, Stamps and Paths

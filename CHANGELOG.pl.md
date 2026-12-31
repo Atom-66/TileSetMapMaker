@@ -4,6 +4,11 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.16.1] - 2026-12-31
+
+### Naprawiono — Czytelniejsza ikona „Przywróć domyślny układ paneli”
+- **Nowa ikona wektorowa (`icons/outline/layout-reset.svg`):** Zastąpiono nieczytelny, zniekształcony symbol przypominający `R` czystą ikoną konturową SVG 24×24 w stylu Tabler: uproszczoną ramką układu paneli (pasek górny i podział na panel boczny) z wyraźną okrągłą strzałką resetu/cofania obracającą się przeciwnie do ruchu wskazówek zegara w prawym dolnym panelu. Ikona używa wyłącznie `currentColor`, więc jest kolorowana przez centralny `IconFactory` (stany normalny, hover/active i wyłączony w ciemnym i jasnym motywie). Wspólny klucz `reset_ui` jest używany przez przycisk resetowania na głównym pasku narzędzi, Widok → Układ → Przywróć domyślny układ oraz Przestrzeń robocza → Przywróć domyślną przestrzeń roboczą.
+
 ## [9.16.0] - 2026-12-31
 
 ### Dodano — Ręczne sortowanie metodą przeciągania w Tileset Library, Stamps i Paths
