@@ -242,29 +242,40 @@ class StampManager(QObject):
     # ------------------------------------------------------------------
     # Folders & Subfolders
     # ------------------------------------------------------------------
+    @staticmethod
+    def _normalize_folder(folder_path: str) -> str:
+        cleaned = str(folder_path or "").replace("\\", "/")
+        return "/".join(part.strip() for part in cleaned.split("/") if part.strip())
+
+    @staticmethod
+    def _folder_ancestors(folder_path: str) -> List[str]:
+        clean = StampManager._normalize_folder(folder_path)
+        if not clean:
+            return []
+        parts = clean.split("/")
+        return ["/".join(parts[:idx]) for idx in range(1, len(parts) + 1)]
+
     def list_folders(self) -> List[str]:
-        all_folders = set(self.folders)
-        for s in self.stamps.values():
-            if s.folder:
-                all_folders.add(s.folder)
-                # Ensure parent folder segments appear too
-                parts = s.folder.split("/")
-                for i in range(1, len(parts)):
-                    all_folders.add("/".join(parts[:i]))
+        all_folders: Set[str] = set()
+        sources = set(self.folders) | {s.folder for s in self.stamps.values() if s.folder}
+        for raw in sources:
+            for ancestor in self._folder_ancestors(raw):
+                all_folders.add(ancestor)
         return sorted(all_folders)
 
     def create_folder(self, folder_path: str) -> str:
-        cleaned = "/".join(p.strip() for p in folder_path.replace("\\", "/").split("/") if p.strip())
+        cleaned = self._normalize_folder(folder_path)
         if not cleaned:
             return ""
-        self.folders.add(cleaned)
+        for ancestor in self._folder_ancestors(cleaned):
+            self.folders.add(ancestor)
         self.save_to_disk()
         self.stamps_changed.emit()
         return cleaned
 
     def rename_folder(self, old_folder: str, new_folder: str) -> bool:
-        old_clean = old_folder.strip("/")
-        new_clean = "/".join(p.strip() for p in new_folder.replace("\\", "/").split("/") if p.strip())
+        old_clean = self._normalize_folder(old_folder)
+        new_clean = self._normalize_folder(new_folder)
         if not old_clean or not new_clean or old_clean == new_clean:
             return False
         updated_scopes: Set[str] = set()
@@ -276,6 +287,8 @@ class StampManager(QObject):
                 new_folders.add(new_clean + f[len(old_clean):])
             else:
                 new_folders.add(f)
+        for ancestor in self._folder_ancestors(new_clean):
+            new_folders.add(ancestor)
         self.folders = new_folders
         for s in self.stamps.values():
             if s.folder == old_clean:
@@ -291,7 +304,7 @@ class StampManager(QObject):
         return True
 
     def delete_folder(self, folder_path: str) -> None:
-        clean = folder_path.strip("/")
+        clean = self._normalize_folder(folder_path)
         if not clean:
             return
         self.folders = {f for f in self.folders if f != clean and not f.startswith(clean + "/")}
@@ -306,16 +319,80 @@ class StampManager(QObject):
         self.stamps_changed.emit()
 
     def move_stamp_to_folder(self, stamp_id: str, folder_path: str) -> bool:
-        preset = self.stamps.get(stamp_id)
-        if not preset:
+        return self.move_stamps_to_folder([stamp_id], folder_path)
+
+    def move_stamps_to_folder(self, stamp_ids: Sequence[str], folder_path: str) -> bool:
+        unique_ids = list(dict.fromkeys(str(sid) for sid in stamp_ids if sid))
+        if not unique_ids:
             return False
-        clean = "/".join(p.strip() for p in folder_path.replace("\\", "/").split("/") if p.strip())
-        preset.folder = clean
+        found = [self.stamps[sid] for sid in unique_ids if sid in self.stamps]
+        if not found:
+            return False
+        clean = self._normalize_folder(folder_path)
+        changed_presets = [p for p in found if p.folder != clean]
+        needs_persist = bool(changed_presets)
         if clean:
-            self.folders.add(clean)
-        self._persist_for_scope(preset.scope)
+            for ancestor in self._folder_ancestors(clean):
+                if ancestor not in self.folders:
+                    self.folders.add(ancestor)
+                    needs_persist = True
+        if not needs_persist:
+            return True
+        scopes: Set[str] = set()
+        for preset in found:
+            if preset.folder != clean:
+                preset.folder = clean
+                scopes.add(preset.scope)
+        self.save_to_disk()
+        if "project" in scopes:
+            self._sync_project_stamps()
         self.stamps_changed.emit()
         return True
+
+    def move_folder(self, old_path: str, destination: str) -> Optional[str]:
+        """Moves a folder (with its subtree) into destination, rejecting self/descendant drops."""
+        old_clean = self._normalize_folder(old_path)
+        dest_clean = self._normalize_folder(destination)
+        if not old_clean:
+            return None
+        if dest_clean == old_clean or dest_clean.startswith(old_clean + "/"):
+            return None
+        leaf = old_clean.rsplit("/", 1)[-1]
+        new_path = f"{dest_clean}/{leaf}" if dest_clean else leaf
+        if new_path == old_clean:
+            return old_clean
+        existing = set(self.list_folders())
+        if old_clean not in existing:
+            return None
+        if dest_clean and dest_clean not in existing:
+            return None
+        if new_path in existing:
+            return None
+        remapped: Set[str] = set()
+        for raw in self.folders:
+            f = self._normalize_folder(raw)
+            if f == old_clean:
+                remapped.add(new_path)
+            elif f.startswith(old_clean + "/"):
+                remapped.add(new_path + f[len(old_clean):])
+            elif f:
+                remapped.add(f)
+        for ancestor in self._folder_ancestors(new_path):
+            remapped.add(ancestor)
+        self.folders = remapped
+        updated_scopes: Set[str] = set()
+        for preset in self.stamps.values():
+            if preset.folder == old_clean:
+                preset.folder = new_path
+                updated_scopes.add(preset.scope)
+            elif preset.folder.startswith(old_clean + "/"):
+                preset.folder = new_path + preset.folder[len(old_clean):]
+                updated_scopes.add(preset.scope)
+        self.save_to_disk()
+        if "project" in updated_scopes:
+            self._sync_project_stamps()
+        self.stamps_changed.emit()
+        return new_path
 
     # ------------------------------------------------------------------
     # Search / Filter / Sort

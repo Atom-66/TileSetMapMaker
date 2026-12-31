@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.14.0] - 2026-12-31
+
+### Added — Unified, theme-aware drag & drop into folders across Tilesets, Stamps and Paths
+- **Accurate drop target highlight (`drag_drop_helpers.py`, `tileset_palette_widget.py`, `stamps_panel.py`, `paths_panel.py`):** Dragging over any folder tree now highlights the actual destination row with the current accent color pulled from the central theme system (including custom accent colors), instead of hardcoded colors. Dropping onto empty tree space clearly marks the root destination; hovering a child item highlights its parent folder; folder drops highlight the whole row as an "into folder" target while the shared helper also supports a distinct between-items insertion line. Highlights clear on `dragLeaveEvent`, Escape / application deactivation and `dropEvent`.
+- **Drag preview with real grabbed item and multi-count:** Tilesets, Stamps and Paths now render a theme-styled drag pixmap showing the grabbed item's thumbnail/icon, name and an `N items` badge for multi-selection. The preview and moved payload are built from the item actually pressed at drag start, not a stale or previously selected item.
+- **Full folder drag & drop for Stamps and Paths:** Added nested folder trees and drop targets to the Stamps panel (replacing the flat folder combo) and unified Paths folder trees with nested paths, folder rename/move, root drops and multi-item selection. Tilesets, Stamps and Paths now all support moving items and folders into folders, rejecting drops of a folder into itself or its own descendant and name conflicts.
+- **Persistence and expansion hygiene:** Stamp folder changes persist to global storage or project stamps/.tmmap state (marking the project modified); Path folder changes persist to `.tmmap`/autotile rules and app settings, with paths folder moves updating custom folders and remapped expansion state. Folder moves remap existing expanded-folder state instead of expanding previously collapsed folders.
+- **Regression coverage:** Added `tests/test_drag_drop_folder_unification.py` covering preview payload/title/count, accent-colored folder/root highlights, Escape/leave/drop cleanup, nested-folder guards, root drops, collapsed-folder preservation and `.tmmap`/state persistence across all three panels.
+
 ## [9.13.2] - 2026-12-31
 
 ### Fixed — Inconsistent `2×3 RPG Maker VX layout from sheet` output for thick-rimmed blocks

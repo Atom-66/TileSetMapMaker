@@ -5,11 +5,12 @@ Independent dockable Paths Library panel (List / Grid views, folders, search,
 filtering, sorting, favorites, context menu, and non-destructive preset actions).
 """
 import os
+import json
 import time
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from PyQt6.QtCore import QSettings, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QIcon, QPixmap
+from PyQt6.QtGui import QBrush, QColor, QDrag, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -47,6 +48,18 @@ from ..core.rpg_autotile import (
     synthesize_from_tileset_context,
 )
 from .dock_manager import configure_resizable_dialog
+from .drag_drop_helpers import (
+    DropHighlightTreeWidget,
+    accent_color,
+    build_drag_pixmap,
+    collect_folder_paths,
+    create_item_drag,
+    folder_is_same_or_descendant,
+    folder_name,
+    folder_parent,
+    normalize_folder_path,
+    remap_folder_path,
+)
 from .icons import IconFactory
 from .theme_manager import get_theme_manager
 from .widgets.responsive_flow_layout import ResponsiveFlowLayout
@@ -54,6 +67,191 @@ from .widgets.responsive_flow_layout import ResponsiveFlowLayout
 
 _ROLE_ITEM_TYPE = Qt.ItemDataRole.UserRole + 1  # "path" | "folder"
 _ROLE_ITEM_ID = Qt.ItemDataRole.UserRole + 2    # autotile.id | folder_name
+_PATH_ITEMS_MIME = "application/x-tmm-path-items"
+
+
+class PathsTreeWidget(DropHighlightTreeWidget):
+    """Tree/list drag source and folder drop target for PathsPanel."""
+
+    def __init__(self, panel: "PathsPanel", parent: Optional[QWidget] = None):
+        super().__init__(parent, show_root_badge=True)
+        self.panel = panel
+        self._pressed_item: Optional[QTreeWidgetItem] = None
+        self._drag_payload: Dict[str, List[str]] = {"paths": [], "folders": []}
+        self.setHeaderHidden(True)
+        self.setIndentation(16)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed_item = self.itemAt(event.position().toPoint())
+        super().mousePressEvent(event)
+
+    def _item_payload(self, item: Optional[QTreeWidgetItem]) -> Optional[Tuple[str, str]]:
+        if item is None:
+            return None
+        kind = item.data(0, _ROLE_ITEM_TYPE)
+        value = item.data(0, _ROLE_ITEM_ID)
+        if kind == "path" and isinstance(value, str) and value:
+            return ("path", value)
+        if kind == "folder" and isinstance(value, str) and value:
+            return ("folder", normalize_folder_path(value))
+        return None
+
+    def _target_from_item(self, item: Optional[QTreeWidgetItem]) -> Optional[str]:
+        if item is None:
+            return ""
+        kind = item.data(0, _ROLE_ITEM_TYPE)
+        value = item.data(0, _ROLE_ITEM_ID)
+        if kind == "folder":
+            return normalize_folder_path(value)
+        if kind == "path":
+            parent = item.parent()
+            if parent is not None and parent.data(0, _ROLE_ITEM_TYPE) == "folder":
+                return normalize_folder_path(parent.data(0, _ROLE_ITEM_ID))
+            return ""
+        return None
+
+    def _decode_drop(self, event) -> Optional[Dict[str, List[str]]]:
+        mime = event.mimeData()
+        if not mime.hasFormat(_PATH_ITEMS_MIME):
+            return None
+        try:
+            raw = bytes(mime.data(_PATH_ITEMS_MIME)).decode("utf-8")
+            data = json.loads(raw)
+            paths = [str(x) for x in data.get("paths", []) if x]
+            folders = [normalize_folder_path(x) for x in data.get("folders", []) if normalize_folder_path(x)]
+            if not paths and not folders:
+                return None
+            return {"paths": paths, "folders": folders}
+        except Exception:
+            return None
+
+    def _apply_target_highlight(self, target: str) -> None:
+        if target == "":
+            self.set_drop_target_root()
+            return
+        folder_item = self.panel._find_folder_item(target)
+        if folder_item is not None:
+            self.set_drop_target_item(folder_item)
+        else:
+            self.set_drop_target_root()
+
+    def dragEnterEvent(self, event) -> None:
+        payload = self._decode_drop(event)
+        if payload is None:
+            self.clear_drop_target()
+            if event.mimeData().hasFormat(_PATH_ITEMS_MIME):
+                event.ignore()
+            else:
+                super().dragEnterEvent(event)
+            return
+        target = self._target_from_item(self.itemAt(event.position().toPoint()))
+        if target is not None and self.panel._validate_path_drop(payload, target):
+            self._apply_target_highlight(target)
+            event.acceptProposedAction()
+        else:
+            self.clear_drop_target()
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        payload = self._decode_drop(event)
+        if payload is None:
+            self.clear_drop_target()
+            if event.mimeData().hasFormat(_PATH_ITEMS_MIME):
+                event.ignore()
+            else:
+                super().dragMoveEvent(event)
+            return
+        target = self._target_from_item(self.itemAt(event.position().toPoint()))
+        if target is not None and self.panel._validate_path_drop(payload, target):
+            self._apply_target_highlight(target)
+            event.acceptProposedAction()
+        else:
+            self.clear_drop_target()
+            event.ignore()
+
+    def dropEvent(self, event) -> None:
+        payload = self._decode_drop(event)
+        target = self._target_from_item(self.itemAt(event.position().toPoint()))
+        self.clear_drop_target()
+        if payload is None or target is None or not self.panel._validate_path_drop(payload, target):
+            event.ignore()
+            return
+        if self.panel._move_path_items_to_folder(payload, target):
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def startDrag(self, supported_actions: Qt.DropAction) -> None:
+        items = list(self.selectedItems())
+        pressed = self._pressed_item
+        pressed_payload = self._item_payload(pressed)
+        if pressed_payload is not None:
+            if pressed not in items:
+                items = [pressed] if not pressed.isSelected() else [pressed, *items]
+        payload: Dict[str, List[str]] = {"paths": [], "folders": []}
+        primary: Optional[QTreeWidgetItem] = None
+        for item in items:
+            entry = self._item_payload(item)
+            if entry is None:
+                continue
+            kind, value = entry
+            if kind == "path":
+                if value not in payload["paths"] and self.panel._get_autotile(value) is not None:
+                    payload["paths"].append(value)
+                    if primary is None:
+                        primary = item
+                    if item is pressed:
+                        primary = item
+            else:
+                if value not in payload["folders"] and value in set(self.panel._all_folder_paths()):
+                    payload["folders"].append(value)
+                    if primary is None:
+                        primary = item
+                    if item is pressed:
+                        primary = item
+        # Collapse nested selected folders so only the top-most moved folder is sent.
+        if len(payload["folders"]) > 1:
+            folders = payload["folders"]
+            payload["folders"] = [
+                f for f in folders
+                if not any(other != f and f.startswith(other + "/") for other in folders)
+            ]
+        if not payload["paths"] and not payload["folders"]:
+            return
+        entry = self._item_payload(primary)
+        title = ""
+        icon = primary.icon(0) if primary is not None else None
+        if entry is not None:
+            kind, value = entry
+            if kind == "path":
+                at = self.panel._get_autotile(value)
+                title = at.name if at is not None else (primary.text(0) if primary is not None else value)
+            else:
+                title = folder_name(value)
+        if icon is None or icon.isNull():
+            fallback = "folder" if entry is not None and entry[0] == "folder" else "path"
+            icon = IconFactory.get_icon(fallback, 32)
+        count = len(payload["paths"]) + len(payload["folders"])
+        pixmap = build_drag_pixmap(icon, title, count=count)
+        raw = json.dumps(payload).encode("utf-8")
+        self._drag_payload = {"paths": list(payload["paths"]), "folders": list(payload["folders"])}
+        drag = create_item_drag(self, _PATH_ITEMS_MIME, raw, pixmap, drag_class=QDrag)
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self._drag_payload = {"paths": [], "folders": []}
+            self._pressed_item = None
+            self.clear_drop_target()
 
 
 class BatchPathsImportDialog(QDialog):
@@ -178,6 +376,7 @@ class PathsPanel(QWidget):
         asset_manager: Any,
         *,
         get_current_tileset_id: Optional[Callable[[], Optional[str]]] = None,
+        settings: Optional[QSettings] = None,
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
@@ -186,15 +385,21 @@ class PathsPanel(QWidget):
         self.asset_manager = asset_manager
         self._get_current_tileset_id = get_current_tileset_id
 
-        self._settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        self._settings = settings or QSettings("TileSetMapMaker", "TileSetMapMaker")
         self._view_mode: str = str(self._settings.value("paths_panel/view_mode", "list") or "list")
         if self._view_mode not in ("list", "grid"):
             self._view_mode = "list"
         self._thumb_size: int = max(32, min(96, int(self._settings.value("paths_panel/thumb_size", 48))))
         self._active_path_id: Optional[str] = None
-        self._custom_folders: List[str] = list(self._settings.value("paths_panel/folders", []) or [])
+        self._custom_folders: List[str] = []
+        for raw_folder in self._settings.value("paths_panel/folders", []) or []:
+            clean_folder = normalize_folder_path(str(raw_folder))
+            if clean_folder and clean_folder not in self._custom_folders:
+                self._custom_folders.append(clean_folder)
         saved_exp = self._settings.value("paths_panel/expanded_folders", []) or []
-        self._expanded_folders: Set[str] = set(str(x) for x in saved_exp if x)
+        self._expanded_folders: Set[str] = {
+            normalize_folder_path(str(x)) for x in saved_exp if normalize_folder_path(str(x))
+        }
 
         self._init_ui()
         get_localization().languageChanged.connect(self._apply_language)
@@ -310,13 +515,7 @@ class PathsPanel(QWidget):
         self.stack = QStackedWidget(self)
 
         # 0: List / Folder Tree View
-        self.tree = QTreeWidget(self.stack)
-        self.tree.setHeaderHidden(True)
-        self.tree.setIndentation(16)
-        self.tree.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tree = PathsTreeWidget(self, self.stack)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._on_tree_context_menu)
         self.tree.itemClicked.connect(self._on_tree_item_clicked)
@@ -333,7 +532,7 @@ class PathsPanel(QWidget):
         self.grid_list.setWrapping(True)
         self.grid_list.setWordWrap(True)
         self.grid_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.grid_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.grid_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.grid_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.grid_list.customContextMenuRequested.connect(self._on_grid_context_menu)
         self.grid_list.itemClicked.connect(self._on_grid_item_clicked)
@@ -513,11 +712,48 @@ class PathsPanel(QWidget):
         self._highlight_active_items()
 
     def _accent_color(self) -> QColor:
-        try:
-            theme = get_theme_manager().get_active_theme()
-            return QColor(theme.accent)
-        except Exception:
-            return QColor("#9be36a")
+        return accent_color()
+
+    def _all_autotile_objects(self) -> List[RPGAutotile]:
+        merged: Dict[str, RPGAutotile] = {}
+        if self.asset_manager is not None and hasattr(self.asset_manager, "rpg_autotiles"):
+            for key, value in self.asset_manager.rpg_autotiles.items():
+                merged[key] = value
+        if self.engine is not None and hasattr(self.engine, "rpg_autotiles"):
+            for key, value in self.engine.rpg_autotiles.items():
+                merged[key] = value
+        return list(merged.values())
+
+    def _all_folder_paths(self) -> List[str]:
+        sources = list(self._custom_folders)
+        for at in self._all_autotile_objects():
+            if not getattr(at, "archived", False) and getattr(at, "folder", ""):
+                sources.append(at.folder)
+        return collect_folder_paths(sources)
+
+    def _save_custom_folders(self) -> None:
+        normalized: List[str] = []
+        for raw in self._custom_folders:
+            clean = normalize_folder_path(raw)
+            if clean and clean not in normalized:
+                normalized.append(clean)
+        self._custom_folders = normalized
+        self._settings.setValue("paths_panel/folders", sorted(self._custom_folders))
+
+    def _find_folder_item(self, path: str) -> Optional[QTreeWidgetItem]:
+        clean = normalize_folder_path(path)
+        if not clean:
+            return None
+        stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while stack:
+            item = stack.pop()
+            if item is None:
+                continue
+            if item.data(0, _ROLE_ITEM_TYPE) == "folder" and normalize_folder_path(item.data(0, _ROLE_ITEM_ID)) == clean:
+                return item
+            for idx in range(item.childCount()):
+                stack.append(item.child(idx))
+        return None
 
     def _format_item_subtitle(self, at: RPGAutotile) -> str:
         size_str = f"{at.tile_size}×{at.tile_height}"
@@ -597,28 +833,39 @@ class PathsPanel(QWidget):
         vscroll = self.tree.verticalScrollBar().value()
         searching = bool(self.edit_search.text().strip())
         self.tree.blockSignals(True)
+        self.tree.clear_drop_target()
         self.tree.clear()
 
         icon_sz = max(28, min(48, self._thumb_size))
         self.tree.setIconSize(QSize(icon_sz, icon_sz))
         accent = self._accent_color()
 
-        # Collect all folders (explicit + referenced by paths)
-        folder_names = sorted(
-            set(self._custom_folders) | {a.folder for a in items if a.folder}
-        )
+        # Collect all folders (explicit + referenced by paths) and their nested parents
+        sources = set(self._custom_folders) | {
+            normalize_folder_path(a.folder) for a in items if normalize_folder_path(a.folder)
+        }
+        folder_paths = collect_folder_paths(sources)
         folder_nodes: Dict[str, QTreeWidgetItem] = {}
         folder_icon = IconFactory.get_icon("folder", 16)
-        for fname in folder_names:
-            fitem = QTreeWidgetItem(self.tree, [fname])
+        for fpath in folder_paths:
+            parent_path = folder_parent(fpath)
+            parent_item = folder_nodes.get(parent_path)
+            label = folder_name(fpath)
+            fitem = (
+                QTreeWidgetItem(parent_item, [label])
+                if parent_item is not None
+                else QTreeWidgetItem(self.tree, [label])
+            )
             fitem.setIcon(0, folder_icon)
             fitem.setData(0, _ROLE_ITEM_TYPE, "folder")
-            fitem.setData(0, _ROLE_ITEM_ID, fname)
-            fitem.setExpanded(searching or (fname in self._expanded_folders))
-            folder_nodes[fname] = fitem
+            fitem.setData(0, _ROLE_ITEM_ID, fpath)
+            fitem.setToolTip(0, fpath)
+            fitem.setExpanded(searching or (fpath in self._expanded_folders))
+            folder_nodes[fpath] = fitem
 
         for at in items:
-            parent_node = folder_nodes.get(at.folder)
+            folder_path = normalize_folder_path(at.folder)
+            parent_node = folder_nodes.get(folder_path)
             prefix = "★ " if at.is_favorite else ""
             label = f"{prefix}{at.name}  [{self._format_item_subtitle(at)}]"
             titem = QTreeWidgetItem(parent_node or self.tree, [label])
@@ -810,9 +1057,10 @@ class PathsPanel(QWidget):
         if not chosen:
             return []
 
+        target_folder = normalize_folder_path(target_folder)
         if target_folder and target_folder not in self._custom_folders:
             self._custom_folders.append(target_folder)
-            self._settings.setValue("paths_panel/folders", self._custom_folders)
+            self._save_custom_folders()
 
         created: List[RPGAutotile] = []
         base_name = asset.name
@@ -884,38 +1132,148 @@ class PathsPanel(QWidget):
 
         menu.exec(self.btn_display.mapToGlobal(self.btn_display.rect().bottomLeft()))
 
+    def _normalized_drop_payload(self, payload: Dict[str, List[str]]) -> Tuple[List[str], List[str]]:
+        paths: List[str] = []
+        for raw in payload.get("paths", []) or []:
+            at_id = str(raw or "")
+            if at_id and at_id not in paths and self._get_autotile(at_id) is not None:
+                paths.append(at_id)
+        folders: List[str] = []
+        for raw in payload.get("folders", []) or []:
+            folder = normalize_folder_path(raw)
+            if folder and folder not in folders:
+                folders.append(folder)
+        if len(folders) > 1:
+            folders = [
+                folder for folder in folders
+                if not any(other != folder and folder.startswith(other + "/") for other in folders)
+            ]
+        return paths, folders
+
+    def _validate_path_drop(self, payload: Dict[str, List[str]], target: str) -> bool:
+        target_clean = normalize_folder_path(target)
+        existing_folders = set(self._all_folder_paths())
+        if target_clean and target_clean not in existing_folders:
+            return False
+        paths, folders = self._normalized_drop_payload(payload)
+        if not paths and not folders:
+            return False
+        new_paths: Set[str] = set()
+        for folder in folders:
+            if folder not in existing_folders:
+                return False
+            if folder_is_same_or_descendant(target_clean, folder):
+                return False
+            new_path = f"{target_clean}/{folder_name(folder)}" if target_clean else folder_name(folder)
+            if new_path != folder and new_path in existing_folders:
+                return False
+            if new_path in new_paths and new_path != folder:
+                return False
+            new_paths.add(new_path)
+        return True
+
+    def _move_path_items_to_folder(self, payload: Dict[str, List[str]], target: str) -> bool:
+        target_clean = normalize_folder_path(target)
+        if not self._validate_path_drop(payload, target_clean):
+            return False
+        paths, folders = self._normalized_drop_payload(payload)
+        existing_folders = set(self._all_folder_paths())
+        mapping: Dict[str, str] = {}
+        for folder in folders:
+            new_path = f"{target_clean}/{folder_name(folder)}" if target_clean else folder_name(folder)
+            mapping[folder] = new_path
+        changed = False
+        if mapping:
+            remapped_custom: List[str] = []
+            for raw in self._custom_folders:
+                new_folder = remap_folder_path(normalize_folder_path(raw), mapping)
+                if new_folder and new_folder not in remapped_custom:
+                    remapped_custom.append(new_folder)
+            for old, new in mapping.items():
+                if old != new and new not in remapped_custom and new in existing_folders:
+                    remapped_custom.append(new)
+            self._custom_folders = remapped_custom
+            self._save_custom_folders()
+            self._expanded_folders = {
+                remap_folder_path(folder, mapping) for folder in self._expanded_folders
+            }
+            self._settings.setValue(
+                "paths_panel/expanded_folders", sorted(self._expanded_folders)
+            )
+            for at in self._all_autotile_objects():
+                current_folder = normalize_folder_path(getattr(at, "folder", ""))
+                new_folder = remap_folder_path(current_folder, mapping)
+                if new_folder != current_folder:
+                    at.folder = new_folder
+                    changed = True
+            changed = changed or any(old != new for old, new in mapping.items())
+        for at_id in paths:
+            at = self._get_autotile(at_id)
+            if at is None:
+                continue
+            if normalize_folder_path(at.folder) != target_clean:
+                at.folder = target_clean
+                changed = True
+        if not changed:
+            self.refresh()
+            return True
+        self.paths_modified.emit()
+        self.refresh()
+        return True
+
     def _create_folder(self) -> Optional[str]:
         name, ok = QInputDialog.getText(
             self, tr("paths_panel.folder.new_title"), tr("paths_panel.folder.new_prompt")
         )
-        name = name.strip().strip("/") if ok else ""
+        name = normalize_folder_path(name) if ok else ""
         if not name:
             return None
         if name not in self._custom_folders:
             self._custom_folders.append(name)
-            self._settings.setValue("paths_panel/folders", self._custom_folders)
+            self._save_custom_folders()
         self.refresh()
         return name
 
     def _rename_folder(self, old_name: str) -> None:
-        new_name, ok = QInputDialog.getText(
-            self, tr("paths_panel.folder.rename_title"), tr("paths_panel.folder.rename_prompt"), text=old_name
-        )
-        new_name = new_name.strip().strip("/") if ok else ""
-        if not new_name or new_name == old_name:
+        old_clean = normalize_folder_path(old_name)
+        if not old_clean:
             return
-        if old_name in self._custom_folders:
-            self._custom_folders.remove(old_name)
-        if new_name not in self._custom_folders:
-            self._custom_folders.append(new_name)
-        self._settings.setValue("paths_panel/folders", self._custom_folders)
-        if old_name in self._expanded_folders:
-            self._expanded_folders.discard(old_name)
-            self._expanded_folders.add(new_name)
-            self._settings.setValue("paths_panel/expanded_folders", sorted(self._expanded_folders))
-        for at in self._all_active_autotiles():
-            if at.folder == old_name:
-                at.folder = new_name
+        new_name, ok = QInputDialog.getText(
+            self, tr("paths_panel.folder.rename_title"), tr("paths_panel.folder.rename_prompt"),
+            text=folder_name(old_clean),
+        )
+        if not ok or not new_name.strip():
+            return
+        leaf = normalize_folder_path(new_name).rsplit("/", 1)[-1]
+        if not leaf:
+            return
+        new_path = f"{folder_parent(old_clean)}/{leaf}" if folder_parent(old_clean) else leaf
+        if new_path == old_clean:
+            return
+        existing_folders = set(self._all_folder_paths())
+        if new_path in existing_folders:
+            QMessageBox.warning(
+                self, tr("palette.move_error_title"), tr("drag.folder_move_failed")
+            )
+            return
+        mapping = {old_clean: new_path}
+        updated_custom: List[str] = []
+        for raw in self._custom_folders:
+            folder = remap_folder_path(normalize_folder_path(raw), mapping)
+            if folder and folder not in updated_custom:
+                updated_custom.append(folder)
+        self._custom_folders = updated_custom
+        self._save_custom_folders()
+        self._expanded_folders = {
+            remap_folder_path(folder, mapping) for folder in self._expanded_folders
+        }
+        self._settings.setValue(
+            "paths_panel/expanded_folders", sorted(self._expanded_folders)
+        )
+        for at in self._all_autotile_objects():
+            current_folder = normalize_folder_path(getattr(at, "folder", ""))
+            if folder_is_same_or_descendant(current_folder, old_clean):
+                at.folder = remap_folder_path(current_folder, mapping)
         self.paths_modified.emit()
         self.refresh()
 
@@ -959,7 +1317,10 @@ class PathsPanel(QWidget):
         at = self._get_autotile(at_id)
         if at is None:
             return
-        at.folder = folder.strip("/")
+        target = normalize_folder_path(folder)
+        if normalize_folder_path(at.folder) == target:
+            return
+        at.folder = target
         self.paths_modified.emit()
         self.refresh()
 
@@ -989,7 +1350,7 @@ class PathsPanel(QWidget):
 
         move_menu = menu.addMenu(IconFactory.get_icon("folder", 15), tr("paths_panel.ctx.move_folder"))
         move_menu.addAction(tr("paths_panel.folder.root"), lambda: self._move_to_folder(at.id, ""))
-        all_folders = sorted(set(self._custom_folders) | {a.folder for a in self._all_active_autotiles() if a.folder})
+        all_folders = self._all_folder_paths()
         for fn in all_folders:
             move_menu.addAction(fn, lambda f=fn: self._move_to_folder(at.id, f))
         move_menu.addSeparator()

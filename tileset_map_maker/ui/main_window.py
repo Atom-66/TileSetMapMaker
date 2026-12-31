@@ -293,6 +293,7 @@ class MainWindow(QMainWindow):
                 if hasattr(self, "tileset_palette") and self.tileset_palette.canvas.current_asset
                 else None
             ),
+            settings=self._app_settings,
             parent=self.paths_dock,
         )
         self.tileset_palette.paths_panel = self.paths_panel
@@ -302,11 +303,7 @@ class MainWindow(QMainWindow):
             lambda at_id: self.open_path_generator_dialog(edit_autotile_id=at_id)
         )
         self.paths_panel.show_source_tileset_requested.connect(self._show_source_tileset_in_library)
-        self.paths_panel.paths_modified.connect(
-            lambda: self.config_manager.save_autotile_rules(self.autotile_engine)
-            if hasattr(self, "config_manager")
-            else None
-        )
+        self.paths_panel.paths_modified.connect(self._on_paths_panel_modified)
         self.paths_dock.setWidget(
             _scrollable_dock_content(self.paths_panel, horizontal_scroll=False)
         )
@@ -2285,6 +2282,12 @@ class MainWindow(QMainWindow):
                 tr("dialog.stamp.no_selection_title"),
                 tr("dialog.stamp.no_selection"),
             )
+
+    def _on_paths_panel_modified(self) -> None:
+        if hasattr(self, "config_manager"):
+            self.config_manager.save_autotile_rules(self.autotile_engine)
+        self.project.is_modified = True
+        self._update_title()
 
     def _on_path_activated_from_panel(self, autotile: Any) -> None:
         """Activates painting with the selected path preset from PathsPanel."""

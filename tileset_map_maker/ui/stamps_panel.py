@@ -2,10 +2,11 @@
 # Copyright (C) 2026 Atom-66
 """Dedicated dockable Stamps Library panel (Grid / List / Compact views, folders, search, import/export)."""
 
-from typing import Any, Callable, List, Optional
+import json
+from typing import Any, Callable, List, Optional, Tuple
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QIcon
+from PyQt6.QtGui import QAction, QDrag, QIcon
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -21,6 +22,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QSlider,
     QToolButton,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
     QSizePolicy,
@@ -30,8 +32,223 @@ from ..core.localization import get_localization, tr
 from ..core.stamp_manager import StampManager
 from ..models.stamp import StampPreset
 from .dialogs.stamp_dialogs import MissingTilesetRemapDialog, StampEditorDialog
+from .drag_drop_helpers import (
+    DropHighlightTreeWidget,
+    build_drag_pixmap,
+    create_item_drag,
+    folder_is_same_or_descendant,
+    folder_name,
+    folder_parent,
+    normalize_folder_path,
+    remap_folder_path,
+)
 from .icons import IconFactory
 from .widgets.responsive_flow_layout import ResponsiveFlowLayout
+
+
+STAMP_MIME = "application/x-tmm-stamp-items"
+STAMP_FOLDER_MIME = "application/x-tmm-stamp-folder"
+
+
+class StampsListWidget(QListWidget):
+    """Stamps grid/list drag source with an accurate grabbed-item preview."""
+
+    def __init__(self, panel: "StampsLibraryPanel", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.panel = panel
+        self._pressed_item: Optional[QListWidgetItem] = None
+        self._drag_ids: List[str] = []
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed_item = self.itemAt(event.position().toPoint())
+        super().mousePressEvent(event)
+
+    def startDrag(self, supported_actions: Qt.DropAction) -> None:
+        items = list(self.selectedItems())
+        pressed = self._pressed_item
+        if pressed is not None and self.row(pressed) >= 0:
+            if not pressed.isSelected():
+                items = [pressed]
+            elif pressed not in items:
+                items.insert(0, pressed)
+        ids: List[str] = []
+        for item in items:
+            sid = item.data(Qt.ItemDataRole.UserRole)
+            if sid and sid not in ids:
+                ids.append(sid)
+        if not ids:
+            return
+        primary = None
+        if pressed is not None and self.row(pressed) >= 0 and pressed.data(Qt.ItemDataRole.UserRole) in ids:
+            primary = pressed
+        elif items:
+            primary = items[0]
+        preset = self.panel.stamp_manager.get_stamp(primary.data(Qt.ItemDataRole.UserRole)) if primary else None
+        title = preset.name if preset is not None else (primary.text().splitlines()[0].lstrip("★ ") if primary else "")
+        icon = primary.icon() if primary is not None else None
+        if icon is None or icon.isNull():
+            icon = IconFactory.get_icon("stamp", 32)
+        pixmap = build_drag_pixmap(icon, title, count=len(ids))
+        payload = json.dumps({"ids": ids}).encode("utf-8")
+        self._drag_ids = list(ids)
+        drag = create_item_drag(self, STAMP_MIME, payload, pixmap, drag_class=QDrag)
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self._drag_ids = []
+            self._pressed_item = None
+            self.panel.folder_tree.clear_drop_target()
+
+
+class StampsFolderTree(DropHighlightTreeWidget):
+    """Folder tree drop target (stamps + nested folders) with accent row highlight."""
+
+    def __init__(self, panel: "StampsLibraryPanel", parent: Optional[QWidget] = None):
+        super().__init__(parent, show_root_badge=True)
+        self.panel = panel
+        self._pressed_item: Optional[QTreeWidgetItem] = None
+        self.setHeaderHidden(True)
+        self.setIndentation(12)
+        self.setAnimated(False)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setMinimumHeight(72)
+        self.setMaximumHeight(140)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed_item = self.itemAt(event.position().toPoint())
+        super().mousePressEvent(event)
+
+    def _target_from_item(self, item: Optional[QTreeWidgetItem]) -> Optional[str]:
+        if item is None:
+            return ""
+        kind = item.data(0, Qt.ItemDataRole.UserRole)
+        if kind == "root":
+            return ""
+        if kind == "folder":
+            return normalize_folder_path(item.data(0, Qt.ItemDataRole.UserRole + 1))
+        return None  # "All folders" or unknown
+
+    def _find_item_for_target(self, target: str) -> Optional[QTreeWidgetItem]:
+        stack = [self.topLevelItem(i) for i in range(self.topLevelItemCount())]
+        while stack:
+            item = stack.pop()
+            if item is None:
+                continue
+            kind = item.data(0, Qt.ItemDataRole.UserRole)
+            if target == "" and kind == "root":
+                return item
+            if target and kind == "folder" and normalize_folder_path(item.data(0, Qt.ItemDataRole.UserRole + 1)) == target:
+                return item
+            for idx in range(item.childCount()):
+                stack.append(item.child(idx))
+        return None
+
+    def _apply_target_highlight(self, target: str) -> None:
+        item = self._find_item_for_target(target)
+        if item is not None:
+            self.set_drop_target_item(item)
+        else:
+            self.set_drop_target_root()
+
+    def _parse_drop(self, event) -> Optional[Tuple[str, Any, str]]:
+        """Return (kind, payload, target_path) or None if invalid."""
+        mime = event.mimeData()
+        has_stamps = mime.hasFormat(STAMP_MIME)
+        has_folder = mime.hasFormat(STAMP_FOLDER_MIME)
+        if not has_stamps and not has_folder:
+            return None
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        target = self._target_from_item(self.itemAt(pos))
+        if target is None:
+            return None
+        try:
+            if has_stamps:
+                raw = bytes(mime.data(STAMP_MIME)).decode("utf-8")
+                data = json.loads(raw)
+                ids = [str(sid) for sid in data.get("ids", []) if sid]
+                if not ids or not any(self.panel.stamp_manager.get_stamp(sid) for sid in ids):
+                    return None
+                return ("stamps", ids, target)
+            raw = bytes(mime.data(STAMP_FOLDER_MIME)).decode("utf-8")
+            data = json.loads(raw)
+            old_path = normalize_folder_path(data.get("folder"))
+            if not old_path:
+                return None
+            if folder_is_same_or_descendant(target, old_path):
+                return None
+            if target and target not in set(self.panel.stamp_manager.list_folders()):
+                return None
+            return ("folder", old_path, target)
+        except Exception:
+            return None
+
+    def dragEnterEvent(self, event) -> None:
+        parsed = self._parse_drop(event)
+        if parsed is None:
+            self.clear_drop_target()
+            if event.mimeData().hasFormat(STAMP_MIME) or event.mimeData().hasFormat(STAMP_FOLDER_MIME):
+                event.ignore()
+            else:
+                super().dragEnterEvent(event)
+            return
+        self._apply_target_highlight(parsed[2])
+        event.acceptProposedAction()
+
+    def dragMoveEvent(self, event) -> None:
+        parsed = self._parse_drop(event)
+        if parsed is None:
+            self.clear_drop_target()
+            if event.mimeData().hasFormat(STAMP_MIME) or event.mimeData().hasFormat(STAMP_FOLDER_MIME):
+                event.ignore()
+            else:
+                super().dragMoveEvent(event)
+            return
+        self._apply_target_highlight(parsed[2])
+        event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        parsed = self._parse_drop(event)
+        self.clear_drop_target()
+        if parsed is None:
+            event.ignore()
+            return
+        kind, payload, target = parsed
+        if kind == "stamps":
+            ok = self.panel._move_stamps_to_folder(payload, target)
+        else:
+            ok = self.panel._move_stamp_folder(payload, target)
+        if ok:
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def startDrag(self, supported_actions: Qt.DropAction) -> None:
+        item = self._pressed_item
+        if item is None or item.data(0, Qt.ItemDataRole.UserRole) != "folder":
+            return
+        path = normalize_folder_path(item.data(0, Qt.ItemDataRole.UserRole + 1))
+        if not path:
+            return
+        payload = json.dumps({"folder": path}).encode("utf-8")
+        pixmap = build_drag_pixmap(item.icon(0), folder_name(path), count=1)
+        drag = create_item_drag(self, STAMP_FOLDER_MIME, payload, pixmap, drag_class=QDrag)
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self._pressed_item = None
+            self.clear_drop_target()
 
 
 class StampsLibraryPanel(QWidget):
@@ -62,6 +279,8 @@ class StampsLibraryPanel(QWidget):
 
         self._view_mode: str = "grid"  # "grid", "list", "compact"
         self._thumb_size: int = 56
+        self._folder_filter: Optional[str] = None  # None=all, ""=root, path=folder
+        self._expanded_folders: set = set()
 
         self._init_ui()
         self.stamp_manager.stamps_changed.connect(self.refresh)
@@ -143,18 +362,14 @@ class StampsLibraryPanel(QWidget):
         controls.addWidget(self.cmb_sort)
         root.addLayout(controls)
 
-        # Row 4: Folder selector + thumbnail size slider
+        # Row 4: Folder tree + thumbnail size slider
         folder_row = QHBoxLayout()
         folder_row.setSpacing(4)
-        self.cmb_folder = QComboBox(self)
-        self.cmb_folder.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.cmb_folder.setMinimumWidth(0)
-        self.cmb_folder.setMinimumContentsLength(4)
-        self.cmb_folder.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
-        self.cmb_folder.currentIndexChanged.connect(self.refresh)
-        folder_row.addWidget(self.cmb_folder, 1)
+        self.folder_tree = StampsFolderTree(self, self)
+        self.folder_tree.itemClicked.connect(self._on_folder_tree_clicked)
+        self.folder_tree.itemExpanded.connect(self._on_folder_tree_expanded)
+        self.folder_tree.itemCollapsed.connect(self._on_folder_tree_collapsed)
+        folder_row.addWidget(self.folder_tree, 1)
 
         self.slider_thumb = QSlider(Qt.Orientation.Horizontal, self)
         self.slider_thumb.setRange(36, 96)
@@ -162,11 +377,11 @@ class StampsLibraryPanel(QWidget):
         self.slider_thumb.setFixedWidth(68)
         self.slider_thumb.setToolTip(tr("stamp.thumb_size.tooltip"))
         self.slider_thumb.valueChanged.connect(self._on_thumb_size_changed)
-        folder_row.addWidget(self.slider_thumb)
+        folder_row.addWidget(self.slider_thumb, 0, Qt.AlignmentFlag.AlignTop)
         root.addLayout(folder_row)
 
         # Main stamps list/grid view
-        self.list_stamps = QListWidget(self)
+        self.list_stamps = StampsListWidget(self, self)
         self.list_stamps.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list_stamps.setResizeMode(QListView.ResizeMode.Adjust)
         self.list_stamps.setWordWrap(True)
@@ -230,18 +445,97 @@ class StampsLibraryPanel(QWidget):
             self.cmb_sort.setCurrentIndex(idx)
         self.cmb_sort.blockSignals(False)
 
-    def _refresh_folder_combo(self) -> None:
-        current = self.cmb_folder.currentData() if self.cmb_folder.count() else None
-        self.cmb_folder.blockSignals(True)
-        self.cmb_folder.clear()
-        self.cmb_folder.addItem(tr("stamp.folder.all"), None)
-        self.cmb_folder.addItem(tr("stamp.folder.root"), "")
-        for folder in self.stamp_manager.list_folders():
-            self.cmb_folder.addItem(folder, folder)
-        idx = self.cmb_folder.findData(current)
-        if idx >= 0:
-            self.cmb_folder.setCurrentIndex(idx)
-        self.cmb_folder.blockSignals(False)
+    def _find_folder_tree_item(self, path: str, kind: Optional[str] = None) -> Optional[QTreeWidgetItem]:
+        clean_path = normalize_folder_path(path)
+        stack = [self.folder_tree.topLevelItem(i) for i in range(self.folder_tree.topLevelItemCount())]
+        while stack:
+            item = stack.pop()
+            if item is None:
+                continue
+            item_kind = item.data(0, Qt.ItemDataRole.UserRole)
+            item_path = normalize_folder_path(item.data(0, Qt.ItemDataRole.UserRole + 1))
+            if kind is not None:
+                if item_kind == kind and (kind != "folder" or item_path == clean_path):
+                    return item
+            elif item_kind == "folder" and item_path == clean_path:
+                return item
+            for idx in range(item.childCount()):
+                stack.append(item.child(idx))
+        return None
+
+    def _refresh_folder_tree(self) -> None:
+        selected_filter = self._folder_filter
+        self.folder_tree.blockSignals(True)
+        self.folder_tree.clear_drop_target()
+        self.folder_tree.clear()
+        folder_icon = IconFactory.get_icon("folder", 14)
+
+        all_item = QTreeWidgetItem(self.folder_tree, [tr("stamp.folder.all")])
+        all_item.setIcon(0, IconFactory.get_icon("folder-open", 14))
+        all_item.setData(0, Qt.ItemDataRole.UserRole, "all")
+
+        root_item = QTreeWidgetItem(self.folder_tree, [tr("stamp.folder.root")])
+        root_item.setIcon(0, folder_icon)
+        root_item.setData(0, Qt.ItemDataRole.UserRole, "root")
+        root_item.setData(0, Qt.ItemDataRole.UserRole + 1, "")
+
+        nodes = {}
+        for path in self.stamp_manager.list_folders():
+            clean = normalize_folder_path(path)
+            if not clean:
+                continue
+            parent_path = folder_parent(clean)
+            parent_item = nodes.get(parent_path)
+            name = folder_name(clean)
+            if parent_item is not None:
+                item = QTreeWidgetItem(parent_item, [name])
+            else:
+                item = QTreeWidgetItem(self.folder_tree, [name])
+            item.setIcon(0, folder_icon)
+            item.setData(0, Qt.ItemDataRole.UserRole, "folder")
+            item.setData(0, Qt.ItemDataRole.UserRole + 1, clean)
+            item.setToolTip(0, clean)
+            item.setExpanded(clean in self._expanded_folders)
+            nodes[clean] = item
+
+        if selected_filter is None:
+            target_item = all_item
+        elif selected_filter == "":
+            target_item = root_item
+        else:
+            target_item = nodes.get(normalize_folder_path(selected_filter))
+            if target_item is None:
+                self._folder_filter = None
+                target_item = all_item
+        self.folder_tree.setCurrentItem(target_item)
+        self.folder_tree.blockSignals(False)
+
+    def _on_folder_tree_clicked(self, item: QTreeWidgetItem, _column: int = 0) -> None:
+        if item is None:
+            return
+        kind = item.data(0, Qt.ItemDataRole.UserRole)
+        if kind == "all":
+            new_filter: Optional[str] = None
+        elif kind == "root":
+            new_filter = ""
+        elif kind == "folder":
+            new_filter = normalize_folder_path(item.data(0, Qt.ItemDataRole.UserRole + 1))
+        else:
+            return
+        if new_filter != self._folder_filter:
+            self._folder_filter = new_filter
+            self.refresh()
+
+    def _on_folder_tree_expanded(self, item: QTreeWidgetItem) -> None:
+        if item is not None and item.data(0, Qt.ItemDataRole.UserRole) == "folder":
+            path = normalize_folder_path(item.data(0, Qt.ItemDataRole.UserRole + 1))
+            if path:
+                self._expanded_folders.add(path)
+
+    def _on_folder_tree_collapsed(self, item: QTreeWidgetItem) -> None:
+        if item is not None and item.data(0, Qt.ItemDataRole.UserRole) == "folder":
+            path = normalize_folder_path(item.data(0, Qt.ItemDataRole.UserRole + 1))
+            self._expanded_folders.discard(path)
 
     def _apply_language(self, _lang: str) -> None:
         self.edit_search.setPlaceholderText(tr("stamp.search.placeholder"))
@@ -322,10 +616,11 @@ class StampsLibraryPanel(QWidget):
         return "\n".join(lines)
 
     def refresh(self) -> None:
-        self._refresh_folder_combo()
+        selected_ids = set(self.selected_stamp_ids())
+        self._refresh_folder_tree()
         filt = self.cmb_filter.currentData() or "all"
         sort_by = self.cmb_sort.currentData() or "name"
-        folder = self.cmb_folder.currentData()
+        folder = self._folder_filter
 
         scope = filt if filt in ("global", "project") else "all"
         stamps = self.stamp_manager.query_stamps(
@@ -357,7 +652,7 @@ class StampsLibraryPanel(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, preset.id)
             item.setToolTip(self._build_tooltip(preset))
             self.list_stamps.addItem(item)
-            if preset.id == self.stamp_manager.active_stamp_id:
+            if preset.id == self.stamp_manager.active_stamp_id or preset.id in selected_ids:
                 item.setSelected(True)
         self.list_stamps.blockSignals(False)
 
@@ -469,13 +764,53 @@ class StampsLibraryPanel(QWidget):
             self.stamp_manager.create_folder(name.strip())
 
     def _move_selected_to_folder(self, ids: List[str]) -> None:
-        folders = [""] + self.stamp_manager.list_folders()
+        folders = ["", *self.stamp_manager.list_folders()]
+        current = ids[0] if ids else None
+        preset = self.stamp_manager.get_stamp(current)
+        curr_index = folders.index(preset.folder) if preset and preset.folder in folders else 0
         folder, ok = QInputDialog.getItem(
-            self, tr("stamp.action.move_to_folder"), tr("stamp.field.folder"), folders, 0, True
+            self, tr("stamp.action.move_to_folder"), tr("stamp.field.folder"), folders, curr_index, True
         )
         if ok:
-            for sid in ids:
-                self.stamp_manager.move_stamp_to_folder(sid, folder.strip())
+            self._move_stamps_to_folder(ids, folder.strip())
+
+    def _move_stamps_to_folder(self, ids: List[str], target: str) -> bool:
+        target = normalize_folder_path(target)
+        try:
+            ok = self.stamp_manager.move_stamps_to_folder(ids, target)
+        except Exception:
+            ok = False
+        if not ok:
+            QMessageBox.warning(
+                self, tr("palette.move_error_title"), tr("drag.move_failed")
+            )
+        return ok
+
+    def _move_stamp_folder(self, old_path: str, target: str) -> bool:
+        old_clean = normalize_folder_path(old_path)
+        target_clean = normalize_folder_path(target)
+        if folder_is_same_or_descendant(target_clean, old_clean):
+            QMessageBox.warning(
+                self, tr("palette.move_error_title"), tr("drag.folder_move_failed")
+            )
+            return False
+        try:
+            new_path = self.stamp_manager.move_folder(old_clean, target_clean)
+        except Exception:
+            new_path = None
+        if new_path is None:
+            QMessageBox.warning(
+                self, tr("palette.move_error_title"), tr("drag.folder_move_failed")
+            )
+            return False
+        mapping = {old_clean: new_path}
+        self._expanded_folders = {
+            remap_folder_path(path, mapping) for path in self._expanded_folders
+        }
+        if self._folder_filter and folder_is_same_or_descendant(self._folder_filter, old_clean):
+            self._folder_filter = remap_folder_path(self._folder_filter, mapping)
+        self.refresh()
+        return True
 
     def _remap_tilesets(self, stamp_id: str, missing_ids: List[str]) -> None:
         preset = self.stamp_manager.get_stamp(stamp_id)

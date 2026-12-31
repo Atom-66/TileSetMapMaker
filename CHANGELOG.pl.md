@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.14.0] - 2026-12-31
+
+### Dodano — Ujednolicone, zależne od motywu przeciąganie i upuszczanie do folderów w panelach Tilesets, Stamps i Paths
+- **Trafne podświetlanie celu upuszczenia (`drag_drop_helpers.py`, `tileset_palette_widget.py`, `stamps_panel.py`, `paths_panel.py`):** Przeciąganie nad drzewem folderów podświetla teraz właściwy wiersz docelowy aktualnym kolorem akcentu z centralnego systemu motywów (również przy własnym kolorze akcentu), bez hardkodowanych kolorów. Upuszczenie na puste pole drzewa wyraźnie oznacza poziom główny; najechanie na element podrzędny podświetla jego folder nadrzędny; upuszczenie do folderu podświetla cały wiersz, a wspólny helper obsługuje też odrębną linię wstawienia pomiędzy elementami. Podświetlenie znika po `dragLeaveEvent`, Escape / dezaktywacji aplikacji oraz `dropEvent`.
+- **Podgląd przeciągania z faktycznie złapanym elementem i licznikiem:** Panele Tilesets, Stamps i Paths renderują teraz stylizowany motywem podgląd przeciągania z miniaturą/ikoną złapanego elementu, jego nazwą oraz plakietką `N items` przy zaznaczeniu wielu elementów. Podgląd i przenoszone dane budowane są z elementu faktycznie klikniętego na początku przeciągania, a nie z nieaktualnego lub wcześniej zaznaczonego elementu.
+- **Pełne przeciąganie do folderów w Stamps i Paths:** Dodano zagnieżdżone drzewa folderów i cele upuszczania w panelu Stamps (zastępując płaską listę rozwijaną folderów) oraz ujednolicono drzewa folderów w Paths o zagnieżdżone ścieżki, zmianę nazwy/przenoszenie folderów, upuszczanie na poziom główny i zaznaczanie wielu elementów. Wszystkie trzy panele obsługują teraz przenoszenie elementów i folderów do folderów, odrzucając upuszczenie folderu do samego siebie lub własnego podfolderu oraz konflikty nazw.
+- **Trwałość i porządek rozwijania:** Zmiany folderów stempli zapisują się w pamięci globalnej lub w stemplach projektu/.tmmap (oznaczając projekt jako zmieniony); zmiany folderów ścieżek zapisują się w `.tmmap`/regułach autotile oraz w ustawieniach aplikacji, a przenoszenie folderów ścieżek aktualizuje własne foldery i przemapowany stan rozwinięcia. Przenoszenie folderów przemapowuje istniejący stan rozwiniętych folderów zamiast rozwijać wcześniej zwinięte foldery.
+- **Testy regresyjne:** Dodano `tests/test_drag_drop_folder_unification.py` sprawdzający dane/nazwę/licznik podglądu, podświetlanie folderu i poziomu głównego kolorem akcentu, czyszczenie po Escape/opuszczeniu/upuszczeniu, zabezpieczenia zagnieżdżonych folderów, upuszczanie na poziom główny, zachowanie zwiniętych folderów oraz trwałość w `.tmmap`/stanie aplikacji we wszystkich trzech panelach.
+
 ## [9.13.2] - 2026-12-31
 
 ### Naprawiono — Niespójne działanie trybu `2×3 RPG Maker VX layout from sheet` dla bloków z grubą ramką

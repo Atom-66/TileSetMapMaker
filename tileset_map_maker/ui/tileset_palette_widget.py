@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Atom-66
 import os
 import math
+import json
 import logging
 import threading
 from typing import Optional, Tuple, List, Set, Dict, Any
@@ -69,6 +70,13 @@ from ..core.tileset_exporter import (
     export_tileset_to_zip,
 )
 from .styles import get_canvas_theme_colors
+from .drag_drop_helpers import (
+    DropHighlightTreeWidget,
+    build_drag_pixmap,
+    create_item_drag,
+    folder_is_same_or_descendant,
+    normalize_folder_path,
+)
 from .tileset_slicer_dialog import TilesetSlicerDialog
 from .dialogs.tileset_import_dialog import TilesetImportDialog
 from .widgets.switch_toggle import SwitchToggle
@@ -1005,20 +1013,21 @@ class TilesetTreeItem(QTreeWidgetItem):
         return super().icon(column)
 
 
-class TilesetTreeWidget(QTreeWidget):
+class TilesetTreeWidget(DropHighlightTreeWidget):
     """
     Hierarchical tree widget for managing imported tilesets inside custom user folders.
-    Supports drag and drop reordering, external file/folder drop, renaming, and selection.
+    Supports theme-aware drag & drop into folders, external file/folder drop, renaming, and selection.
     """
+    LIBRARY_MIME = "application/x-tmm-library-items"
+
     def __init__(self, palette_widget: "TilesetPaletteWidget", parent: Optional[QWidget] = None):
-        super().__init__(parent)
+        super().__init__(parent, show_root_badge=True)
         self.palette = palette_widget
         self.setHeaderHidden(True)
         self.setIndentation(16)
         self.setAnimated(False)
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
-        self.setDropIndicatorShown(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -1028,29 +1037,7 @@ class TilesetTreeWidget(QTreeWidget):
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self._drag_items: List[Tuple[str, str]] = []
-        self.setStyleSheet("""
-            QTreeWidget {
-                background-color: #18181b;
-                border: 1px solid #27272a;
-                border-radius: 4px;
-                color: #e4e4e7;
-                font-size: 11px;
-                padding: 2px;
-            }
-            QTreeWidget::item {
-                padding: 4px 4px;
-                border-radius: 3px;
-                margin: 1px 0px;
-            }
-            QTreeWidget::item:selected {
-                background-color: #2563eb;
-                color: #ffffff;
-                font-weight: 600;
-            }
-            QTreeWidget::item:hover:!selected {
-                background-color: #272730;
-            }
-        """)
+        self._pressed_key: Optional[Tuple[str, str]] = None
 
     def count(self) -> int:
         return len(self._get_all_tileset_items())
@@ -1090,13 +1077,136 @@ class TilesetTreeWidget(QTreeWidget):
             collect(self.topLevelItem(index))
         return selected
 
+    @staticmethod
+    def _item_key(item: Optional[QTreeWidgetItem]) -> Optional[Tuple[str, str]]:
+        if item is None:
+            return None
+        kind = item.data(0, Qt.ItemDataRole.UserRole)
+        value = item.data(0, Qt.ItemDataRole.UserRole + 1)
+        if kind in ("folder", "tileset") and isinstance(value, str):
+            return (kind, value)
+        return None
+
+    def _find_item_by_key(self, key: Tuple[str, str]) -> Optional[QTreeWidgetItem]:
+        def walk(item: QTreeWidgetItem) -> Optional[QTreeWidgetItem]:
+            if self._item_key(item) == key:
+                return item
+            for idx in range(item.childCount()):
+                found = walk(item.child(idx))
+                if found is not None:
+                    return found
+            return None
+
+        for idx in range(self.topLevelItemCount()):
+            found = walk(self.topLevelItem(idx))
+            if found is not None:
+                return found
+        return None
+
+    def _key_is_valid(self, key: Tuple[str, str]) -> bool:
+        kind, value = key
+        if kind == "folder":
+            return self.palette.asset_manager.category_tree.get_node(value) is not None
+        if kind == "tileset":
+            return self.palette.asset_manager.get_asset(value) is not None
+        return False
+
+    def _collect_drag_items(self) -> List[Tuple[str, str]]:
+        keys: List[Tuple[str, str]] = []
+        for item in self.selected_library_items():
+            key = self._item_key(item)
+            if key is not None and key not in keys:
+                keys.append(key)
+        anchor = self._pressed_key
+        if anchor is not None and anchor not in keys:
+            if self._key_is_valid(anchor):
+                keys = [anchor]
+            else:
+                anchor = None
+        if anchor is None and keys:
+            anchor = keys[0]
+        for key in self.palette._hidden_selection:
+            if key not in keys and self._key_is_valid(key):
+                keys.append(key)
+        return [key for key in keys if self._key_is_valid(key)]
+
+    def _drag_preview_source(self, items: List[Tuple[str, str]]) -> Tuple[Optional[QIcon], str]:
+        key = self._pressed_key if self._pressed_key in items else (items[0] if items else None)
+        item = self._find_item_by_key(key) if key else None
+        icon = item.icon(0) if item is not None else None
+        title = ""
+        if key is not None:
+            kind, value = key
+            if kind == "tileset":
+                asset = self.palette.asset_manager.get_asset(value)
+                title = asset.name if asset is not None else (item.text(0) if item is not None else value)
+                if icon is None or icon.isNull():
+                    thumb = self.palette.asset_manager.get_thumbnail(value, 32)
+                    icon = QIcon(thumb) if thumb is not None and not thumb.isNull() else IconFactory.get_icon("map", 32)
+            else:
+                node = self.palette.asset_manager.category_tree.get_node(value)
+                title = node.name if node is not None and node.name else value.rsplit("/", 1)[-1]
+                if icon is None or icon.isNull():
+                    icon = IconFactory.get_icon("folder", 32)
+        if icon is None or icon.isNull():
+            icon = IconFactory.get_icon("map", 32)
+        return icon, title
+
+    def _drop_target_context(self, event) -> Tuple[str, bool, List[Tuple[str, str]]]:
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        target_item = self.itemAt(pos)
+        target_category = normalize_folder_path(
+            self.palette._get_category_path_for_item(target_item)
+        )
+        items: List[Tuple[str, str]] = []
+        if event.mimeData().hasUrls():
+            valid = target_category == "" or self.palette.asset_manager.category_tree.get_node(target_category) is not None
+            return target_category, valid, items
+        raw = bytes(event.mimeData().data(self.LIBRARY_MIME)) if event.mimeData().hasFormat(self.LIBRARY_MIME) else b""
+        if raw and raw != b"1":
+            try:
+                decoded = json.loads(raw.decode("utf-8"))
+                items = [(str(kind), str(value)) for kind, value in decoded]
+            except Exception:
+                items = []
+        if not items:
+            items = list(self._drag_items)
+        valid = bool(items) and all(self._key_is_valid(key) for key in items)
+        if valid:
+            node = self.palette.asset_manager.category_tree.get_node(target_category)
+            valid = target_category == "" or (node is not None and node.path == target_category)
+        if valid:
+            for kind, value in items:
+                if kind == "folder" and folder_is_same_or_descendant(target_category, value):
+                    valid = False
+                    break
+        return target_category, valid, items
+
+    def _apply_drop_highlight(self, target_category: str) -> None:
+        if target_category == "":
+            self.set_drop_target_root()
+            return
+        folder_item = self.palette._find_folder_item(target_category)
+        if folder_item is not None:
+            self.set_drop_target_item(folder_item)
+        else:
+            self.set_drop_target_root()
+
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if event.mimeData().hasUrls() or event.source() == self:
-            event.acceptProposedAction()
+        if event.mimeData().hasUrls() or event.mimeData().hasFormat(self.LIBRARY_MIME):
+            target, valid, _items = self._drop_target_context(event)
+            if valid:
+                self._apply_drop_highlight(target)
+                event.acceptProposedAction()
+            else:
+                self.clear_drop_target()
+                event.ignore()
         else:
             super().dragEnterEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed_key = self._item_key(self.itemAt(event.position().toPoint()))
         if (event.button() == Qt.MouseButton.LeftButton
                 and not self.itemAt(event.position().toPoint())
                 and not self._drag_items):
@@ -1104,42 +1214,44 @@ class TilesetTreeWidget(QTreeWidget):
         super().mousePressEvent(event)
 
     def dragMoveEvent(self, event) -> None:
-        if event.mimeData().hasUrls() or event.source() == self:
-            event.acceptProposedAction()
+        if event.mimeData().hasUrls() or event.mimeData().hasFormat(self.LIBRARY_MIME):
+            target, valid, _items = self._drop_target_context(event)
+            if valid:
+                self._apply_drop_highlight(target)
+                event.acceptProposedAction()
+            else:
+                self.clear_drop_target()
+                event.ignore()
         else:
             super().dragMoveEvent(event)
 
     def startDrag(self, supported_actions: Qt.DropAction) -> None:
-        self._drag_items = [
-            (item.data(0, Qt.ItemDataRole.UserRole),
-             item.data(0, Qt.ItemDataRole.UserRole + 1))
-            for item in self.selected_library_items()
-        ]
-        self._drag_items.extend(
-            key for key in self.palette._hidden_selection if key not in self._drag_items
-        )
+        self._drag_items = self._collect_drag_items()
         if not self._drag_items:
+            self._drag_items = []
             return
-        drag = QDrag(self)
-        mime = QMimeData()
-        mime.setData("application/x-tmm-library-items", b"1")
-        drag.setMimeData(mime)
-        pixmap = QPixmap(100, 30)
-        pixmap.fill(QColor("#3f8f35"))
-        painter = QPainter(pixmap)
-        painter.setPen(QColor("white"))
-        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, str(len(self._drag_items)))
-        painter.end()
-        drag.setPixmap(pixmap)
+        icon, title = self._drag_preview_source(self._drag_items)
+        pixmap = build_drag_pixmap(icon, title, count=len(self._drag_items))
+        payload = json.dumps(
+            [[kind, value] for kind, value in self._drag_items]
+        ).encode("utf-8")
+        drag = create_item_drag(
+            self, self.LIBRARY_MIME, payload, pixmap, drag_class=QDrag
+        )
         try:
             drag.exec(Qt.DropAction.MoveAction)
         finally:
             self._drag_items = []
+            self._pressed_key = None
+            self.clear_drop_target()
 
     def dropEvent(self, event: QDropEvent) -> None:
+        self.clear_drop_target()
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
         target_item = self.itemAt(pos)
-        target_category = self.palette._get_category_path_for_item(target_item)
+        target_category = normalize_folder_path(
+            self.palette._get_category_path_for_item(target_item)
+        )
 
         # External file/folder drop from OS file manager
         if event.mimeData().hasUrls():
@@ -1179,8 +1291,9 @@ class TilesetTreeWidget(QTreeWidget):
             event.acceptProposedAction()
             return
 
-        if event.source() == self and self._drag_items:
-            if self.palette._move_library_items(self._drag_items, target_category):
+        if event.source() == self or event.mimeData().hasFormat(self.LIBRARY_MIME):
+            _target, valid, items = self._drop_target_context(event)
+            if valid and items and self.palette._move_library_items(items, target_category):
                 event.setDropAction(Qt.DropAction.MoveAction)
                 event.accept()
             else:
@@ -2074,6 +2187,7 @@ class TilesetPaletteWidget(QWidget):
         self.lbl_list_title.setText(tr(title_key, count=len(all_tilesets)))
 
         self.tree.blockSignals(True)
+        self.tree.clear_drop_target()
         self.tree.clear()
 
         # Track which assets have been placed in tree
