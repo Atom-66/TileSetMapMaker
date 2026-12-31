@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.15.2] - 2026-12-31
+
+### Fixed — Readable checked/toggle icons in View and other menus
+- **Root cause (`icons.py`, `theme_manager.py`):** Checkable menu actions are painted by Qt with `QIcon::State::On` on the plain menu background, but `IconFactory` used the `icon_active` palette for that state. `icon_active` is designed for accent-filled controls (checked tool buttons, highlighted menu rows), so it can be dark on dark surfaces: `high_contrast` uses `#000000` on a `#0b0b0b` menu and a light custom accent (e.g. `#9be36a` on Modern Dark) flips `icon_active` to black, making **Grid** (`Ctrl+G`) and **Animation preview** blend into the dark menu; **Studio Light** rendered checked icons white-on-white for the same reason.
+- **Central menu-safe icon variant (`icons.py`):** Added `IconFactory.get_menu_icon()` / `IconFactory.menu_icon_from()` (and `get_icon(..., for_menu=True)`) which keep `State::On` icons in the theme's normal/disabled icon color for the menu surface while still using `icon_active` for highlighted (`Active`/`Selected`) menu rows. `View` now uses the menu-safe variant for **Grid** (toolbar button keeps the accent-safe icon via a synced `act_grid_menu` mirror), **Animation preview**, **HUD**, **Performance HUD**, and the toolbar-edit action; **Dockable Panels** / **Toolbar** visibility menus and the contextual toolbar overflow menu use it for their checkable entries as well.
+- **Live accent icon refresh (`styles.py`):** Accent-only theme updates now refresh widget/action icons when the icon palette signature changes, so contrast-derived colors (`icon_active`, `icon_active_secondary`) update immediately on live theme/accent changes instead of staying stale.
+- **Cleaner label (`localization.py`):** Normalized the View menu entry to `Customize Toolbars (Drag Drop)...` / `Personalizuj paski narzędzi (Drag Drop)...` (and `toolbar.edit_mode_start`) plus legacy text maps, removing the `Drag _Drop` mnemonic artifact.
+- **Tests (`tests/test_menu_toggle_icon_contrast.py`):** Verifies checked menu icons meet contrast against the menu surface across all four built-in themes and custom accents, highlighted rows meet contrast on the accent, the toolbar Grid button keeps accent contrast, Grid menu/toolbar states stay in sync, and the menu label contains no mnemonic underscore.
+
 ## [9.15.1] - 2026-12-31
 
 ### Fixed — Folders remain visible and usable in Grid View across Tileset Library, Paths and Stamps

@@ -337,7 +337,7 @@ class TestLocalization(unittest.TestCase):
             self.assertTrue(
                 {"&Układ", "&Panele dokowalne", "Minimapa", "Pasek zakładek map",
                  "Przestrzeń robocza",
-                 "Personalizuj paski narzędzi (Drag/Drop)...",
+                 "Personalizuj paski narzędzi (Drag Drop)...",
                  "Dostosuj paski narzędzi (Dialog)..."} <= set(view_items)
             )
             ws_items = [action.text() for action in window.menu_workspace.actions()]
@@ -431,7 +431,7 @@ class TestLocalization(unittest.TestCase):
             self.assertTrue(
                 {"&Layout", "&Dockable Panels", "Minimap", "Map Tabs",
                  "Workspace",
-                 "Customize Toolbars (Drag/Drop)...",
+                 "Customize Toolbars (Drag Drop)...",
                  "Customize Toolbars (Dialog)..."} <= en_view_items
             )
             en_ws_items = {action.text() for action in window.menu_workspace.actions()}

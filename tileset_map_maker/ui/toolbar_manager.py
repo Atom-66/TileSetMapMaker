@@ -3803,7 +3803,7 @@ class ToolbarManager(QObject):
             item_def = self.items.get(i_id)
             if not item_def:
                 continue
-            act_toggle = menu_vis.addAction(IconFactory.get_icon(item_def.icon_name, 16), item_def.label)
+            act_toggle = menu_vis.addAction(IconFactory.get_menu_icon(item_def.icon_name, 16), item_def.label)
             act_toggle.setCheckable(True)
             act_toggle.setChecked(item_def.visible)
             act_toggle.toggled.connect(lambda chk, cid=i_id: self.set_item_visible(cid, chk))
@@ -3828,7 +3828,7 @@ class ToolbarManager(QObject):
         menu_main_cats.setStyleSheet(menu.styleSheet())
         for cat in self.get_ordered_categories():
             act = menu_main_cats.addAction(
-                IconFactory.get_icon(cat.icon_name, 16), _category_title(cat)
+                IconFactory.get_menu_icon(cat.icon_name, 16), _category_title(cat)
             )
             act.setCheckable(True)
             act.setChecked(cat.visible)

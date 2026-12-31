@@ -283,9 +283,26 @@ class ContextToolBar(QWidget):
             if isinstance(w, QToolButton):
                 default_act = w.defaultAction()
                 if default_act is not None:
-                    self._overflow_menu.addAction(default_act)
+                    if default_act.isCheckable():
+                        proxy = QAction(
+                            IconFactory.menu_icon_from(default_act.icon()),
+                            default_act.text(),
+                            self._overflow_menu,
+                        )
+                        proxy.setCheckable(True)
+                        proxy.setChecked(default_act.isChecked())
+                        proxy.setEnabled(default_act.isEnabled())
+                        proxy.triggered.connect(lambda _ch=False, act=default_act: act.trigger())
+                        default_act.toggled.connect(proxy.setChecked)
+                        self._overflow_menu.addAction(proxy)
+                    else:
+                        self._overflow_menu.addAction(default_act)
                 else:
-                    proxy = QAction(w.icon(), w.text() or w.toolTip(), self._overflow_menu)
+                    proxy = QAction(
+                        IconFactory.menu_icon_from(w.icon()) if w.isCheckable() else w.icon(),
+                        w.text() or w.toolTip(),
+                        self._overflow_menu,
+                    )
                     proxy.setCheckable(w.isCheckable())
                     if w.isCheckable():
                         proxy.setChecked(w.isChecked())

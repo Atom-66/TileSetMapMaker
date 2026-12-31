@@ -32,7 +32,7 @@ class IconFactory:
 
     _cache: Dict[str, QIcon] = {}
     _cache_max: int = 512
-    _icon_sources: Dict[int, Tuple[str, int, bool]] = {}
+    _icon_sources: Dict[int, Tuple[str, int, bool, bool]] = {}
     _svg_cache: Dict[str, str] = {}
     _pixmap_cache: Dict[str, QPixmap] = {}
     _pixmap_cache_max: int = 1024
@@ -260,14 +260,28 @@ class IconFactory:
         return cls._icons_dir
 
     @classmethod
-    def get_icon(cls, name: str, size: int = 24, filled: bool = False) -> QIcon:
+    def get_icon(
+        cls,
+        name: str,
+        size: int = 24,
+        filled: bool = False,
+        for_menu: bool = False,
+    ) -> QIcon:
+        """
+        Return a theme-colored QIcon.
+
+        `for_menu=True` builds a menu-safe variant where checked
+        (QIcon.State.On) pixmaps stay readable on the plain menu surface instead
+        of using the on-accent `icon_active` palette reserved for accent-filled
+        controls.
+        """
         from .styles import get_icon_palette
         from PyQt6.QtWidgets import QApplication
 
         app = QApplication.instance()
         theme_index = int(app.property("theme_index") or 0) if app else 0
         icon_sig = getattr(app, "_tmm_applied_icon_sig", None) if app else None
-        cache_key = f"{name}_{size}_{filled}_{theme_index}_{icon_sig}"
+        cache_key = f"{name}_{size}_{filled}_{theme_index}_{icon_sig}_{int(bool(for_menu))}"
         if cache_key in cls._cache:
             return cls._cache[cache_key]
 
@@ -283,7 +297,13 @@ class IconFactory:
                 (QIcon.Mode.Selected, QIcon.State.On),
                 (QIcon.Mode.Disabled, QIcon.State.Off),
             ):
-                foreground, secondary = get_icon_palette(theme_index, mode, state)
+                # Menus paint checked items with State.On on the regular menu
+                # background; keep the matching Off color for that state so
+                # checked icons stay legible in light and dark themes alike.
+                palette_state = (
+                    QIcon.State.Off if (for_menu and state == QIcon.State.On) else state
+                )
+                foreground, secondary = get_icon_palette(theme_index, mode, palette_state)
                 pm_key = f"{name}_{icon_size}_{foreground}_{secondary}_{filled}"
                 pixmap = cls._pixmap_cache.get(pm_key)
                 if pixmap is None:
@@ -298,8 +318,24 @@ class IconFactory:
         if len(cls._cache) >= cls._cache_max:
             cls._cache.pop(next(iter(cls._cache)))
         cls._cache[cache_key] = icon
-        cls._icon_sources[icon.cacheKey()] = (name, size, filled)
+        cls._icon_sources[icon.cacheKey()] = (name, size, filled, bool(for_menu))
         return icon
+
+    @classmethod
+    def get_menu_icon(cls, name: str, size: int = 16, filled: bool = False) -> QIcon:
+        """Return a menu-safe icon variant for checkable menu actions."""
+        return cls.get_icon(name, size=size, filled=filled, for_menu=True)
+
+    @classmethod
+    def menu_icon_from(cls, icon: QIcon) -> QIcon:
+        """Return a menu-safe variant of an icon previously created by this factory."""
+        if icon is None or icon.isNull():
+            return icon
+        source = cls._icon_sources.get(icon.cacheKey())
+        if not source:
+            return icon
+        name, size, filled = source[:3]
+        return cls.get_menu_icon(name, size=size, filled=filled)
 
     @classmethod
     def refresh_widget_icons(cls, root, theme_index: int) -> None:

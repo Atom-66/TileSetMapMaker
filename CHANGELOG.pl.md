@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.15.2] - 2026-12-31
+
+### Naprawiono — Czytelne ikony zaznaczonych/przełączalnych pozycji w menu Widok i pozostałych menu
+- **Przyczyna (`icons.py`, `theme_manager.py`):** Qt rysuje zaznaczone pozycje menu za pomocą `QIcon::State::On` na zwykłym tle menu, a `IconFactory` używał dla tego stanu palety `icon_active`. `icon_active` jest przeznaczone dla kontrolek wypełnionych akcentem (zaznaczone przyciski paska narzędzi, podświetlone wiersze menu), więc może być ciemne na ciemnym tle: motyw `high_contrast` używa `#000000` na tle menu `#0b0b0b`, a jasny własny akcent (np. `#9be36a` w Modern Dark) przełącza `icon_active` na czerń, przez co **Siatka** (`Ctrl+G`) i **Podgląd animacji** zlewają się z ciemnym menu; **Studio Light** rysował zaznaczone ikony na biało na białym z tego samego powodu.
+- **Centralny wariant ikon bezpieczny dla menu (`icons.py`):** Dodano `IconFactory.get_menu_icon()` / `IconFactory.menu_icon_from()` (oraz `get_icon(..., for_menu=True)`) zachowujące dla stanu `State::On` normalny kolor ikony dopasowany do motywu i powierzchni menu, a nadal używające `icon_active` dla podświetlonych (`Active`/`Selected`) wierszy menu. Menu **Widok** używa teraz wariantu bezpiecznego dla menu dla **Siatki** (przycisk paska narzędzi zachowuje ikonę czytelną na akcencie dzięki zsynchronizowanemu `act_grid_menu`), **Podglądu animacji**, **HUD**, **Monitora wydajności (HUD)** oraz akcji edycji paska narzędzi; menu widoczności **Panelów dokowalnych** / **Paska narzędzi** i menu wysuwane paska kontekstowego również korzystają z tego wariantu dla swoich przełączalnych pozycji.
+- **Odświeżanie ikon przy zmianie akcentu na żywo (`styles.py`):** Aktualizacje samego akcentu odświeżają teraz ikony widżetów/akcji, gdy zmienia się sygnatura palety ikon, więc kolory wyliczane z kontrastu (`icon_active`, `icon_active_secondary`) zmieniają się natychmiast przy zmianie motywu/akcentu na żywo, zamiast pozostawać nieaktualne.
+- **Czystsza etykieta (`localization.py`):** Ujednolicono pozycję menu Widok do `Customize Toolbars (Drag Drop)...` / `Personalizuj paski narzędzi (Drag Drop)...` (oraz `toolbar.edit_mode_start`) i map tekstów legacy, usuwając artefakt mnemoniczny `Drag _Drop`.
+- **Testy (`tests/test_menu_toggle_icon_contrast.py`):** Sprawdzają kontrast zaznaczonych ikon menu względem tła menu we wszystkich czterech wbudowanych motywach i własnych akcentach, kontrast podświetlonych wierszy na akcencie, zachowanie kontrastu ikony Siatki na pasku narzędzi, synchronizację stanu menu/paska narzędzi Siatki oraz brak podkreślenia mnemonicznego w etykiecie menu.
+
 ## [9.15.1] - 2026-12-31
 
 ### Naprawiono — Foldery pozostają widoczne i używalne w widoku siatki w Tileset Library, Paths i Stamps

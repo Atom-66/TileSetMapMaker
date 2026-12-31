@@ -787,8 +787,20 @@ class MainWindow(QMainWindow):
         self.act_grid.triggered.connect(lambda: self.canvas.toggle_grid(self.act_grid.isChecked()))
         self.addAction(self.act_grid)
 
+        # Menu-only mirror of Grid: checked menu items are painted on the regular
+        # menu surface, so they need the menu-safe icon variant while the toolbar
+        # button keeps the accent-background active colors.
+        self.act_grid_menu = QAction(IconFactory.get_menu_icon("grid", 16), tr("action.grid"), self)
+        self.act_grid_menu.setCheckable(True)
+        self.act_grid_menu.setChecked(self.act_grid.isChecked())
+        self.act_grid_menu.setShortcut(self.act_grid.shortcut())
+        self.act_grid_menu.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        self.act_grid_menu.setToolTip(tr("tooltip.grid"))
+        self.act_grid_menu.triggered.connect(self.act_grid.trigger)
+        self.act_grid.toggled.connect(self.act_grid_menu.setChecked)
+
         self.act_animation_preview = QAction(
-            IconFactory.get_icon("play", 20),
+            IconFactory.get_menu_icon("play", 16),
             tr("editor.animation_preview"),
             self,
         )
@@ -1131,7 +1143,7 @@ class MainWindow(QMainWindow):
         self.act_map_tab_bar = self._make_widget_toggle_action(tr("action.map_tab_bar"), self.map_tab_bar)
         menu_view.addAction(self.act_map_tab_bar)
         menu_view.addAction(self.toolbar.toggleViewAction())
-        self.act_toolbar_edit = QAction(IconFactory.get_icon("move", 16), tr("action.toolbar_edit"), self)
+        self.act_toolbar_edit = QAction(IconFactory.get_menu_icon("move", 16), tr("action.toolbar_edit"), self)
         self.act_toolbar_edit.setShortcut("Ctrl+Alt+T")
         self.act_toolbar_edit.setCheckable(True)
         self.act_toolbar_edit.triggered.connect(self.toolbar_manager.toggle_edit_mode)
@@ -1152,14 +1164,14 @@ class MainWindow(QMainWindow):
         self.act_toolbar_show_all.setToolTip(tr("tooltip.toolbar_show_all"))
         self.act_toolbar_show_all.triggered.connect(lambda: self.toolbar_manager.show_all_items())
         menu_view.addAction(self.act_toolbar_show_all)
-        menu_view.addAction(self.act_grid)
+        menu_view.addAction(self.act_grid_menu)
         menu_view.addAction(self.act_animation_preview)
-        self.act_hud = QAction(IconFactory.get_icon("hud", 16), tr("action.hud"), self)
+        self.act_hud = QAction(IconFactory.get_menu_icon("hud", 16), tr("action.hud"), self)
         self.act_hud.setCheckable(True)
         self.act_hud.setChecked(self.canvas.show_hud)
         self.act_hud.triggered.connect(lambda ch: setattr(self.canvas, "show_hud", ch) or self.canvas.update())
         menu_view.addAction(self.act_hud)
-        self.act_perf_hud = QAction(IconFactory.get_icon("perf-hud", 16), tr("action.perf_hud"), self)
+        self.act_perf_hud = QAction(IconFactory.get_menu_icon("perf-hud", 16), tr("action.perf_hud"), self)
         self.act_perf_hud.setCheckable(True)
         self.act_perf_hud.setChecked(False)
         self.act_perf_hud.triggered.connect(lambda ch: setattr(self.canvas, "show_perf_hud", ch) or self.canvas.update())
@@ -1724,7 +1736,7 @@ class MainWindow(QMainWindow):
             ("act_copy", "selection.copy"), ("act_cut", "selection.cut"),
             ("act_paste", "selection.paste"), ("act_del", "selection.delete"),
             ("act_select_all", "selection.all"), ("act_prefs", "action.preferences"),
-            ("act_grid", "action.grid"), ("act_fit", "action.fit"),
+            ("act_grid", "action.grid"), ("act_grid_menu", "action.grid"), ("act_fit", "action.fit"),
             ("act_command_search", "action.command_search"),
             ("act_palette", "dock.tileset_preview"), ("act_save_stamp", "action.save_stamp"),
             ("act_path_gen", "action.path_generator"),
@@ -1782,7 +1794,7 @@ class MainWindow(QMainWindow):
             ("act_new", "tooltip.new_project"), ("act_open", "tooltip.open_project"),
             ("act_save", "tooltip.save_project"), ("act_export", "tooltip.export_png"),
             ("act_undo", "tooltip.undo"), ("act_redo", "tooltip.redo"),
-            ("act_grid", "tooltip.grid"), ("act_fit", "tooltip.fit"),
+            ("act_grid", "tooltip.grid"), ("act_grid_menu", "tooltip.grid"), ("act_fit", "tooltip.fit"),
             ("act_palette", "tooltip.palette"), ("act_save_stamp", "tooltip.save_stamp"),
             ("act_path_gen", "tooltip.path"), ("act_randomizer", "tooltip.randomizer"),
             ("act_pixel_editor", "tooltip.pixel_editor"),

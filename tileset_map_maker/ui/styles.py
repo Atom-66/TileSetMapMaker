@@ -553,7 +553,12 @@ def apply_theme_definition(app: QApplication, theme: ThemeDefinition) -> None:
 
     if accent_only_change:
         app._tmm_applied_theme_sig = sig
+        icon_sig = _icon_palette_signature(theme)
+        icons_changed = getattr(app, "_tmm_applied_icon_sig", None) != icon_sig
+        if icons_changed:
+            app._tmm_applied_icon_sig = icon_sig
         replacements = _inline_map_for_theme(theme)
+        from .icons import IconFactory
         for w in top_widgets:
             if not w.isVisible():
                 continue
@@ -573,6 +578,10 @@ def apply_theme_definition(app: QApplication, theme: ThemeDefinition) -> None:
                 replacements=replacements,
                 font_size_pt=font_pt,
             )
+            if icons_changed:
+                # Accent changes can flip contrast-derived icon tokens
+                # (e.g. icon_active switching between black and white).
+                IconFactory.refresh_widget_icons(w, theme_index)
             w.setProperty("_tmm_widget_theme_sig", sig)
             w.update()
         return
