@@ -2814,7 +2814,7 @@ def synthesize_from_tileset_context(
             )
             if detected_layout.layout_kind == "rpg_vx_2x3":
                 return (
-                    sheet.copy(col * ts, row * th, 2 * ts, 3 * th),
+                    _mark_native_vx_layout(sheet.copy(col * ts, row * th, 2 * ts, 3 * th)),
                     AutotileFormat.VX_ACE_2X3,
                     _tr("path_gen.desc_vx_2x3"),
                 )
@@ -2861,7 +2861,7 @@ def synthesize_from_tileset_context(
         mode == "block_2x3_vx"
         or (mode == "auto" and w_t == 2 and h_t == 3 and req_mat == MaterialType.AUTO)
     ):
-        patch_2x3 = sheet.copy(col * ts, row * th, 2 * ts, 3 * th)
+        patch_2x3 = _mark_native_vx_layout(sheet.copy(col * ts, row * th, 2 * ts, 3 * th))
         return patch_2x3, AutotileFormat.VX_ACE_2X3, _tr("path_gen.desc_vx_2x3")
 
     effective_mode = mode
@@ -2975,7 +2975,7 @@ def synthesize_from_tileset_context(
     # 4. 2x3 RPG Maker VX Ace block starting at (col, row)
     has_2x3 = (col + 2) * ts <= sheet.width() and (row + 3) * th <= sheet.height()
     if has_2x3 and effective_mode == "block_2x3_vx":
-        patch_2x3 = sheet.copy(col * ts, row * th, 2 * ts, 3 * th)
+        patch_2x3 = _mark_native_vx_layout(sheet.copy(col * ts, row * th, 2 * ts, 3 * th))
         return patch_2x3, AutotileFormat.VX_ACE_2X3, _tr("path_gen.desc_vx_2x3")
 
     # 5. Default: single tile synthesis (preserve clean edges for directional/structured single tiles)
@@ -3019,6 +3019,22 @@ MASK_TO_CANONICAL_INDEX: Dict[int, int] = {
 # ==============================================================================
 # RPG AUTOTILE CLASS (STANDALONE ONE-CLICK TERRAIN/PATH)
 # ==============================================================================
+# Marks source QImages that are raw native RPG Maker VX/Ace 2x3 blocks cropped
+# from a tileset sheet (as opposed to synthesized VX layouts). Their quadrants
+# already follow the canonical VX table, so synthesis repair heuristics must
+# never rewrite them.
+_NATIVE_VX_LAYOUT_KEY = "tmm_native_vx_layout"
+
+
+def _mark_native_vx_layout(img: QImage) -> QImage:
+    img.setText(_NATIVE_VX_LAYOUT_KEY, "1")
+    return img
+
+
+def _is_native_vx_layout(img: QImage) -> bool:
+    return bool(img.text(_NATIVE_VX_LAYOUT_KEY))
+
+
 def _quad_src_rect(
     sub_map: Dict[int, Dict[int, Tuple[int, int]]],
     q_idx: int,
@@ -3709,9 +3725,15 @@ class RPGAutotile:
         if fit_pit_edges:
             src = _clean_vx_pit_inner_corners(src, ts)
         precise_half = self.generation_mode in ("automatic", "texture_synthesis", "block_2x3_vx", "block_3x4_xp")
+        native_vx_block = _is_native_vx_layout(src) or (
+            ts == th
+            and self.format == AutotileFormat.VX_ACE_2X3
+            and self.generation_mode == "block_2x3_vx"
+            and selection == (2, 3)
+        )
         opposing_info = (
             None
-            if (self.originals_only or fit_pit_edges)
+            if (self.originals_only or fit_pit_edges or native_vx_block)
             else _analyze_opposing_borders(src, sub_map, ts, th, precise_half)
         )
         # Generate each of the 47 canonical tiles

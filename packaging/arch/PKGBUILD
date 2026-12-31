@@ -1,7 +1,7 @@
 # Maintainer: Atom-66 <wojtekkrawiec66@gmail.com>
 # Native Arch package wrapping the official Linux x86_64 release payload.
 pkgname=tileset-map-maker
-pkgver=9.13.1
+pkgver=9.13.2
 pkgrel=1
 pkgdesc="Open-source 2D tile-based map editor with PyQt6 and Rust core"
 arch=('x86_64')

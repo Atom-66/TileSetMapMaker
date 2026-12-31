@@ -4,6 +4,12 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.13.2] - 2026-12-31
+
+### Fixed — Inconsistent `2×3 RPG Maker VX layout from sheet` output for thick-rimmed blocks
+- **Native VX/Ace 2×3 blocks are protected from the opposing-border synthesis heuristic (`rpg_autotile.py`):** Blocks cropped directly from a tileset sheet (e.g. `XP_to_Ace_A1` at `(0,0)`) could be rewritten by `_analyze_opposing_borders` because their authored rim widths (10/11 px horizontal, 13/14 px vertical) exceeded the synthesized-layout collision threshold while corner highlights on the same art pushed the uniform-surround check over its noise threshold. The heuristic trimmed borders to 8 px and shifted inner rim columns on 7 of the 47 atlas masks (caps, straight strips and isolated tiles), producing jagged/misaligned edges and corners, while structurally identical blocks such as `(0,3)` escaped trimming. Raw native 2×3 crops are now marked in `synthesize_from_tileset_context` and excluded from opposing-border trimming, so every native block keeps the canonical `SUBTILES_VX_ACE` quadrant mapping and exact 16×16 quadrant coordinates relative to `(start_col, start_row)`. Synthesized VX layouts from 2×2/3×3/cohesive sources continue to use the opposing-border repair unchanged.
+- **Regression coverage (`tests/test_vx_2x3_native_block_layout_regression.py`):** Verifies exact block-bounded crops, canonical quadrant composition against all 47 masks across multiple 2×3 blocks (including `(0,0)` and `(0,3)` positions), the thick-rim collision trigger precondition, and the preserved preview tile. Output is identical with the Rust core enabled and with `TMM_DISABLE_NATIVE=1` (this path is pure Python).
+
 ## [9.13.1] - 2026-12-26
 
 ### Fixed — New Map dialog crash on Create Map

@@ -4,6 +4,12 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.13.2] - 2026-12-31
+
+### Naprawiono — Niespójne działanie trybu `2×3 RPG Maker VX layout from sheet` dla bloków z grubą ramką
+- **Natywne bloki VX/Ace 2×3 są chronione przed heurystyką przeciwległych krawędzi (`rpg_autotile.py`):** Bloki wycinane bezpośrednio z arkusza (np. `XP_to_Ace_A1` w `(0,0)`) mogły być przekształcane przez `_analyze_opposing_borders`, ponieważ ich autorskie szerokości ramki (10/11 px w poziomie, 13/14 px w pionie) przekraczały próg kolizji dla syntezowanych układów, a jasne akcenty narożników w tym samym materiale wypychały test jednorodnego otoczenia ponad próg szumu. Heurystyka przycinała ramki do 8 px i przesuwała wewnętrzne kolumny obramowania w 7 z 47 masek atlasu (końcówki, proste odcinki i pojedyncze kafelki), powodując postrzępione/przesunięte krawędzie i narożniki, podczas gdy strukturalnie identyczne bloki, jak `(0,3)`, nie były przycinane. Surowe natywne wycinki 2×3 są teraz oznaczane w `synthesize_from_tileset_context` i wyłączone z przycinania przeciwległych krawędzi, dzięki czemu każdy natywny blok zachowuje kanoniczne mapowanie kwadrantów `SUBTILES_VX_ACE` oraz dokładne współrzędne kwadrantów 16×16 względem `(start_col, start_row)`. Syntezowane układy VX z materiałów 2×2/3×3/kohezyjnych nadal korzystają z naprawy przeciwległych krawędzi bez zmian.
+- **Test regresyjny (`tests/test_vx_2x3_native_block_layout_regression.py`):** Sprawdza dokładne wycinanie w granicach bloku, kanoniczną kompozycję kwadrantów dla wszystkich 47 masek na wielu blokach 2×3 (w tym pozycje `(0,0)` i `(0,3)`), warunek wstępny wyzwalający kolizję grubych ramek oraz zachowanie kafelka podglądu. Wynik jest identyczny z włączonym Rust Core i z `TMM_DISABLE_NATIVE=1` (ta ścieżka jest czysto pythonowa).
+
 ## [9.13.1] - 2026-12-26
 
 ### Naprawiono — Crash okna Nowa mapa po kliknięciu Utwórz mapę
