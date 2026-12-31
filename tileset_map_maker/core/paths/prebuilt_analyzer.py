@@ -357,6 +357,303 @@ def _matches_hole_block(sheet, col, row, tw, th):
     return min(open_edges, closed_edges) >= 4 and agreements >= 0.85 * compared
 
 
+def _vx_crop_pixel_list(crop: QImage) -> List[Tuple[int, int, int, int]]:
+    w, h = crop.width(), crop.height()
+    pix: List[Tuple[int, int, int, int]] = [(0, 0, 0, 0)] * (w * h)
+    for y in range(h):
+        base = y * w
+        for x in range(w):
+            p = crop.pixel(x, y)
+            pix[base + x] = ((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF, (p >> 24) & 0xFF)
+    return pix
+
+
+def _vx_normalized_pixel_list(
+    pix: List[Tuple[int, int, int, int]],
+) -> Optional[List[Tuple[int, int, int, int]]]:
+    lows = [255, 255, 255]
+    highs = [0, 0, 0]
+    has_opaque = False
+    for r, g, b, a in pix:
+        if a <= 0:
+            continue
+        has_opaque = True
+        if r < lows[0]:
+            lows[0] = r
+        if g < lows[1]:
+            lows[1] = g
+        if b < lows[2]:
+            lows[2] = b
+        if r > highs[0]:
+            highs[0] = r
+        if g > highs[1]:
+            highs[1] = g
+        if b > highs[2]:
+            highs[2] = b
+    if not has_opaque:
+        return None
+    spans = [max(1, highs[i] - lows[i]) for i in range(3)]
+    out: List[Tuple[int, int, int, int]] = []
+    for r, g, b, a in pix:
+        out.append(
+            (
+                max(0, min(255, round((r - lows[0]) * 255.0 / spans[0]))),
+                max(0, min(255, round((g - lows[1]) * 255.0 / spans[1]))),
+                max(0, min(255, round((b - lows[2]) * 255.0 / spans[2]))),
+                a,
+            )
+        )
+    return out
+
+
+def _vx_color_diff(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int]) -> float:
+    return (
+        abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2]) + abs(a[3] - b[3])
+    ) * 0.25
+
+
+def _vx_compose_map(
+    tw: int, th: int, state: int, sub_map: Dict[int, Dict[int, Tuple[int, int]]],
+    quad_rect_fn,
+) -> List[int]:
+    """Maps each pixel of a 32x32-style composed tile to its source index in the 2x3 crop."""
+    w2 = 2 * tw
+    ht = tw // 2
+    hh = th // 2
+    rects = [quad_rect_fn(sub_map, q, state, tw, th, True) for q in range(4)]
+    mapping: List[int] = [0] * (tw * th)
+    for y in range(th):
+        qrow = 0 if y < hh else 1
+        qoy = 0 if qrow == 0 else hh
+        for x in range(tw):
+            qcol = 0 if x < ht else 1
+            qox = 0 if qcol == 0 else ht
+            q = qcol + qrow * 2
+            r = rects[q]
+            sx = r.x() + (x - qox)
+            sy = r.y() + (y - qoy)
+            mapping[y * tw + x] = sy * w2 + sx
+    return mapping
+
+
+def _vx_edge_band_diff(
+    tile_a: List[Tuple[int, int, int, int]],
+    tile_b: List[Tuple[int, int, int, int]],
+    side: str,
+    tw: int,
+    th: int,
+    band: int,
+) -> float:
+    total = 0.0
+    count = 0
+    if side in ("N", "S"):
+        ys = range(band) if side == "N" else range(th - band, th)
+        for y in ys:
+            row = y * tw
+            for x in range(tw):
+                total += _vx_color_diff(tile_a[row + x], tile_b[row + x])
+                count += 1
+    else:
+        xs = range(band) if side == "W" else range(tw - band, tw)
+        for y in range(th):
+            row = y * tw
+            for x in xs:
+                total += _vx_color_diff(tile_a[row + x], tile_b[row + x])
+                count += 1
+    return total / max(1, count)
+
+
+def _vx_seam_diff(
+    tile: List[Tuple[int, int, int, int]], tw: int, th: int, band: int
+) -> float:
+    ht = tw // 2
+    hh = th // 2
+    total = 0.0
+    count = 0
+    if band <= ht - 1 and ht <= tw - band:
+        for y in range(band, th - band):
+            row = y * tw
+            total += _vx_color_diff(tile[row + ht - 1], tile[row + ht])
+            count += 1
+    if band <= hh - 1 and hh <= th - band:
+        for x in range(band, tw - band):
+            total += _vx_color_diff(tile[(hh - 1) * tw + x], tile[hh * tw + x])
+            count += 1
+    return total / max(1, count)
+
+
+def _vx_piece_pixels(
+    pix: List[Tuple[int, int, int, int]],
+    w2: int,
+    rect,
+    fx: float,
+    fy: float,
+) -> Tuple[int, int, int, int]:
+    ix = min(rect.width() - 1, max(0, int(fx * rect.width())))
+    iy = min(rect.height() - 1, max(0, int(fy * rect.height())))
+    return pix[(rect.y() + iy) * w2 + (rect.x() + ix)]
+
+
+def _is_vx_ace_2x3_layout(sheet: QImage, col: int, row: int, tw: int, th: int) -> bool:
+    """Content-based check for a native RPG Maker VX/Ace 2x3 autotile block.
+
+    Verifies the fixed 2x3 quadrant/sub-tile table semantics (outer corners,
+    horizontal/vertical edges, inner corners and center) without depending on
+    material colors or file names. Ordinary 2x3 crops of texture sheets fail
+    the outer-edge contrast, directional edge, seam-continuity or symmetry
+    requirements and keep texture synthesis.
+    """
+    if tw < 8 or th < 8:
+        return False
+    try:
+        from ..rpg_autotile import (
+            QUAD_CENTER,
+            QUAD_EDGE_H,
+            QUAD_EDGE_V,
+            QUAD_OUTER_CORNER,
+            SUBTILES_VX_ACE,
+            _quad_src_rect,
+        )
+    except Exception:
+        return False
+
+    crop = sheet.copy(col * tw, row * th, 2 * tw, 3 * th)
+    if crop.isNull():
+        return False
+    if crop.format() != QImage.Format.Format_ARGB32:
+        crop = crop.convertToFormat(QImage.Format.Format_ARGB32)
+    raw = _vx_crop_pixel_list(crop)
+    w2 = 2 * tw
+    maps = {
+        state: _vx_compose_map(tw, th, state, SUBTILES_VX_ACE, _quad_src_rect)
+        for state in (QUAD_OUTER_CORNER, QUAD_EDGE_H, QUAD_EDGE_V, QUAD_CENTER)
+    }
+    raw_tiles = {
+        state: [raw[idx] for idx in mapping] for state, mapping in maps.items()
+    }
+    center = raw_tiles[QUAD_CENTER]
+    outer = raw_tiles[QUAD_OUTER_CORNER]
+    edge_h = raw_tiles[QUAD_EDGE_H]
+    edge_v = raw_tiles[QUAD_EDGE_V]
+    band = max(1, min(tw, th) // 8)
+
+    outer_edges = [
+        _vx_edge_band_diff(outer, center, side, tw, th, band) for side in "NESW"
+    ]
+    eh_h = (
+        _vx_edge_band_diff(edge_h, center, "N", tw, th, band)
+        + _vx_edge_band_diff(edge_h, center, "S", tw, th, band)
+    ) * 0.5
+    eh_v = (
+        _vx_edge_band_diff(edge_h, center, "W", tw, th, band)
+        + _vx_edge_band_diff(edge_h, center, "E", tw, th, band)
+    ) * 0.5
+    ev_h = (
+        _vx_edge_band_diff(edge_v, center, "N", tw, th, band)
+        + _vx_edge_band_diff(edge_v, center, "S", tw, th, band)
+    ) * 0.5
+    ev_v = (
+        _vx_edge_band_diff(edge_v, center, "W", tw, th, band)
+        + _vx_edge_band_diff(edge_v, center, "E", tw, th, band)
+    ) * 0.5
+
+    # 1) Outer-corner composition must carry real borders on all four sides and
+    #    an edge_h / edge_v orientation signature (rejects flat tiles and noise).
+    if len(set(outer)) < 2:
+        return False
+    if min(outer_edges) < 18.0:
+        return False
+    if eh_h < 18.0 or ev_v < 18.0:
+        return False
+    if eh_h < 1.08 * eh_v or ev_v < 1.08 * ev_h:
+        return False
+
+    norm = _vx_normalized_pixel_list(raw)
+    if norm is None:
+        return False
+    norm_tiles = {
+        state: [norm[idx] for idx in mapping] for state, mapping in maps.items()
+    }
+    n_outer = norm_tiles[QUAD_OUTER_CORNER]
+    n_center = norm_tiles[QUAD_CENTER]
+    n_eh = norm_tiles[QUAD_EDGE_H]
+    n_ev = norm_tiles[QUAD_EDGE_V]
+    seams = max(
+        _vx_seam_diff(n_outer, tw, th, band),
+        _vx_seam_diff(n_eh, tw, th, band),
+        _vx_seam_diff(n_ev, tw, th, band),
+    )
+    if seams > 56.0:
+        return False
+
+    # 2) Quadrant pieces must mirror/rotate consistently across the 5 states.
+    rects = {
+        (q, s): _quad_src_rect(SUBTILES_VX_ACE, q, s, tw, th, True)
+        for q in range(4)
+        for s in range(5)
+    }
+    sample_n = 8
+    sym_total = 0.0
+    sym_count = 0
+    for state in range(5):
+        for qa, qb, mode in (
+            (0, 1, "h"),
+            (0, 2, "v"),
+            (0, 3, "r"),
+            (1, 2, "r"),
+            (1, 3, "v"),
+            (2, 3, "h"),
+        ):
+            ra = rects[(qa, state)]
+            rb = rects[(qb, state)]
+            for iy in range(sample_n):
+                fy = (iy + 0.5) / sample_n
+                for ix in range(sample_n):
+                    fx = (ix + 0.5) / sample_n
+                    bx = 1.0 - fx if mode in ("h", "r") else fx
+                    by = 1.0 - fy if mode in ("v", "r") else fy
+                    pa = _vx_piece_pixels(norm, w2, ra, fx, fy)
+                    pb = _vx_piece_pixels(norm, w2, rb, bx, by)
+                    sym_total += _vx_color_diff(pa, pb)
+                    sym_count += 1
+    if sym_total / max(1, sym_count) > 56.0:
+        return False
+
+    # 3) For each quadrant, every state piece shares the same interior fill in
+    #    its center-facing half (rejects decorative/ordinary texture crops).
+    inner_total_max = 0.0
+    sample_i = 4
+    pieces = {
+        (q, s): [
+            _vx_piece_pixels(
+                norm,
+                w2,
+                rects[(q, s)],
+                0.5 + (ix + 0.5) / (2 * sample_i) if q in (0, 2) else (ix + 0.5) / (2 * sample_i),
+                0.5 + (iy + 0.5) / (2 * sample_i) if q in (0, 1) else (iy + 0.5) / (2 * sample_i),
+            )
+            for iy in range(sample_i)
+            for ix in range(sample_i)
+        ]
+        for q in range(4)
+        for s in range(5)
+    }
+    for q in range(4):
+        total = 0.0
+        count = 0
+        for s1 in range(5):
+            for s2 in range(s1 + 1, 5):
+                p1 = pieces[(q, s1)]
+                p2 = pieces[(q, s2)]
+                for a, b in zip(p1, p2):
+                    total += _vx_color_diff(a, b)
+                    count += 1
+        inner_total_max = max(inner_total_max, total / max(1, count))
+    if inner_total_max > 90.0:
+        return False
+    return True
+
+
 def detect_prebuilt_layout_organization(
     sheet: QImage,
     col: int,
@@ -435,6 +732,23 @@ def detect_prebuilt_layout_organization(
                     w_tiles=w_tiles,
                     h_tiles=h_tiles,
                 )
+
+    # 3. Standard 2x3 RPG Maker VX/Ace native autotile block
+    if w_tiles == 2 and h_tiles == 3 and _is_vx_ace_2x3_layout(sheet, col, row, tw, th):
+        return PrebuiltLayoutInfo(
+            layout_kind="rpg_vx_2x3",
+            is_prebuilt=False,
+            scale=1,
+            distinct_signatures=47,
+            non_empty_tiles=sum(
+                1
+                for lr in range(h_tiles)
+                for lc in range(w_tiles)
+                if not _cell_is_empty(sheet, (col + lc) * tw, (row + lr) * th, tw, th)
+            ),
+            w_tiles=w_tiles,
+            h_tiles=h_tiles,
+        )
 
     # 4. Content-driven prebuilt autotile detection for ANY multi-tile WxH >= 6
     #    (non-standard 12x4 order, 3x3 9-slice, 4x4 16-mask, 6x4, 4x6, 8x4, 4x8, 16x4, etc.)

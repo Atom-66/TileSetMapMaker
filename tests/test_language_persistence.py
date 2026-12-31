@@ -237,7 +237,7 @@ class TestLanguagePersistence(unittest.TestCase):
             self.assertEqual(_collect_leftovers(pl_vals), [])
             self.assertEqual(prefs.btn_cancel.text().strip(), "Cancel")
             self.assertEqual(prefs.btn_apply.text().strip(), "Apply")
-            self.assertEqual(prefs.btn_save.text().strip(), "Save & Apply")
+            self.assertEqual(prefs.btn_save.text().strip(), "Save and Apply")
             self.assertLess(dt_en_ms, 500.0)
 
             # Reusing PreferencesDialog after language changed while closed must retranslate cleanly

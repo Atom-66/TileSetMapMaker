@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.14.1] - 2026-12-31
+
+### Naprawiono — Automatyczne rozpoznawanie VX 2×3 i czyste etykiety przycisków
+- **Tryb Automatic wybiera natywny `RPG Maker layout` dla bloków VX/Ace 2×3 (`prebuilt_analyzer.py`, `path_generator_dialog.py`):** `Generation mode: Automatic` nie wybiera już `Texture synthesis` dla natywnych bloków 2×3, takich jak `XP_to_Ace_A1` `(0,0)`. Dodano opartą na treści walidację `_is_vx_ace_2x3_layout()`, sprawdzającą stałą semantykę kwadrantów `SUBTILES_VX_ACE` (kontrast krawędzi zewnętrznych z każdej strony, sygnaturę kierunkową `edge_h`/`edge_v`, ciągłość szwów po normalizacji, symetrię lustrzaną/obrotową kwadrantów oraz wspólne wnętrze w każdym kwadrancie) — niezależnie od kolorów materiału i nazw plików. `detect_prebuilt_layout_organization()` zwraca teraz `rpg_vx_2x3` z 47 wariantami, a okno pokazuje `Source: RPG Maker layout` i przekazuje dokładny natywny wycinek 2×3. Zwykłe/nieregularne obszary 2×3 nadal korzystają z `Texture synthesis`, a ręczny tryb `2×3 RPG Maker VX layout from sheet` zachowuje natywną ścieżkę oznaczonego wycinka.
+- **Usunięto artefakty mnemoniczne Qt z etykiet (`localization.py`):** Znak `&` w środku etykiet przycisków, akcji, zakładek, checkboxów i grup jest interpretowany przez Qt jako skrót klawiszowy: `&` znika, a następująca po nim spacja zostaje podkreślona, co wygląda jak `Save _Paint`, `Restart _Update` lub `Drag _Drop`. Zastąpiono te napisy czystym brzmieniem w tłumaczeniach EN/PL i mapach tekstów legacy (`Save Paint`, `Save and Apply`, `Download and Install`, `Restart and Update`, `Restart and Install`, `Create and Paint`, `Apply and Reload`, `Drag/Drop` i podobne).
+- **Dolny pasek rezerwuje miejsce na uchwyt zmiany rozmiaru (`path_generator_dialog.py`):** Dolny pasek `PathGeneratorDialog` dodaje szerokość `QSizeGrip` do prawego marginesu, dzięki czemu uchwyt nie nakłada się już i nie ucina prawego dolnego rogu zielonego przycisku `Save Paint`; kolor akcentu nadal pochodzi z centralnych tokenów menedżera motywów.
+- **Testy regresyjne (`tests/test_vx_2x3_automatic_mode_and_labels.py`):** Obejmują rozpoznawanie bloków, wybór źródła/podsumowanie/dokładność wycinka w trybie Automatic, powrót do `Texture synthesis` dla zwykłych arkuszy, tryb ręczny VX, czystość etykiet EN/PL oraz odstęp od uchwytu zmiany rozmiaru.
+
 ## [9.14.0] - 2026-12-31
 
 ### Dodano — Ujednolicone, zależne od motywu przeciąganie i upuszczanie do folderów w panelach Tilesets, Stamps i Paths

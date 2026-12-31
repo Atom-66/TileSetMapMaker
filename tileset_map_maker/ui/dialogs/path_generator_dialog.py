@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QSizePolicy,
     QButtonGroup,
+    QStyle,
 )
 from PyQt6.QtGui import QPixmap, QImage, QPainter, QColor, QFont, QPen, QMouseEvent, QIcon
 
@@ -1617,7 +1618,18 @@ class PathGeneratorDialog(QDialog):
         bottom_bar = QFrame(self)
         bottom_bar.setObjectName("bottomActionBar")
         bb_layout = QHBoxLayout(bottom_bar)
-        bb_layout.setContentsMargins(12, 8, 12, 8)
+        # Reserve the bottom-right corner for QSizeGrip so it never overlaps
+        # the primary action button (visible as a clipped corner on X11).
+        grip_reserve = 0
+        if self.isSizeGripEnabled():
+            try:
+                grip_px = int(
+                    self.style().pixelMetric(QStyle.PixelMetric.PM_SizeGripSize, None, self)
+                )
+            except Exception:
+                grip_px = 16
+            grip_reserve = max(14, grip_px) + 4
+        bb_layout.setContentsMargins(12, 8, 12 + grip_reserve, 8)
         bb_layout.setSpacing(8)
 
         # Compact preset loader (replaces duplicated library panel)
@@ -2822,10 +2834,13 @@ class PathGeneratorDialog(QDialog):
             return
         layout_label = self._format_layout_kind(layout_info.layout_kind, self.selected_w_tiles, self.selected_h_tiles)
 
+        auto_native_vx = mode == "auto" and layout_info.layout_kind == "rpg_vx_2x3"
         use_prebuilt = (mode == "prebuilt_analysis") or (
-            mode == "auto" and (layout_info.is_prebuilt or self._group_cells is not None or
-                                getattr(self, "_loaded_region", None) == (self.selected_asset.id, *region)
-                                and any(v.origin == "auto" for v in self._custom_variants))
+            mode == "auto" and not auto_native_vx and (
+                layout_info.is_prebuilt or self._group_cells is not None or
+                getattr(self, "_loaded_region", None) == (self.selected_asset.id, *region)
+                and any(v.origin == "auto" for v in self._custom_variants)
+            )
         )
 
         # Contextually adapt strategy-specific controls (hide/disable inapplicable controls)
@@ -2958,19 +2973,29 @@ class PathGeneratorDialog(QDialog):
         else:
             source_label = (
                 tr("path_gen.analysis_rpg")
-                if mode in ("rpg_vx_2x3", "block_3x4_xp")
+                if mode in ("rpg_vx_2x3", "block_3x4_xp") or auto_native_vx
                 else tr("path_gen.analysis_synthesis")
             )
-        self.lbl_analysis_summary.setText(
-            tr(
-                "path_gen.analysis_summary",
-                layout=layout_label,
-                available=available_count,
-                missing=missing_count,
-                orientation=orientation_label,
-                source=source_label,
+        if layout_info.layout_kind == "rpg_vx_2x3" and not use_prebuilt:
+            self.lbl_analysis_summary.setText(
+                tr(
+                    "path_gen.analysis_summary_native",
+                    layout=layout_label,
+                    available=available_count,
+                    source=source_label,
+                )
             )
-        )
+        else:
+            self.lbl_analysis_summary.setText(
+                tr(
+                    "path_gen.analysis_summary",
+                    layout=layout_label,
+                    available=available_count,
+                    missing=missing_count,
+                    orientation=orientation_label,
+                    source=source_label,
+                )
+            )
         if use_prebuilt and effective_synth_mode == "automatic":
             self.lbl_diag_details.setText(self.lbl_diag_details.text() + "\n" + tr("path_gen.hybrid_details", count=len(self._last_missing_masks)))
         if not use_prebuilt:

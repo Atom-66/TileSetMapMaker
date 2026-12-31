@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.14.1] - 2026-12-31
+
+### Fixed — Automatic VX 2×3 detection and clean button labels
+- **Automatic mode selects the native `RPG Maker layout` for VX/Ace 2×3 blocks (`prebuilt_analyzer.py`, `path_generator_dialog.py`):** `Generation mode: Automatic` no longer falls back to `Texture synthesis` for native 2×3 autotile blocks such as `XP_to_Ace_A1` `(0,0)`. Added content-based `_is_vx_ace_2x3_layout()` validation of the fixed `SUBTILES_VX_ACE` quadrant semantics (outer-corner border contrast on all four sides, edge_h/edge_v orientation signature, normalized seam continuity, quadrant mirror/rotation symmetry and shared interior fill per quadrant) — independent of material colors or file names. `detect_prebuilt_layout_organization()` now reports `rpg_vx_2x3` with 47 variants, and the dialog shows `Source: RPG Maker layout` while passing the exact native 2×3 crop. Ordinary/irregular 2×3 regions still use `Texture synthesis`, and the manual `2×3 RPG Maker VX layout from sheet` mode keeps its native marked crop path.
+- **Qt mnemonic artifacts removed from labels (`localization.py`):** Mid-text `&` in button, action, tab, checkbox and group labels is interpreted by Qt as a keyboard mnemonic: the `&` disappears and the following space is underlined, rendering as `Save _Paint`, `Restart _Update` or `Drag _Drop`. Replaced these strings with clean wording across EN/PL translations and legacy text maps (`Save Paint`, `Save and Apply`, `Download and Install`, `Restart and Update`, `Restart and Install`, `Create and Paint`, `Apply and Reload`, `Drag/Drop`, and similar labels).
+- **Bottom action bar reserves space for the size grip (`path_generator_dialog.py`):** The `PathGeneratorDialog` bottom bar now adds `QSizeGrip` width to its right margin so the grip no longer overlaps and clips the bottom-right corner of the green `Save Paint` button; accent color still comes from the central theme manager tokens.
+- **Regression tests (`tests/test_vx_2x3_automatic_mode_and_labels.py`):** Covers detector recognition, Automatic dialog source/summary/crop identity, ordinary-sheet `Texture synthesis` fallback, manual VX mode, clean label strings across EN/PL, and bottom-bar size-grip clearance.
+
 ## [9.14.0] - 2026-12-31
 
 ### Added — Unified, theme-aware drag & drop into folders across Tilesets, Stamps and Paths
