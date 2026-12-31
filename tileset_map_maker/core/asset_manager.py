@@ -991,6 +991,73 @@ class AssetManager(QObject):
         self.invalidate_search_index()
         return path_map
 
+    def set_category_asset_order(
+        self,
+        folder_path: str,
+        ordered_asset_ids: List[str],
+        persist: Callable[[], bool],
+    ) -> bool:
+        """Persist manual order of assets inside one folder (transactional)."""
+        clean = folder_path.strip("/")
+        node = self.category_tree.get_node(clean)
+        if node is None or node.path != clean:
+            return False
+        old_order = list(node.asset_ids)
+        ordered = [str(aid) for aid in ordered_asset_ids if str(aid)]
+        # Keep every currently registered asset; unknown IDs are appended at the end.
+        remaining = [aid for aid in old_order if aid not in ordered]
+        node.asset_ids = ordered + remaining
+        try:
+            if not persist():
+                raise OSError("Could not save the tileset library.")
+        except Exception:
+            node.asset_ids = old_order
+            raise
+        return True
+
+    def set_category_child_order(
+        self,
+        folder_path: str,
+        ordered_names: List[str],
+        persist: Callable[[], bool],
+    ) -> bool:
+        """Persist manual order of child folders inside one folder (transactional)."""
+        clean = folder_path.strip("/")
+        node = self.category_tree.get_node(clean)
+        if node is None or node.path != clean:
+            return False
+        old_order = list(node.child_order)
+        ordered = [str(name) for name in ordered_names if str(name) in node.children]
+        remaining = [
+            name for name in node.ordered_child_names()
+            if name not in ordered
+        ]
+        node.child_order = ordered + remaining
+        try:
+            if not persist():
+                raise OSError("Could not save the tileset library.")
+        except Exception:
+            node.child_order = old_order
+            raise
+        return True
+
+    def custom_asset_rank_map(self) -> Dict[str, int]:
+        """Map asset IDs to their global manual-order rank (folders in child_order)."""
+        ranks: Dict[str, int] = {}
+        counter = 0
+
+        def walk(node) -> None:
+            nonlocal counter
+            for _name, child in node.ordered_children():
+                walk(child)
+            for aid in node.asset_ids:
+                if aid not in ranks:
+                    ranks[aid] = counter
+                    counter += 1
+
+        walk(self.category_tree.root)
+        return ranks
+
     def search_assets(
         self,
         query: str = "",

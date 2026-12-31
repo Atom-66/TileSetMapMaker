@@ -95,6 +95,7 @@ class StampPreset:
         weight: float = 1.0,
         asset_refs: Optional[Dict[str, Dict[str, Any]]] = None,
         format_version: int = STAMP_FORMAT_VERSION,
+        sort_order: int = 0,
     ):
         self.id: str = preset_id or str(uuid.uuid4())
         self.name: str = name
@@ -117,6 +118,7 @@ class StampPreset:
         self.weight: float = max(0.01, float(weight))
         self.asset_refs: Dict[str, Dict[str, Any]] = dict(asset_refs) if asset_refs else {}
         self.format_version: int = int(format_version)
+        self.sort_order: int = int(sort_order or 0)
 
     # ------------------------------------------------------------------
     # Backward-compatible single-layer `items` proxy
@@ -311,6 +313,7 @@ class StampPreset:
             weight=self.weight,
             asset_refs={k: dict(v) for k, v in self.asset_refs.items()},
             format_version=self.format_version,
+            sort_order=0,
         )
 
     # ------------------------------------------------------------------
@@ -338,6 +341,7 @@ class StampPreset:
             "scope": self.scope,
             "weight": self.weight,
             "asset_refs": self.asset_refs,
+            "sort_order": self.sort_order,
         }
 
     @classmethod
@@ -382,4 +386,5 @@ class StampPreset:
             weight=float(data.get("weight", 1.0)),
             asset_refs=data.get("asset_refs") if isinstance(data.get("asset_refs"), dict) else {},
             format_version=int(data.get("format_version", 1)),
+            sort_order=int(data.get("sort_order", 0) or 0),
         )

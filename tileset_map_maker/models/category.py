@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 
 
 class CategoryNode:
@@ -10,6 +10,7 @@ class CategoryNode:
         self.name = name.strip()
         self.parent = parent
         self.children: Dict[str, CategoryNode] = {}
+        self.child_order: List[str] = []
         self.asset_ids: List[str] = []
 
     @property
@@ -23,10 +24,31 @@ class CategoryNode:
         name = name.strip()
         if name not in self.children:
             self.children[name] = CategoryNode(name, parent=self)
+            self.child_order.append(name)
+        elif name not in self.child_order:
+            self.child_order.append(name)
         return self.children[name]
 
     def remove_child(self, name: str) -> Optional["CategoryNode"]:
-        return self.children.pop(name.strip(), None)
+        clean = name.strip()
+        removed = self.children.pop(clean, None)
+        if clean in self.child_order:
+            self.child_order.remove(clean)
+        return removed
+
+    def ordered_child_names(self) -> List[str]:
+        """Return child folder names in manual order, appending unknown/new ones."""
+        existing = set(self.children)
+        ordered = [name for name in self.child_order if name in existing]
+        seen = set(ordered)
+        for name in self.children:
+            if name not in seen:
+                ordered.append(name)
+                seen.add(name)
+        return ordered
+
+    def ordered_children(self) -> List[Tuple[str, "CategoryNode"]]:
+        return [(name, self.children[name]) for name in self.ordered_child_names()]
 
     def get_all_asset_ids(self) -> List[str]:
         result = list(self.asset_ids)
@@ -38,6 +60,7 @@ class CategoryNode:
         return {
             "name": self.name,
             "children": {name: child.to_dict() for name, child in self.children.items()},
+            "child_order": self.ordered_child_names(),
             "asset_ids": self.asset_ids,
         }
 
@@ -48,6 +71,15 @@ class CategoryNode:
         for child_name, child_data in data.get("children", {}).items():
             child_node = cls.from_dict(child_data, parent=node)
             node.children[child_name] = child_node
+        raw_order = data.get("child_order", [])
+        if isinstance(raw_order, list):
+            node.child_order = [
+                str(name) for name in raw_order
+                if str(name) in node.children
+            ]
+        for child_name in node.children:
+            if child_name not in node.child_order:
+                node.child_order.append(child_name)
         return node
 
 
@@ -111,7 +143,7 @@ class CategoryTree:
         leaf_name = parts[-1]
         parent_node = self.get_node(parent_path)
         if parent_node and leaf_name in parent_node.children:
-            del parent_node.children[leaf_name]
+            parent_node.remove_child(leaf_name)
             return True
         return False
 
@@ -122,9 +154,15 @@ class CategoryTree:
         new_name = new_name.strip()
         if not new_name or new_name in node.parent.children:
             return None
-        del node.parent.children[node.name]
+        parent = node.parent
+        old_name = node.name
+        del parent.children[old_name]
         node.name = new_name
-        node.parent.children[new_name] = node
+        parent.children[new_name] = node
+        if old_name in parent.child_order:
+            parent.child_order[parent.child_order.index(old_name)] = new_name
+        elif new_name not in parent.child_order:
+            parent.child_order.append(new_name)
         return node.path
 
     def move_category(self, src_path: str, dst_parent_path: str) -> Optional[str]:
@@ -148,9 +186,16 @@ class CategoryTree:
             return src_node.path
         if src_node.name in dst_parent.children:
             return None
-        del src_node.parent.children[src_node.name]
+        old_parent = src_node.parent
+        old_name = src_node.name
+        del old_parent.children[old_name]
+        if old_name in old_parent.child_order:
+            old_parent.child_order.remove(old_name)
         src_node.parent = dst_parent
-        dst_parent.children[src_node.name] = src_node
+        dst_parent.children[old_name] = src_node
+        if old_name in dst_parent.child_order:
+            dst_parent.child_order.remove(old_name)
+        dst_parent.child_order.append(old_name)
         return src_node.path
 
     def get_all_paths(self) -> List[str]:

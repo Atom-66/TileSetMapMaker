@@ -63,6 +63,7 @@ from ..models.asset import Asset, AssetType, TilesetConfig, SelectedSubTile
 from ..models.category import CategoryNode
 from ..core.asset_manager import AssetManager
 from ..core.config_manager import ConfigManager
+from ..core.manual_order import manual_order_key, move_items_before_after
 from ..core.rpg_autotile import RPGAutotile, SelectedAutotile
 from ..core.tileset_exporter import (
     TilesetExportResult,
@@ -78,6 +79,7 @@ from .drag_drop_helpers import (
     folder_is_same_or_descendant,
     folder_parent,
     normalize_folder_path,
+    resolve_between_drop,
 )
 from .grid_folder_view import (
     FolderGridList,
@@ -1207,8 +1209,91 @@ class TilesetTreeWidget(DropHighlightTreeWidget):
         else:
             self.set_drop_target_root()
 
+    def _decode_library_entries(self, mime) -> List[Tuple[str, str]]:
+        if mime is None or not mime.hasFormat(self.LIBRARY_MIME):
+            return []
+        raw = bytes(mime.data(self.LIBRARY_MIME))
+        if not raw or raw == b"1":
+            return []
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+            return [(str(kind), str(value)) for kind, value in decoded]
+        except Exception:
+            return []
+
+    def _between_context(self, event) -> Optional[Tuple[QTreeWidgetItem, Tuple[str, str], List[Tuple[str, str]], bool]]:
+        if event.mimeData().hasUrls() or not event.mimeData().hasFormat(self.LIBRARY_MIME):
+            return None
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        target_item = self.itemAt(pos)
+        target_key = self._item_key(target_item)
+        if target_item is None or target_key is None:
+            return None
+        entries = self._decode_library_entries(event.mimeData()) or list(self._drag_items)
+        if not entries:
+            return None
+        if not all(self._key_is_valid(key) for key in entries):
+            return None
+        kinds = {kind for kind, _value in entries}
+        if len(kinds) != 1:
+            return None
+        kind = next(iter(kinds))
+        target_kind, target_value = target_key
+        if kind != target_kind:
+            return None
+        if kind == "folder":
+            target_parent = target_value.rsplit("/", 1)[0] if "/" in target_value else ""
+            moving_values = [value for _k, value in entries]
+            if target_value in moving_values:
+                return None
+            for value in moving_values:
+                parent = value.rsplit("/", 1)[0] if "/" in value else ""
+                if parent != target_parent:
+                    return None
+            edge_only = True
+        else:
+            target_asset = self.palette.asset_manager.get_asset(target_value)
+            if target_asset is None:
+                return None
+            parent = normalize_folder_path(target_asset.category_path)
+            moving_ids = [value for _k, value in entries]
+            if target_value in moving_ids:
+                return None
+            for aid in moving_ids:
+                asset = self.palette.asset_manager.get_asset(aid)
+                if asset is None or normalize_folder_path(asset.category_path) != parent:
+                    return None
+            edge_only = False
+        rect = self.visualItemRect(target_item)
+        source_item = None
+        if self._pressed_key in entries:
+            source_item = self._find_item_by_key(self._pressed_key)
+        if source_item is None:
+            source_item = self._find_item_by_key(entries[0])
+        center_after = True
+        if source_item is not None and source_item is not target_item:
+            source_rect = self.visualItemRect(source_item)
+            center_after = (source_rect.top(), source_rect.left()) < (rect.top(), rect.left())
+        in_zone, after = resolve_between_drop(
+            rect,
+            pos,
+            vertical=True,
+            edge_only=edge_only,
+            edge_ratio=0.28,
+            center_after=center_after,
+        )
+        if not in_zone:
+            return None
+        return target_item, target_key, entries, after
+
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls() or event.mimeData().hasFormat(self.LIBRARY_MIME):
+            between = self._between_context(event)
+            if between is not None:
+                target_item, _key, _entries, after = between
+                self.set_drop_between_target(target_item, after)
+                event.acceptProposedAction()
+                return
             target, valid, _items = self._drop_target_context(event)
             if valid:
                 self._apply_drop_highlight(target)
@@ -1230,6 +1315,12 @@ class TilesetTreeWidget(DropHighlightTreeWidget):
 
     def dragMoveEvent(self, event) -> None:
         if event.mimeData().hasUrls() or event.mimeData().hasFormat(self.LIBRARY_MIME):
+            between = self._between_context(event)
+            if between is not None:
+                target_item, _key, _entries, after = between
+                self.set_drop_between_target(target_item, after)
+                event.acceptProposedAction()
+                return
             target, valid, _items = self._drop_target_context(event)
             if valid:
                 self._apply_drop_highlight(target)
@@ -1261,7 +1352,16 @@ class TilesetTreeWidget(DropHighlightTreeWidget):
             self.clear_drop_target()
 
     def dropEvent(self, event: QDropEvent) -> None:
+        between = self._between_context(event)
         self.clear_drop_target()
+        if between is not None:
+            _target_item, target_key, entries, after = between
+            if self.palette._reorder_library_entries(entries, target_key, after):
+                event.setDropAction(Qt.DropAction.MoveAction)
+                event.accept()
+            else:
+                event.ignore()
+            return
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
         target_item = self.itemAt(pos)
         target_category = normalize_folder_path(
@@ -1477,11 +1577,13 @@ class TilesetPaletteWidget(QWidget):
         config_manager: Optional[ConfigManager] = None,
         parent: Optional[QWidget] = None,
         standalone: bool = True,
+        settings: Optional[QSettings] = None,
     ):
         super().__init__(parent)
         self.asset_manager = asset_manager
         self.config_manager = config_manager or ConfigManager()
         self.standalone = standalone
+        self._settings = settings or QSettings("TileSetMapMaker", "TileSetMapMaker")
         self.active_asset_id: Optional[str] = None
         self.open_tileset_ids: List[str] = []  # For backward compatibility
         self.expanded_folders: List[str] = []
@@ -1528,6 +1630,7 @@ class TilesetPaletteWidget(QWidget):
         self.btn_settings.setToolTip(tr("palette.settings_tooltip"))
         self.txt_library_search.setPlaceholderText(tr("palette.search_placeholder"))
         self.btn_clear_search.setText(tr("palette.search_clear"))
+        self._retranslate_library_sort_combo()
         self.grid_breadcrumb.set_root(tr("grid.root_library"), "")
         self.canvas.update()
         self.refresh_tilesets()
@@ -1873,10 +1976,16 @@ class TilesetPaletteWidget(QWidget):
         )
         for label_key, sort_id in (
             ("palette.sort_name", "name"),
+            ("palette.sort_custom", "custom"),
             ("palette.sort_tile_size", "tile_size"),
             ("palette.sort_recent", "recent"),
         ):
             self.combo_lib_sort.addItem(tr(label_key), sort_id)
+        sort_idx = self.combo_lib_sort.findData(self._library_sort_mode)
+        if sort_idx >= 0:
+            self.combo_lib_sort.blockSignals(True)
+            self.combo_lib_sort.setCurrentIndex(sort_idx)
+            self.combo_lib_sort.blockSignals(False)
         self.combo_lib_sort.currentIndexChanged.connect(self._on_library_sort_changed)
         lib_ctrl.addWidget(self.combo_lib_sort)
 
@@ -1937,6 +2046,9 @@ class TilesetPaletteWidget(QWidget):
             perform_drop=self._grid_perform_library_drop,
             drag_provider=self._grid_drag_payload,
             drag_cleanup=self._grid_drag_cleanup,
+            can_drop_between=self._grid_can_reorder_library,
+            perform_drop_between=self._grid_perform_reorder_library,
+            between_center_after=self._grid_between_center_after_library,
         )
         self.grid_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.grid_list.customContextMenuRequested.connect(self._on_grid_context_menu)
@@ -2031,7 +2143,7 @@ class TilesetPaletteWidget(QWidget):
     def save_splitter_state(self) -> None:
         """Persists the vertical splitter state to QSettings and ConfigManager."""
         state = self.splitter.saveState()
-        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        settings = self._settings
         settings.setValue("tileset_panel/splitter_state", state)
         if self.config_manager:
             b64 = state.toBase64().data().decode("ascii")
@@ -2044,7 +2156,7 @@ class TilesetPaletteWidget(QWidget):
 
     def restore_splitter_state(self) -> None:
         """Restores the vertical splitter state from QSettings or ConfigManager."""
-        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        settings = self._settings
         state = settings.value("tileset_panel/splitter_state")
         if state:
             if isinstance(state, QByteArray) and not state.isEmpty():
@@ -2218,7 +2330,11 @@ class TilesetPaletteWidget(QWidget):
         placed_asset_ids: Set[str] = set()
 
         def _add_category_nodes(cat_node: CategoryNode, parent_item: Optional[QTreeWidgetItem]) -> None:
-            for child_name, child_node in sorted(cat_node.children.items(), key=lambda kv: kv[0].lower()):
+            if self._library_sort_mode == "custom":
+                child_entries = cat_node.ordered_children()
+            else:
+                child_entries = sorted(cat_node.children.items(), key=lambda kv: kv[0].lower())
+            for child_name, child_node in child_entries:
                 folder_item = TilesetTreeItem()
                 folder_item.setData(0, Qt.ItemDataRole.UserRole, "folder")
                 folder_item.setData(0, Qt.ItemDataRole.UserRole + 1, child_node.path)
@@ -2254,27 +2370,36 @@ class TilesetPaletteWidget(QWidget):
         _add_category_nodes(self.asset_manager.category_tree.root, None)
 
         # 2. Add root-level tilesets or any unplaced tilesets
-        for asset in all_tilesets:
-            if asset.id not in placed_asset_ids:
-                # Placed in root or its specified category
-                cat_path = asset.category_path.strip("/")
-                if not cat_path:
-                    t_item = self._create_tileset_tree_item(asset)
-                    self.tree.addTopLevelItem(t_item)
-                    placed_asset_ids.add(asset.id)
+        if self._library_sort_mode == "custom":
+            root_ids = list(self.asset_manager.category_tree.root.asset_ids)
+            root_ids += [a.id for a in all_tilesets if a.id not in root_ids]
+            ordered_root_assets = [
+                asset for aid in root_ids
+                if (asset := self.asset_manager.get_asset(aid)) is not None
+                and asset.id not in placed_asset_ids
+            ]
+        else:
+            ordered_root_assets = [a for a in all_tilesets if a.id not in placed_asset_ids]
+        for asset in ordered_root_assets:
+            # Placed in root or its specified category
+            cat_path = asset.category_path.strip("/")
+            if not cat_path:
+                t_item = self._create_tileset_tree_item(asset)
+                self.tree.addTopLevelItem(t_item)
+                placed_asset_ids.add(asset.id)
+            else:
+                node = self.asset_manager.category_tree.add_category_path(cat_path)
+                if asset.id not in node.asset_ids:
+                    node.asset_ids.append(asset.id)
+                # Will be placed on next cycle or build now
+                t_item = self._create_tileset_tree_item(asset)
+                # Find folder item in tree
+                f_item = self._find_folder_item(cat_path)
+                if f_item:
+                    f_item.addChild(t_item)
                 else:
-                    node = self.asset_manager.category_tree.add_category_path(cat_path)
-                    if asset.id not in node.asset_ids:
-                        node.asset_ids.append(asset.id)
-                    # Will be placed on next cycle or build now
-                    t_item = self._create_tileset_tree_item(asset)
-                    # Find folder item in tree
-                    f_item = self._find_folder_item(cat_path)
-                    if f_item:
-                        f_item.addChild(t_item)
-                    else:
-                        self.tree.addTopLevelItem(t_item)
-                    placed_asset_ids.add(asset.id)
+                    self.tree.addTopLevelItem(t_item)
+                placed_asset_ids.add(asset.id)
 
         has_tilesets = len(all_tilesets) > 0
         self.btn_rename.setEnabled(has_tilesets or self.tree.topLevelItemCount() > 0)
@@ -3440,18 +3565,23 @@ class TilesetPaletteWidget(QWidget):
     # ENHANCED LIBRARY: VIEW MODES, SORTING, FAVORITES & RECENT
     # --------------------------------------------------------------------------
     def _load_library_prefs(self) -> None:
-        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        settings = self._settings
         favs = settings.value("library/favorites", [])
         if isinstance(favs, list):
             self._favorite_asset_ids = {str(x) for x in favs if x}
         rec = settings.value("library/recent", [])
         if isinstance(rec, list):
             self._recent_asset_ids = [str(x) for x in rec if x][:25]
+        sort_mode = str(settings.value("library/sort_mode", "name") or "name")
+        if sort_mode not in ("name", "custom", "tile_size", "recent"):
+            sort_mode = "name"
+        self._library_sort_mode = sort_mode
 
     def _save_library_prefs(self) -> None:
-        settings = QSettings("TileSetMapMaker", "TileSetMapMaker")
+        settings = self._settings
         settings.setValue("library/favorites", sorted(self._favorite_asset_ids))
         settings.setValue("library/recent", self._recent_asset_ids[:25])
+        settings.setValue("library/sort_mode", self._library_sort_mode)
 
     def toggle_favorite_asset(self, asset_id: str) -> bool:
         if asset_id in self._favorite_asset_ids:
@@ -3528,12 +3658,41 @@ class TilesetPaletteWidget(QWidget):
         elif is_grid:
             self._populate_grid_view()
 
+    def _retranslate_library_sort_combo(self) -> None:
+        if not hasattr(self, "combo_lib_sort"):
+            return
+        for label_key, sort_id in (
+            ("palette.sort_name", "name"),
+            ("palette.sort_custom", "custom"),
+            ("palette.sort_tile_size", "tile_size"),
+            ("palette.sort_recent", "recent"),
+        ):
+            index = self.combo_lib_sort.findData(sort_id)
+            if index >= 0:
+                self.combo_lib_sort.setItemText(index, tr(label_key))
+
     def _on_library_sort_changed(self, _index: int) -> None:
         self._library_sort_mode = self.combo_lib_sort.currentData() or "name"
+        self._save_library_prefs()
+        if self._library_sort_mode == "custom":
+            self.refresh_tilesets()
+            return
         if self._library_sort_mode == "name":
             self.tree.sortItems(0, Qt.SortOrder.AscendingOrder)
         if self._library_view_mode == "grid":
             self._populate_grid_view()
+
+    def _activate_custom_sort_mode(self) -> None:
+        """Switch the Sort control to manual order without triggering a rebuild."""
+        if self._library_sort_mode == "custom":
+            return
+        self._library_sort_mode = "custom"
+        idx = self.combo_lib_sort.findData("custom")
+        if idx >= 0:
+            self.combo_lib_sort.blockSignals(True)
+            self.combo_lib_sort.setCurrentIndex(idx)
+            self.combo_lib_sort.blockSignals(False)
+        self._save_library_prefs()
 
     def _on_library_filter_mode_changed(self, _index: int) -> None:
         self._library_filter_mode = self.combo_lib_filter.currentData() or "all"
@@ -3544,15 +3703,7 @@ class TilesetPaletteWidget(QWidget):
         if self._library_view_mode == "grid":
             self._populate_grid_view()
 
-    def _sorted_filtered_tilesets(self) -> List[Asset]:
-        query = self.txt_library_search.text().strip().casefold()
-        assets = self.asset_manager.search_assets(query=query, asset_type=AssetType.TILESET)
-        if self._library_filter_mode == "favorites":
-            assets = [a for a in assets if a.id in self._favorite_asset_ids]
-        elif self._library_filter_mode == "recent":
-            rec_set = set(self._recent_asset_ids)
-            assets = [a for a in assets if a.id in rec_set]
-
+    def _sort_library_assets(self, assets: List[Asset]) -> List[Asset]:
         if self._library_sort_mode == "tile_size":
             assets.sort(
                 key=lambda a: (
@@ -3564,9 +3715,127 @@ class TilesetPaletteWidget(QWidget):
         elif self._library_sort_mode == "recent":
             order = {aid: idx for idx, aid in enumerate(self._recent_asset_ids)}
             assets.sort(key=lambda a: (order.get(a.id, 9999), a.name.casefold()))
+        elif self._library_sort_mode == "custom":
+            ranks = self.asset_manager.custom_asset_rank_map()
+            assets.sort(
+                key=lambda a: (
+                    ranks.get(a.id, 10**9),
+                    manual_order_key(0, a.name),
+                )
+            )
         else:
             assets.sort(key=lambda a: a.name.casefold())
         return assets
+
+    def _sorted_filtered_tilesets(self) -> List[Asset]:
+        query = self.txt_library_search.text().strip().casefold()
+        assets = self.asset_manager.search_assets(query=query, asset_type=AssetType.TILESET)
+        if self._library_filter_mode == "favorites":
+            assets = [a for a in assets if a.id in self._favorite_asset_ids]
+        elif self._library_filter_mode == "recent":
+            rec_set = set(self._recent_asset_ids)
+            assets = [a for a in assets if a.id in rec_set]
+        return self._sort_library_assets(assets)
+
+    def _full_sibling_asset_ids(self, folder_path: str) -> List[str]:
+        clean = normalize_folder_path(folder_path)
+        node = self.asset_manager.category_tree.get_node(clean)
+        if node is None:
+            return []
+        if self._library_sort_mode == "custom":
+            return list(node.asset_ids)
+        tilesets = [
+            asset for asset in self.asset_manager.assets.values()
+            if asset.id in set(node.asset_ids)
+            and asset.asset_type == AssetType.TILESET
+            and normalize_folder_path(asset.category_path) == clean
+        ]
+        ordered = [a.id for a in self._sort_library_assets(tilesets)]
+        for aid in node.asset_ids:
+            if aid not in ordered:
+                ordered.append(aid)
+        return ordered
+
+    def _full_sibling_folder_paths(self, parent_path: str) -> List[str]:
+        clean = normalize_folder_path(parent_path)
+        node = self.asset_manager.category_tree.get_node(clean)
+        if node is None:
+            return []
+        if self._library_sort_mode == "custom":
+            return [child.path for _name, child in node.ordered_children()]
+        return [
+            child.path for _name, child in sorted(
+                node.children.items(), key=lambda kv: kv[0].lower()
+            )
+        ]
+
+    def _reorder_library_entries(
+        self,
+        entries: List[Tuple[str, str]],
+        target_key: Tuple[str, str],
+        after: bool,
+    ) -> bool:
+        if not entries:
+            return False
+        kinds = {kind for kind, _value in entries}
+        if len(kinds) != 1 or not target_key:
+            return False
+        kind = next(iter(kinds))
+        target_kind, target_value = target_key
+        if kind != target_kind:
+            return False
+        try:
+            if kind == "folder":
+                target_parent = folder_parent(target_value)
+                moving_paths = [value for _k, value in entries]
+                if target_value in moving_paths:
+                    return False
+                if any(folder_parent(value) != target_parent for value in moving_paths):
+                    return False
+                base_paths = self._full_sibling_folder_paths(target_parent)
+                base_names = [path.rsplit("/", 1)[-1] for path in base_paths]
+                moving_names = [path.rsplit("/", 1)[-1] for path in moving_paths]
+                target_name = target_value.rsplit("/", 1)[-1]
+                new_names = move_items_before_after(
+                    base_names, moving_names, target_name, after
+                )
+                if not self.asset_manager.set_category_child_order(
+                    target_parent, new_names, self._auto_save_library
+                ):
+                    return False
+            elif kind == "tileset":
+                target_asset = self.asset_manager.get_asset(target_value)
+                if target_asset is None:
+                    return False
+                parent = normalize_folder_path(target_asset.category_path)
+                moving_ids = [value for _k, value in entries]
+                if target_value in moving_ids:
+                    return False
+                for aid in moving_ids:
+                    asset = self.asset_manager.get_asset(aid)
+                    if asset is None or normalize_folder_path(asset.category_path) != parent:
+                        return False
+                base_ids = self._full_sibling_asset_ids(parent)
+                new_ids = move_items_before_after(
+                    base_ids, moving_ids, target_value, after
+                )
+                if not self.asset_manager.set_category_asset_order(
+                    parent, new_ids, self._auto_save_library
+                ):
+                    return False
+            else:
+                return False
+        except (ValueError, OSError) as exc:
+            logger.warning("Library reorder cancelled: %s", exc)
+            QMessageBox.warning(self, tr("palette.move_error_title"), str(exc))
+            return False
+        except Exception as exc:
+            logger.exception("Unexpected library reorder failure")
+            QMessageBox.warning(self, tr("palette.move_error_title"), str(exc))
+            return False
+        self._activate_custom_sort_mode()
+        self.refresh_tilesets()
+        return True
 
     def _grid_is_filtered(self) -> bool:
         return bool(self.txt_library_search.text().strip()) or self._library_filter_mode != "all"
@@ -3587,6 +3856,23 @@ class TilesetPaletteWidget(QWidget):
             if clean:
                 paths.update(folder_ancestors(clean))
         return sorted(paths, key=str.casefold)
+
+    def _ordered_library_child_folders(self, parent_path: str) -> List[str]:
+        clean = normalize_folder_path(parent_path)
+        all_paths = self._library_folder_paths()
+        default_children = direct_child_folders(clean, all_paths)
+        if self._library_sort_mode != "custom":
+            return default_children
+        node = self.asset_manager.category_tree.get_node(clean)
+        ordered: List[str] = []
+        if node is not None:
+            for _name, child in node.ordered_children():
+                if child.path in all_paths and child.path not in ordered:
+                    ordered.append(child.path)
+        for child in default_children:
+            if child not in ordered:
+                ordered.append(child)
+        return ordered
 
     def _library_folder_count(self, folder_path: str) -> int:
         prefix = folder_path + "/" if folder_path else ""
@@ -3625,7 +3911,7 @@ class TilesetPaletteWidget(QWidget):
             self.grid_list.addItem(create_up_tile(folder_parent(self._grid_folder), size))
 
         if not filtered:
-            for child_path in direct_child_folders(self._grid_folder, self._library_folder_paths()):
+            for child_path in self._ordered_library_child_folders(self._grid_folder):
                 count = self._library_folder_count(child_path)
                 tile = create_folder_tile(child_path, count, size)
                 self.grid_list.addItem(tile)
@@ -3636,6 +3922,14 @@ class TilesetPaletteWidget(QWidget):
                 a for a in assets
                 if normalize_folder_path(a.category_path) == self._grid_folder
             ]
+            if self._library_sort_mode == "custom":
+                node = self.asset_manager.category_tree.get_node(self._grid_folder)
+                if node is not None:
+                    rank = {aid: idx for idx, aid in enumerate(node.asset_ids)}
+                    assets = sorted(
+                        assets,
+                        key=lambda a: (rank.get(a.id, 10**9), a.name.casefold()),
+                    )
 
         for asset in assets:
             cache_key = (asset.id, size)
@@ -3735,6 +4029,75 @@ class TilesetPaletteWidget(QWidget):
         if not items:
             return False
         return self._move_library_items(items, normalize_folder_path(target))
+
+    def _grid_can_reorder_library(self, mime, item: QListWidgetItem, after: bool) -> bool:
+        entries = self._decode_library_grid_mime(mime)
+        if not entries or item is None:
+            return False
+        kinds = {kind for kind, _value in entries}
+        if len(kinds) != 1:
+            return False
+        kind = next(iter(kinds))
+        if not all(self.tree._key_is_valid(key) for key in entries):
+            return False
+        item_kind = grid_item_kind(item)
+        value = grid_item_value(item)
+        if item_kind == GRID_KIND_FOLDER:
+            if kind != "folder" or not value:
+                return False
+            target_path = normalize_folder_path(value)
+            moving = [normalize_folder_path(v) for _k, v in entries]
+            if target_path in moving:
+                return False
+            target_parent = folder_parent(target_path)
+            return all(folder_parent(path) == target_parent for path in moving)
+        if item_kind == "item":
+            if kind != "tileset" or not value:
+                return False
+            target_asset = self.asset_manager.get_asset(value)
+            if target_asset is None:
+                return False
+            parent = normalize_folder_path(target_asset.category_path)
+            moving = [v for _k, v in entries]
+            if value in moving:
+                return False
+            for aid in moving:
+                asset = self.asset_manager.get_asset(aid)
+                if asset is None or normalize_folder_path(asset.category_path) != parent:
+                    return False
+            return True
+        return False
+
+    def _grid_perform_reorder_library(self, mime, item: QListWidgetItem, after: bool) -> bool:
+        entries = self._decode_library_grid_mime(mime)
+        if not entries or item is None or not self._grid_can_reorder_library(mime, item, after):
+            return False
+        kind = grid_item_kind(item)
+        value = grid_item_value(item) or ""
+        target_key = ("folder", normalize_folder_path(value)) if kind == GRID_KIND_FOLDER else ("tileset", value)
+        return self._reorder_library_entries(entries, target_key, after)
+
+    def _grid_between_center_after_library(self, mime, item: QListWidgetItem) -> Optional[bool]:
+        entries = self._decode_library_grid_mime(mime)
+        if not entries or item is None:
+            return None
+        kind, value = entries[0]
+        source_item = None
+        for index in range(self.grid_list.count()):
+            candidate = self.grid_list.item(index)
+            if candidate is None:
+                continue
+            if kind == "folder" and grid_item_kind(candidate) == GRID_KIND_FOLDER and grid_item_value(candidate) == value:
+                source_item = candidate
+                break
+            if kind == "tileset" and grid_item_kind(candidate) == "item" and grid_item_value(candidate) == value:
+                source_item = candidate
+                break
+        if source_item is None or source_item is item:
+            return None
+        source_rect = self.grid_list.visualItemRect(source_item)
+        target_rect = self.grid_list.visualItemRect(item)
+        return (source_rect.top(), source_rect.left()) < (target_rect.top(), target_rect.left())
 
     def _grid_drag_payload(self):
         grid = self.grid_list

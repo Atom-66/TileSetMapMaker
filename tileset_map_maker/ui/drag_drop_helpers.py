@@ -241,6 +241,51 @@ def paint_between_drop_indicator(painter: QPainter, rect: QRect, accent: QColor,
     painter.restore()
 
 
+def paint_between_drop_indicator_vertical(painter: QPainter, rect: QRect, accent: QColor, after: bool) -> None:
+    """Paint a vertical insertion bar indicating reordering between grid tiles."""
+    if rect.isEmpty():
+        return
+    painter.save()
+    x = rect.right() if after else rect.left()
+    painter.setPen(QPen(accent, 3.0))
+    painter.drawLine(x, rect.top() + 2, x, rect.bottom() - 2)
+    painter.setBrush(accent)
+    painter.setPen(Qt.PenStyle.NoPen)
+    radius = 3
+    painter.drawEllipse(QPoint(x, rect.top() + 3), radius, radius)
+    painter.drawEllipse(QPoint(x, rect.bottom() - 3), radius, radius)
+    painter.restore()
+
+
+def resolve_between_drop(
+    rect: QRect,
+    pos: QPoint,
+    *,
+    vertical: bool = True,
+    edge_only: bool = False,
+    edge_ratio: float = 0.28,
+    center_after: Optional[bool] = None,
+) -> Tuple[bool, bool]:
+    """Return (is_between_zone, after) for a pointer inside an item rect.
+
+    ``edge_only=True`` reserves the middle of the rect for a folder drop target,
+    while ``edge_only=False`` treats the whole item as an insertion target.
+    """
+    if rect.isEmpty():
+        return False, False
+    ratio = max(0.1, min(0.45, float(edge_ratio)))
+    if vertical:
+        relative = (pos.y() - rect.top()) / float(max(1, rect.height()))
+    else:
+        relative = (pos.x() - rect.left()) / float(max(1, rect.width()))
+    relative = max(0.0, min(1.0, relative))
+    if edge_only and ratio < relative < (1.0 - ratio):
+        return False, False
+    if abs(relative - 0.5) <= 0.03 and center_after is not None:
+        return True, bool(center_after)
+    return True, relative >= 0.5
+
+
 class DropHighlightTreeWidget(QTreeWidget):
     """QTreeWidget with theme-accented drop target highlight and Escape cleanup."""
 

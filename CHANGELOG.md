@@ -4,6 +4,17 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.16.0] - 2026-12-31
+
+### Added — Manual drag & drop ordering in Tileset Library, Stamps and Paths
+- **New Custom (Manual Order) sort mode (`tileset_palette_widget.py`, `stamps_panel.py`, `paths_panel.py`, `localization.py`):** The Sort control in all three libraries now includes `Sort: Custom (Manual Order)` / `Sortuj: Ręcznie (kolejność ręczna)`. Dragging an item or folder between two siblings automatically switches the panel to this mode instead of silently ignoring the drop, and the selected sort mode is persisted between sessions alongside existing automatic sorts (name, tile size, recent, created, source, generation mode, stamp size/layers).
+- **Tree/list and grid reordering (`drag_drop_helpers.py`, `grid_folder_view.py`, `core/manual_order.py`):** Shared ordering helpers move single or multi-selected entries before/after a target while preserving relative order. Tree/list views distinguish dropping **into** a folder (existing full-row theme-accent highlight) from dropping **between** items (thin accent insertion line from the central `ThemeManager`); grid views use the same accent insertion bar/line while folder tiles keep their centered drop-into-folder zone. Multi-selection, self/descendant guards and existing folder moves remain intact.
+- **Per-folder manual order persistence:**
+  - **Tileset Library:** Asset order is stored in each category node's `asset_ids` and folder order in a new `child_order` list, serialized in both the app library config and `.tmmap` `category_tree`; new assets/folders append at the end and removed entries are sanitized safely.
+  - **Stamps:** `StampPreset` gains a persisted `sort_order` saved in global stamp JSON, project stamps and `.tmmap`; `StampManager` stores per-parent `folder_order` in global library JSON and project `.tmmap` stamps metadata, appending new/moved stamps and folders at the end while removing stale entries.
+  - **Paths:** `RPGAutotile.sort_order` is assigned per folder and restored from autotile config / `.tmmap`; per-parent folder order is stored in app settings and remapped on folder rename/move. New paths/moved paths append at the end, and archived/deleted paths do not break saved order.
+- **Focused regression tests (`tests/test_manual_order_drag_drop.py`):** Covers root and subfolder reordering (single and multi-select), folder reordering in tree and grid, auto-switch to Custom mode, theme-accent insertion indicators verified offscreen with a custom accent, persistence across config/JSON/`.tmmap` save-load and restart, filter/view-mode changes, safely appended new items/removed items, and untouched automatic sort modes.
+
 ## [9.15.2] - 2026-12-31
 
 ### Fixed — Readable checked/toggle icons in View and other menus

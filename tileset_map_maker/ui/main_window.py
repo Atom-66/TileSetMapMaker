@@ -236,7 +236,11 @@ class MainWindow(QMainWindow):
 
         # 2. Tileset Palette coordinator (supports separate preview & library docks)
         self.tileset_palette = TilesetPaletteWidget(
-            self.asset_manager, config_manager=self.config_manager, parent=self, standalone=False
+            self.asset_manager,
+            config_manager=self.config_manager,
+            parent=self,
+            standalone=False,
+            settings=self._app_settings,
         )
         self.tileset_palette.autotile_engine = self.autotile_engine
         self.tileset_palette.refresh_autotiles()
@@ -273,6 +277,7 @@ class MainWindow(QMainWindow):
             self.asset_manager,
             get_paint_item=self._get_current_stamp_paint_item,
             get_project_tile_size=lambda: self.project.tile_size,
+            settings=self._app_settings,
             parent=self.stamps_dock,
         )
         self.stamps_dock.setWidget(

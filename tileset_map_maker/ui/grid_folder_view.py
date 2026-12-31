@@ -27,7 +27,10 @@ from .drag_drop_helpers import (
     folder_ancestors,
     folder_name,
     normalize_folder_path,
+    paint_between_drop_indicator,
+    paint_between_drop_indicator_vertical,
     paint_folder_drop_highlight,
+    resolve_between_drop,
     theme_token_color,
 )
 from .icons import IconFactory
@@ -215,10 +218,15 @@ class FolderGridList(QListWidget):
         self._pressed_item: Optional[QListWidgetItem] = None
         self._drop_target_item: Optional[QListWidgetItem] = None
         self._drop_empty = False
+        self._drop_between_item: Optional[QListWidgetItem] = None
+        self._drop_between_after = False
         self._escape_filter_installed = False
         self._default_target: Callable[[], str] = lambda: ""
         self._can_drop: Callable[[object, str], bool] = lambda _mime, _target: False
         self._perform_drop: Callable[[object, str], bool] = lambda _mime, _target: False
+        self._can_drop_between: Optional[Callable[[object, QListWidgetItem, bool], bool]] = None
+        self._perform_drop_between: Optional[Callable[[object, QListWidgetItem, bool], bool]] = None
+        self._between_center_after: Optional[Callable[[object, QListWidgetItem], Optional[bool]]] = None
         self._drag_provider: Optional[Callable[[], Optional[Tuple[QIcon, str, int, str, bytes]]]] = None
         self._drag_cleanup: Optional[Callable[[], None]] = None
 
@@ -245,12 +253,18 @@ class FolderGridList(QListWidget):
         perform_drop: Callable[[object, str], bool],
         drag_provider: Optional[Callable[[], Optional[Tuple[QIcon, str, int, str, bytes]]]] = None,
         drag_cleanup: Optional[Callable[[], None]] = None,
+        can_drop_between: Optional[Callable[[object, QListWidgetItem, bool], bool]] = None,
+        perform_drop_between: Optional[Callable[[object, QListWidgetItem, bool], bool]] = None,
+        between_center_after: Optional[Callable[[object, QListWidgetItem], Optional[bool]]] = None,
     ) -> None:
         self._default_target = default_target
         self._can_drop = can_drop
         self._perform_drop = perform_drop
         self._drag_provider = drag_provider
         self._drag_cleanup = drag_cleanup
+        self._can_drop_between = can_drop_between
+        self._perform_drop_between = perform_drop_between
+        self._between_center_after = between_center_after
 
     # -- selection / drag source ----------------------------------------
     def mousePressEvent(self, event) -> None:
@@ -277,9 +291,15 @@ class FolderGridList(QListWidget):
 
     # -- drop target highlight ------------------------------------------
     def set_drop_target_item(self, item: Optional[QListWidgetItem]) -> None:
-        changed = item is not self._drop_target_item or self._drop_empty
+        changed = (
+            item is not self._drop_target_item
+            or self._drop_empty
+            or self._drop_between_item is not None
+        )
         self._drop_target_item = item
         self._drop_empty = False
+        self._drop_between_item = None
+        self._drop_between_after = False
         if item is not None:
             self._install_escape_filter()
         else:
@@ -288,27 +308,70 @@ class FolderGridList(QListWidget):
             self.viewport().update()
 
     def set_drop_target_empty(self) -> None:
-        changed = not self._drop_empty or self._drop_target_item is not None
+        changed = (
+            not self._drop_empty
+            or self._drop_target_item is not None
+            or self._drop_between_item is not None
+        )
         self._drop_target_item = None
+        self._drop_between_item = None
+        self._drop_between_after = False
         self._drop_empty = True
         self._install_escape_filter()
         if changed:
             self.viewport().update()
 
+    def set_drop_between_target(self, item: Optional[QListWidgetItem], after: bool = False) -> None:
+        changed = (
+            item is not self._drop_between_item
+            or bool(after) != self._drop_between_after
+            or self._drop_target_item is not None
+            or self._drop_empty
+        )
+        self._drop_target_item = None
+        self._drop_empty = False
+        self._drop_between_item = item
+        self._drop_between_after = bool(after)
+        if item is not None:
+            self._install_escape_filter()
+        else:
+            self._remove_escape_filter()
+        if changed:
+            self.viewport().update()
+
     def clear_drop_target(self) -> None:
-        if self._drop_target_item is None and not self._drop_empty and not self._escape_filter_installed:
+        if (
+            self._drop_target_item is None
+            and not self._drop_empty
+            and self._drop_between_item is None
+            and not self._escape_filter_installed
+        ):
             return
         self._drop_target_item = None
         self._drop_empty = False
+        self._drop_between_item = None
+        self._drop_between_after = False
         self._remove_escape_filter()
         self.viewport().update()
 
     def has_drop_target(self) -> bool:
-        return self._drop_target_item is not None or self._drop_empty
+        return (
+            self._drop_target_item is not None
+            or self._drop_empty
+            or self._drop_between_item is not None
+        )
 
     @property
     def drop_target_item(self) -> Optional[QListWidgetItem]:
         return self._drop_target_item
+
+    @property
+    def drop_between_item(self) -> Optional[QListWidgetItem]:
+        return self._drop_between_item
+
+    @property
+    def drop_between_after(self) -> bool:
+        return self._drop_between_after
 
     def _install_escape_filter(self) -> None:
         app = QApplication.instance()
@@ -336,7 +399,22 @@ class FolderGridList(QListWidget):
             return
         painter = QPainter(self.viewport())
         accent = accent_color()
-        if self._drop_target_item is not None:
+        if self._drop_between_item is not None:
+            try:
+                if self.row(self._drop_between_item) >= 0:
+                    rect = self.visualItemRect(self._drop_between_item)
+                    if not rect.isEmpty():
+                        if self.viewMode() == QListView.ViewMode.IconMode:
+                            paint_between_drop_indicator_vertical(
+                                painter, rect, accent, self._drop_between_after
+                            )
+                        else:
+                            paint_between_drop_indicator(
+                                painter, rect.adjusted(2, 0, -2, 0), accent, self._drop_between_after
+                            )
+            except RuntimeError:
+                self._drop_between_item = None
+        elif self._drop_target_item is not None:
             try:
                 if self.row(self._drop_target_item) >= 0:
                     rect = self.visualItemRect(self._drop_target_item)
@@ -354,9 +432,12 @@ class FolderGridList(QListWidget):
             painter.drawRoundedRect(rect, 4.0, 4.0)
         painter.end()
 
+    def _event_pos(self, event):
+        return event.position().toPoint() if hasattr(event, "position") else event.pos()
+
     def _resolve_drop(self, event) -> Tuple[Optional[str], bool]:
         """Return (target_folder, is_folder_tile) for a drag position."""
-        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        pos = self._event_pos(event)
         item = self.itemAt(pos)
         if item is None:
             return self._default_target(), False
@@ -367,6 +448,65 @@ class FolderGridList(QListWidget):
             return None, False
         return normalize_folder_path(value), True
 
+    def _between_after_for(self, mime, item: QListWidgetItem, rect, vertical: bool) -> Tuple[bool, bool]:
+        center_after = None
+        if self._between_center_after is not None:
+            try:
+                center_after = self._between_center_after(mime, item)
+            except Exception:
+                center_after = None
+        return resolve_between_drop(
+            rect,
+            self._current_drop_pos,
+            vertical=vertical,
+            edge_only=(grid_item_kind(item) == GRID_KIND_FOLDER),
+            edge_ratio=0.30,
+            center_after=center_after,
+        )
+
+    def _resolve_drop_plan(self, event) -> dict:
+        mime = event.mimeData()
+        pos = self._event_pos(event)
+        self._current_drop_pos = pos
+        item = self.itemAt(pos)
+        plan = {
+            "item": item,
+            "target": None,
+            "on_folder": False,
+            "between_item": None,
+            "between_after": False,
+            "can": False,
+        }
+        if item is None:
+            target = self._default_target()
+            plan["target"] = target
+            plan["can"] = bool(self._can_drop(mime, target))
+            return plan
+
+        kind = grid_item_kind(item)
+        value = grid_item_value(item)
+        if kind in (GRID_KIND_FOLDER, GRID_KIND_ITEM):
+            rect = self.visualItemRect(item)
+            vertical = self.viewMode() != QListView.ViewMode.IconMode
+            in_zone, after = self._between_after_for(mime, item, rect, vertical)
+            if (
+                in_zone
+                and self._can_drop_between is not None
+                and self._can_drop_between(mime, item, after)
+            ):
+                plan["between_item"] = item
+                plan["between_after"] = after
+                plan["can"] = True
+                return plan
+            if kind == GRID_KIND_FOLDER and value is not None:
+                target = normalize_folder_path(value)
+                plan["target"] = target
+                plan["on_folder"] = True
+                plan["can"] = bool(self._can_drop(mime, target))
+                return plan
+            return plan
+        return plan
+
     def _apply_drop_highlight(self, item: Optional[QListWidgetItem], target: Optional[str], on_folder: bool) -> None:
         if on_folder and item is not None:
             self.set_drop_target_item(item)
@@ -375,29 +515,53 @@ class FolderGridList(QListWidget):
         else:
             self.clear_drop_target()
 
+    def _apply_plan_highlight(self, plan: dict) -> None:
+        if plan["between_item"] is not None:
+            self.set_drop_between_target(plan["between_item"], plan["between_after"])
+        elif plan["target"] is None or not plan["can"]:
+            self.clear_drop_target()
+        elif plan["on_folder"] and plan["item"] is not None:
+            self.set_drop_target_item(plan["item"])
+        else:
+            self.set_drop_target_empty()
+
     def dragEnterEvent(self, event) -> None:
-        target, on_folder = self._resolve_drop(event)
-        if target is None or not self._can_drop(event.mimeData(), target):
+        plan = self._resolve_drop_plan(event)
+        if not plan["can"]:
             self.clear_drop_target()
             event.ignore()
             return
-        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
-        self._apply_drop_highlight(self.itemAt(pos), target, on_folder)
+        self._apply_plan_highlight(plan)
         event.acceptProposedAction()
 
     def dragMoveEvent(self, event) -> None:
-        target, on_folder = self._resolve_drop(event)
-        if target is None or not self._can_drop(event.mimeData(), target):
+        plan = self._resolve_drop_plan(event)
+        if not plan["can"]:
             self.clear_drop_target()
             event.ignore()
             return
-        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
-        self._apply_drop_highlight(self.itemAt(pos), target, on_folder)
+        self._apply_plan_highlight(plan)
         event.acceptProposedAction()
 
     def dropEvent(self, event) -> None:
-        target, _on_folder = self._resolve_drop(event)
+        plan = self._resolve_drop_plan(event)
         self.clear_drop_target()
+        if not plan["can"]:
+            event.ignore()
+            return
+        if plan["between_item"] is not None:
+            if (
+                self._perform_drop_between is not None
+                and self._perform_drop_between(
+                    event.mimeData(), plan["between_item"], plan["between_after"]
+                )
+            ):
+                event.setDropAction(Qt.DropAction.MoveAction)
+                event.accept()
+            else:
+                event.ignore()
+            return
+        target = plan["target"]
         if target is None or not self._can_drop(event.mimeData(), target):
             event.ignore()
             return

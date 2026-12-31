@@ -5,7 +5,7 @@
 import json
 from typing import Any, Callable, List, Optional, Tuple
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QSettings, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QDrag, QIcon
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.localization import get_localization, tr
+from ..core.manual_order import move_items_before_after
 from ..core.stamp_manager import StampManager
 from ..models.stamp import StampPreset
 from .dialogs.stamp_dialogs import MissingTilesetRemapDialog, StampEditorDialog
@@ -41,6 +42,7 @@ from .drag_drop_helpers import (
     folder_parent,
     normalize_folder_path,
     remap_folder_path,
+    resolve_between_drop,
 )
 from .grid_folder_view import (
     FolderGridList,
@@ -179,6 +181,47 @@ class StampsFolderTree(DropHighlightTreeWidget):
             return normalize_folder_path(item.data(0, Qt.ItemDataRole.UserRole + 1))
         return None  # "All folders" or unknown
 
+    def _folder_between_context(self, event):
+        mime = event.mimeData()
+        if not mime.hasFormat(STAMP_FOLDER_MIME) or mime.hasFormat(STAMP_MIME):
+            return None
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        target_item = self.itemAt(pos)
+        if target_item is None or target_item.data(0, Qt.ItemDataRole.UserRole) != "folder":
+            return None
+        target_path = normalize_folder_path(target_item.data(0, Qt.ItemDataRole.UserRole + 1))
+        if not target_path:
+            return None
+        try:
+            data = json.loads(bytes(mime.data(STAMP_FOLDER_MIME)).decode("utf-8"))
+            old_path = normalize_folder_path(data.get("folder"))
+        except Exception:
+            return None
+        if not old_path or old_path == target_path:
+            return None
+        existing = set(self.panel.stamp_manager.list_folders())
+        if old_path not in existing:
+            return None
+        if folder_parent(old_path) != folder_parent(target_path):
+            return None
+        rect = self.visualItemRect(target_item)
+        center_after = True
+        source_item = self._find_item_for_target(old_path)
+        if source_item is not None and source_item is not target_item:
+            source_rect = self.visualItemRect(source_item)
+            center_after = (source_rect.top(), source_rect.left()) < (rect.top(), rect.left())
+        in_zone, after = resolve_between_drop(
+            rect,
+            pos,
+            vertical=True,
+            edge_only=True,
+            edge_ratio=0.28,
+            center_after=center_after,
+        )
+        if not in_zone:
+            return None
+        return target_item, old_path, target_path, after
+
     def _find_item_for_target(self, target: str) -> Optional[QTreeWidgetItem]:
         stack = [self.topLevelItem(i) for i in range(self.topLevelItemCount())]
         while stack:
@@ -234,6 +277,12 @@ class StampsFolderTree(DropHighlightTreeWidget):
             return None
 
     def dragEnterEvent(self, event) -> None:
+        between = self._folder_between_context(event)
+        if between is not None:
+            target_item, _old, _target, after = between
+            self.set_drop_between_target(target_item, after)
+            event.acceptProposedAction()
+            return
         parsed = self._parse_drop(event)
         if parsed is None:
             self.clear_drop_target()
@@ -246,6 +295,12 @@ class StampsFolderTree(DropHighlightTreeWidget):
         event.acceptProposedAction()
 
     def dragMoveEvent(self, event) -> None:
+        between = self._folder_between_context(event)
+        if between is not None:
+            target_item, _old, _target, after = between
+            self.set_drop_between_target(target_item, after)
+            event.acceptProposedAction()
+            return
         parsed = self._parse_drop(event)
         if parsed is None:
             self.clear_drop_target()
@@ -258,6 +313,16 @@ class StampsFolderTree(DropHighlightTreeWidget):
         event.acceptProposedAction()
 
     def dropEvent(self, event) -> None:
+        between = self._folder_between_context(event)
+        if between is not None:
+            self.clear_drop_target()
+            _target_item, old_path, target_path, after = between
+            if self.panel._reorder_folders_to_target([old_path], target_path, after):
+                event.setDropAction(Qt.DropAction.MoveAction)
+                event.accept()
+            else:
+                event.ignore()
+            return
         parsed = self._parse_drop(event)
         self.clear_drop_target()
         if parsed is None:
@@ -308,6 +373,7 @@ class StampsLibraryPanel(QWidget):
         *,
         get_paint_item: Optional[Callable[[], Any]] = None,
         get_project_tile_size: Optional[Callable[[], int]] = None,
+        settings: Optional[QSettings] = None,
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
@@ -316,6 +382,7 @@ class StampsLibraryPanel(QWidget):
         self.asset_manager = asset_manager
         self._get_paint_item = get_paint_item
         self._get_project_tile_size = get_project_tile_size
+        self._settings = settings or QSettings("TileSetMapMaker", "TileSetMapMaker")
 
         self._view_mode: str = "grid"  # "grid", "list", "compact"
         self._thumb_size: int = 56
@@ -398,7 +465,7 @@ class StampsLibraryPanel(QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
         self._populate_sort_combo()
-        self.cmb_sort.currentIndexChanged.connect(self.refresh)
+        self.cmb_sort.currentIndexChanged.connect(self._on_sort_changed)
         controls.addWidget(self.cmb_sort)
         root.addLayout(controls)
 
@@ -433,6 +500,9 @@ class StampsLibraryPanel(QWidget):
             default_target=self._grid_default_drop_target,
             can_drop=self._grid_can_drop_stamps,
             perform_drop=self._grid_perform_stamps_drop,
+            can_drop_between=self._grid_can_reorder_stamps,
+            perform_drop_between=self._grid_perform_reorder_stamps,
+            between_center_after=self._grid_between_center_after_stamps,
         )
         self.list_stamps.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list_stamps.setResizeMode(QListView.ResizeMode.Adjust)
@@ -482,11 +552,16 @@ class StampsLibraryPanel(QWidget):
         self.cmb_filter.blockSignals(False)
 
     def _populate_sort_combo(self) -> None:
-        current = self.cmb_sort.currentData() if self.cmb_sort.count() else "name"
+        current = self.cmb_sort.currentData() if self.cmb_sort.count() else None
+        if current is None:
+            current = str(self._settings.value("stamps_panel/sort_mode", "name") or "name")
+        if current not in ("name", "custom", "size", "layers", "recent"):
+            current = "name"
         self.cmb_sort.blockSignals(True)
         self.cmb_sort.clear()
         for key, label_key in (
             ("name", "stamp.sort.name"),
+            ("custom", "stamp.sort.custom"),
             ("size", "stamp.sort.size"),
             ("layers", "stamp.sort.layers"),
             ("recent", "stamp.sort.recent"),
@@ -496,6 +571,22 @@ class StampsLibraryPanel(QWidget):
         if idx >= 0:
             self.cmb_sort.setCurrentIndex(idx)
         self.cmb_sort.blockSignals(False)
+
+    def _on_sort_changed(self, _index: int) -> None:
+        mode = str(self.cmb_sort.currentData() or "name")
+        self._settings.setValue("stamps_panel/sort_mode", mode)
+        self.refresh()
+
+    def _activate_custom_sort_mode(self) -> None:
+        mode = str(self.cmb_sort.currentData() or "name")
+        if mode == "custom":
+            return
+        idx = self.cmb_sort.findData("custom")
+        if idx >= 0:
+            self.cmb_sort.blockSignals(True)
+            self.cmb_sort.setCurrentIndex(idx)
+            self.cmb_sort.blockSignals(False)
+        self._settings.setValue("stamps_panel/sort_mode", "custom")
 
     def _find_folder_tree_item(self, path: str, kind: Optional[str] = None) -> Optional[QTreeWidgetItem]:
         clean_path = normalize_folder_path(path)
@@ -532,23 +623,28 @@ class StampsLibraryPanel(QWidget):
         root_item.setData(0, Qt.ItemDataRole.UserRole + 1, "")
 
         nodes = {}
-        for path in self.stamp_manager.list_folders():
-            clean = normalize_folder_path(path)
-            if not clean:
-                continue
-            parent_path = folder_parent(clean)
-            parent_item = nodes.get(parent_path)
-            name = folder_name(clean)
-            if parent_item is not None:
-                item = QTreeWidgetItem(parent_item, [name])
+        def add_children(parent_path: str, parent_item: Optional[QTreeWidgetItem]) -> None:
+            if self._stamp_custom_sort_active():
+                child_paths = self.stamp_manager.ordered_child_folders(parent_path)
             else:
-                item = QTreeWidgetItem(self.folder_tree, [name])
-            item.setIcon(0, folder_icon)
-            item.setData(0, Qt.ItemDataRole.UserRole, "folder")
-            item.setData(0, Qt.ItemDataRole.UserRole + 1, clean)
-            item.setToolTip(0, clean)
-            item.setExpanded(clean in self._expanded_folders)
-            nodes[clean] = item
+                child_paths = direct_child_folders(parent_path, self.stamp_manager.list_folders())
+            for child in child_paths:
+                clean = normalize_folder_path(child)
+                if not clean:
+                    continue
+                name = folder_name(clean)
+                if parent_item is not None:
+                    item = QTreeWidgetItem(parent_item, [name])
+                else:
+                    item = QTreeWidgetItem(self.folder_tree, [name])
+                item.setIcon(0, folder_icon)
+                item.setData(0, Qt.ItemDataRole.UserRole, "folder")
+                item.setData(0, Qt.ItemDataRole.UserRole + 1, clean)
+                item.setToolTip(0, clean)
+                item.setExpanded(clean in self._expanded_folders)
+                nodes[clean] = item
+                add_children(clean, item)
+        add_children("", None)
 
         if selected_filter is None:
             target_item = all_item
@@ -679,10 +775,14 @@ class StampsLibraryPanel(QWidget):
         filt = self.cmb_filter.currentData() or "all"
         return filt if filt in ("global", "project") else "all"
 
+    def _stamp_custom_sort_active(self) -> bool:
+        return str(self.cmb_sort.currentData() or "name") == "custom"
+
     def _stamp_direct_child_folders(self) -> List[str]:
-        all_folders = self.stamp_manager.list_folders()
         current = "" if self._folder_filter is None else normalize_folder_path(self._folder_filter)
-        return direct_child_folders(current, all_folders)
+        if self._stamp_custom_sort_active():
+            return self.stamp_manager.ordered_child_folders(current)
+        return direct_child_folders(current, self.stamp_manager.list_folders())
 
     def _stamp_folder_count(self, folder_path: str) -> int:
         scope = self._stamp_scope_filter()
@@ -915,6 +1015,153 @@ class StampsLibraryPanel(QWidget):
         if kind == "stamps":
             return self._move_stamps_to_folder(payload, target_clean)
         return self._move_stamp_folder(payload, target_clean)
+
+    def _base_stamp_ids_in_folder(self, folder: str) -> List[str]:
+        clean = normalize_folder_path(folder)
+        sort_by = str(self.cmb_sort.currentData() or "name")
+        ordered = self.stamp_manager.query_stamps(
+            scope="all",
+            folder=clean,
+            sort_by=sort_by,
+        )
+        return [
+            s.id for s in ordered
+            if normalize_folder_path(s.folder) == clean
+        ]
+
+    def _reorder_stamps_to_target(self, moving_ids: List[str], target_id: str, after: bool) -> bool:
+        target = self.stamp_manager.get_stamp(target_id)
+        if target is None or not moving_ids or target_id in moving_ids:
+            return False
+        clean = normalize_folder_path(target.folder)
+        for sid in moving_ids:
+            preset = self.stamp_manager.get_stamp(sid)
+            if preset is None or normalize_folder_path(preset.folder) != clean:
+                return False
+        base_ids = self._base_stamp_ids_in_folder(clean)
+        if target_id not in base_ids:
+            return False
+        new_ids = move_items_before_after(base_ids, moving_ids, target_id, after)
+        if not self.stamp_manager.reorder_stamps(clean, new_ids):
+            return False
+        self._activate_custom_sort_mode()
+        self.refresh()
+        return True
+
+    def _base_folder_paths_in_parent(self, parent_path: str) -> List[str]:
+        parent = normalize_folder_path(parent_path)
+        if self._stamp_custom_sort_active():
+            return list(self.stamp_manager.ordered_child_folders(parent))
+        return direct_child_folders(parent, self.stamp_manager.list_folders())
+
+    def _reorder_folders_to_target(self, moving_paths: List[str], target_path: str, after: bool) -> bool:
+        target = normalize_folder_path(target_path)
+        moving = [normalize_folder_path(p) for p in moving_paths if normalize_folder_path(p)]
+        if not target or not moving or target in moving:
+            return False
+        existing = set(self.stamp_manager.list_folders())
+        if target not in existing:
+            return False
+        parent = folder_parent(target)
+        for path in moving:
+            if path not in existing or folder_parent(path) != parent:
+                return False
+        base_paths = self._base_folder_paths_in_parent(parent)
+        new_paths = move_items_before_after(base_paths, moving, target, after)
+        if not self.stamp_manager.reorder_folders(parent, new_paths):
+            return False
+        self._activate_custom_sort_mode()
+        self.refresh()
+        return True
+
+    def _parse_stamp_single_folder_mime(self, mime) -> Optional[str]:
+        if mime is None or not mime.hasFormat(STAMP_FOLDER_MIME) or mime.hasFormat(STAMP_MIME):
+            return None
+        try:
+            data = json.loads(bytes(mime.data(STAMP_FOLDER_MIME)).decode("utf-8"))
+            path = normalize_folder_path(data.get("folder"))
+            return path or None
+        except Exception:
+            return None
+
+    def _grid_can_reorder_stamps(self, mime, item: QListWidgetItem, after: bool) -> bool:
+        if item is None:
+            return False
+        kind = grid_item_kind(item)
+        value = grid_item_value(item)
+        if kind == GRID_KIND_FOLDER:
+            if not value:
+                return False
+            old_path = self._parse_stamp_single_folder_mime(mime)
+            if not old_path or old_path == normalize_folder_path(value):
+                return False
+            if old_path not in set(self.stamp_manager.list_folders()):
+                return False
+            return folder_parent(old_path) == folder_parent(normalize_folder_path(value))
+        if kind == "item":
+            if mime is None or not mime.hasFormat(STAMP_MIME) or mime.hasFormat(STAMP_FOLDER_MIME):
+                return False
+            try:
+                data = json.loads(bytes(mime.data(STAMP_MIME)).decode("utf-8"))
+                ids = [str(sid) for sid in data.get("ids", []) if sid]
+            except Exception:
+                return False
+            target = self.stamp_manager.get_stamp(value)
+            if target is None or not ids or value in ids:
+                return False
+            folder = normalize_folder_path(target.folder)
+            for sid in ids:
+                preset = self.stamp_manager.get_stamp(sid)
+                if preset is None or normalize_folder_path(preset.folder) != folder:
+                    return False
+            return True
+        return False
+
+    def _grid_perform_reorder_stamps(self, mime, item: QListWidgetItem, after: bool) -> bool:
+        if not self._grid_can_reorder_stamps(mime, item, after):
+            return False
+        kind = grid_item_kind(item)
+        value = grid_item_value(item) or ""
+        if kind == GRID_KIND_FOLDER:
+            old_path = self._parse_stamp_single_folder_mime(mime)
+            if not old_path:
+                return False
+            return self._reorder_folders_to_target([old_path], value, after)
+        try:
+            data = json.loads(bytes(mime.data(STAMP_MIME)).decode("utf-8"))
+            ids = [str(sid) for sid in data.get("ids", []) if sid]
+        except Exception:
+            return False
+        return self._reorder_stamps_to_target(ids, value, after)
+
+    def _grid_between_center_after_stamps(self, mime, item: QListWidgetItem) -> Optional[bool]:
+        if item is None:
+            return None
+        source_item = None
+        if mime is not None and mime.hasFormat(STAMP_MIME) and not mime.hasFormat(STAMP_FOLDER_MIME):
+            try:
+                data = json.loads(bytes(mime.data(STAMP_MIME)).decode("utf-8"))
+                ids = [str(sid) for sid in data.get("ids", []) if sid]
+            except Exception:
+                ids = []
+            source_id = ids[0] if ids else None
+            for index in range(self.list_stamps.count()):
+                candidate = self.list_stamps.item(index)
+                if candidate is not None and grid_item_kind(candidate) == "item" and grid_item_value(candidate) == source_id:
+                    source_item = candidate
+                    break
+        elif mime is not None and mime.hasFormat(STAMP_FOLDER_MIME):
+            source_path = self._parse_stamp_single_folder_mime(mime)
+            for index in range(self.list_stamps.count()):
+                candidate = self.list_stamps.item(index)
+                if candidate is not None and grid_item_kind(candidate) == GRID_KIND_FOLDER and grid_item_value(candidate) == source_path:
+                    source_item = candidate
+                    break
+        if source_item is None or source_item is item:
+            return None
+        source_rect = self.list_stamps.visualItemRect(source_item)
+        target_rect = self.list_stamps.visualItemRect(item)
+        return (source_rect.top(), source_rect.left()) < (target_rect.top(), target_rect.left())
 
     def _show_context_menu(self, pos) -> None:
         menu_item = self.list_stamps.itemAt(pos)

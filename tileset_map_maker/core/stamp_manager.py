@@ -24,6 +24,7 @@ from PyQt6.QtCore import QObject, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QPainter, QPixmap, QTransform
 
 from ..models.stamp import STAMP_FORMAT_VERSION, StampPreset
+from .manual_order import manual_order_key
 
 logger = logging.getLogger("tileset_map_maker.stamp_manager")
 
@@ -41,6 +42,7 @@ class StampManager(QObject):
         super().__init__()
         self.stamps: Dict[str, StampPreset] = {}
         self.folders: Set[str] = set()
+        self.folder_order: Dict[str, List[str]] = {}
         self.recent_ids: List[str] = []
         self.active_stamp_id: Optional[str] = None
         self.storage_path: str = storage_path or os.path.expanduser("~/.tileset_map_maker_stamps.json")
@@ -104,12 +106,36 @@ class StampManager(QObject):
             preset.update_asset_refs(asset_manager)
         if preset.folder:
             self.folders.add(preset.folder)
+        is_new = preset.id not in self.stamps
+        updated_scopes: Set[str] = set()
+        if is_new and int(getattr(preset, "sort_order", 0) or 0) <= 0:
+            updated_scopes = self._append_stamp_order(preset)
         self.stamps[preset.id] = preset
         self.active_stamp_id = preset.id
         self.invalidate_thumbnail(preset.id)
-        self._persist_for_scope(preset.scope)
+        all_scopes = updated_scopes | {preset.scope}
+        if "global" in all_scopes or preset.scope == "global":
+            self.save_to_disk()
+        if "project" in all_scopes or preset.scope == "project":
+            self._sync_project_stamps()
         self.stamps_changed.emit()
         self.active_stamp_changed.emit(self.active_stamp_id)
+
+    def _append_stamp_order(self, preset: StampPreset) -> Set[str]:
+        """Place ``preset`` at the end of its folder's manual order, normalizing old orders."""
+        clean = self._normalize_folder(preset.folder)
+        folder_stamps = [
+            s for s in self.stamps.values()
+            if s.id != preset.id and self._normalize_folder(s.folder) == clean
+        ]
+        folder_stamps.sort(key=lambda s: (manual_order_key(s.sort_order, s.name), s.id))
+        updated_scopes: Set[str] = set()
+        for index, existing in enumerate(folder_stamps, start=1):
+            if existing.sort_order != index:
+                existing.sort_order = index
+                updated_scopes.add(existing.scope)
+        preset.sort_order = len(folder_stamps) + 1
+        return updated_scopes
 
     def update_stamp(self, preset: StampPreset, asset_manager: Optional[Any] = None) -> None:
         if asset_manager is not None:
@@ -263,12 +289,138 @@ class StampManager(QObject):
                 all_folders.add(ancestor)
         return sorted(all_folders)
 
+    def _direct_folder_children(self, parent_path: str, all_folders: Optional[Set[str]] = None) -> List[str]:
+        clean_parent = self._normalize_folder(parent_path)
+        folders = all_folders if all_folders is not None else set(self.list_folders())
+        children = []
+        for raw in folders:
+            clean = self._normalize_folder(raw)
+            if not clean:
+                continue
+            parent = clean.rsplit("/", 1)[0] if "/" in clean else ""
+            if parent == clean_parent:
+                children.append(clean)
+        return sorted(set(children), key=lambda p: p.rsplit("/", 1)[-1].casefold())
+
+    def _sanitize_folder_order(self) -> None:
+        folders = set(self.list_folders())
+        parents: Dict[str, Set[str]] = {}
+        for path in folders:
+            parent = path.rsplit("/", 1)[0] if "/" in path else ""
+            parents.setdefault(parent, set()).add(path)
+        sanitized: Dict[str, List[str]] = {}
+        for parent, children in parents.items():
+            saved = self.folder_order.get(parent, []) if isinstance(self.folder_order, dict) else []
+            ordered = [str(child) for child in saved if str(child) in children]
+            for child in sorted(children, key=lambda p: p.rsplit("/", 1)[-1].casefold()):
+                if child not in ordered:
+                    ordered.append(child)
+            if ordered:
+                sanitized[parent] = ordered
+        self.folder_order = sanitized
+
+    def ordered_child_folders(self, parent_path: str) -> List[str]:
+        """Return direct child folder paths in manual order (new folders at the end)."""
+        self._sanitize_folder_order()
+        clean_parent = self._normalize_folder(parent_path)
+        return list(self.folder_order.get(clean_parent, []))
+
+    @staticmethod
+    def _remap_folder_path(path: str, mapping: Dict[str, str]) -> str:
+        clean = StampManager._normalize_folder(path)
+        for old, new in mapping.items():
+            old_clean = StampManager._normalize_folder(old)
+            new_clean = StampManager._normalize_folder(new)
+            if not old_clean:
+                continue
+            if clean == old_clean or clean.startswith(old_clean + "/"):
+                return new_clean + clean[len(old_clean):]
+        return clean
+
+    def _remap_folder_order(self, mapping: Dict[str, str]) -> None:
+        remapped: Dict[str, List[str]] = {}
+        for parent, children in self.folder_order.items():
+            new_parent = self._remap_folder_path(parent, mapping) if parent else ""
+            bucket = remapped.setdefault(new_parent, [])
+            for child in children:
+                new_child = self._remap_folder_path(child, mapping)
+                if new_child and new_child not in bucket:
+                    bucket.append(new_child)
+        self.folder_order = remapped
+
+    def _next_sort_order(self, folder: str, exclude_id: Optional[str] = None) -> int:
+        clean = self._normalize_folder(folder)
+        orders = [
+            int(getattr(s, "sort_order", 0) or 0)
+            for s in self.stamps.values()
+            if s.id != exclude_id and self._normalize_folder(s.folder) == clean
+        ]
+        return (max(orders) + 1) if orders else 0
+
+    def reorder_stamps(self, folder: str, ordered_ids: Sequence[str]) -> bool:
+        """Persist manual order of stamps inside one folder."""
+        clean = self._normalize_folder(folder)
+        folder_stamps = [
+            s for s in self.stamps.values()
+            if self._normalize_folder(s.folder) == clean
+        ]
+        if not folder_stamps:
+            return False
+        existing_ids = {s.id for s in folder_stamps}
+        requested = [str(sid) for sid in ordered_ids if str(sid) in existing_ids]
+        requested = list(dict.fromkeys(requested))
+        if not requested:
+            return False
+        base = sorted(
+            folder_stamps,
+            key=lambda s: (manual_order_key(s.sort_order, s.name), s.id),
+        )
+        base_ids = [s.id for s in base]
+        remaining = [sid for sid in base_ids if sid not in requested]
+        final_ids = requested + remaining
+        scopes: Set[str] = set()
+        for index, sid in enumerate(final_ids, start=1):
+            preset = self.stamps[sid]
+            preset.sort_order = index
+            scopes.add(preset.scope)
+        self.save_to_disk()
+        if "project" in scopes:
+            self._sync_project_stamps()
+        self.stamps_changed.emit()
+        return True
+
+    def reorder_folders(self, parent_path: str, ordered_paths: Sequence[str]) -> bool:
+        """Persist manual order of direct child folders under parent_path."""
+        clean_parent = self._normalize_folder(parent_path)
+        self._sanitize_folder_order()
+        children = self._direct_folder_children(clean_parent)
+        child_set = set(children)
+        requested = [
+            self._normalize_folder(path)
+            for path in ordered_paths
+            if self._normalize_folder(path) in child_set
+        ]
+        requested = list(dict.fromkeys(requested))
+        if not requested:
+            return False
+        saved = list(self.folder_order.get(clean_parent, children))
+        final = requested + [c for c in saved if c not in requested]
+        for child in children:
+            if child not in final:
+                final.append(child)
+        self.folder_order[clean_parent] = final
+        self._sanitize_folder_order()
+        self.save_to_disk()
+        self.stamps_changed.emit()
+        return True
+
     def create_folder(self, folder_path: str) -> str:
         cleaned = self._normalize_folder(folder_path)
         if not cleaned:
             return ""
         for ancestor in self._folder_ancestors(cleaned):
             self.folders.add(ancestor)
+        self._sanitize_folder_order()
         self.save_to_disk()
         self.stamps_changed.emit()
         return cleaned
@@ -297,6 +449,8 @@ class StampManager(QObject):
             elif s.folder.startswith(old_clean + "/"):
                 s.folder = new_clean + s.folder[len(old_clean):]
                 updated_scopes.add(s.scope)
+        self._remap_folder_order({old_clean: new_clean})
+        self._sanitize_folder_order()
         self.save_to_disk()
         if "project" in updated_scopes:
             self._sync_project_stamps()
@@ -313,6 +467,8 @@ class StampManager(QObject):
             if s.folder == clean or s.folder.startswith(clean + "/"):
                 s.folder = ""
                 updated_scopes.add(s.scope)
+                s.sort_order = 0
+        self._sanitize_folder_order()
         self.save_to_disk()
         if "project" in updated_scopes:
             self._sync_project_stamps()
@@ -339,10 +495,24 @@ class StampManager(QObject):
         if not needs_persist:
             return True
         scopes: Set[str] = set()
+        folder_stamps = [
+            s for s in self.stamps.values()
+            if s.id not in set(unique_ids)
+            and self._normalize_folder(s.folder) == clean
+        ]
+        folder_stamps.sort(key=lambda s: (manual_order_key(s.sort_order, s.name), s.id))
+        for index, existing in enumerate(folder_stamps, start=1):
+            if existing.sort_order != index:
+                existing.sort_order = index
+                scopes.add(existing.scope)
+        next_order = len(folder_stamps) + 1
         for preset in found:
             if preset.folder != clean:
                 preset.folder = clean
+                preset.sort_order = next_order
+                next_order += 1
                 scopes.add(preset.scope)
+        self._sanitize_folder_order()
         self.save_to_disk()
         if "project" in scopes:
             self._sync_project_stamps()
@@ -388,6 +558,8 @@ class StampManager(QObject):
             elif preset.folder.startswith(old_clean + "/"):
                 preset.folder = new_path + preset.folder[len(old_clean):]
                 updated_scopes.add(preset.scope)
+        self._remap_folder_order({old_clean: new_path})
+        self._sanitize_folder_order()
         self.save_to_disk()
         if "project" in updated_scopes:
             self._sync_project_stamps()
@@ -431,7 +603,26 @@ class StampManager(QObject):
                     continue
             results.append(s)
 
-        if sort_by == "size":
+        if sort_by == "custom":
+            folder_ranks: Dict[str, int] = {}
+            counter = 0
+
+            def walk(parent: str) -> None:
+                nonlocal counter
+                for child in self.ordered_child_folders(parent):
+                    folder_ranks[child] = counter
+                    counter += 1
+                    walk(child)
+
+            walk("")
+            results.sort(
+                key=lambda s: (
+                    folder_ranks.get(self._normalize_folder(s.folder), 10**6),
+                    manual_order_key(s.sort_order, s.name),
+                    s.id,
+                )
+            )
+        elif sort_by == "size":
             results.sort(key=lambda s: (-(s.width * s.height), s.name.lower()))
         elif sort_by == "layers":
             results.sort(key=lambda s: (-s.layer_count, s.name.lower()))
@@ -454,15 +645,61 @@ class StampManager(QObject):
         self._layer_mappings[(project_id, stamp_id)] = {k: dict(v) for k, v in mapping.items()}
 
     # ------------------------------------------------------------------
+    # Project container serialization (folder ordering)
+    # ------------------------------------------------------------------
+    def to_dict(self) -> Dict[str, Any]:
+        self._sanitize_folder_order()
+        return {
+            "folders": sorted(self.folders),
+            "folder_order": {
+                parent: list(children)
+                for parent, children in self.folder_order.items()
+            },
+        }
+
+    def merge_from_dict(self, data: Dict[str, Any]) -> None:
+        if not isinstance(data, dict):
+            return
+        for raw in data.get("folders", []) or []:
+            if isinstance(raw, str) and raw.strip():
+                self.folders.add(raw.strip("/"))
+        saved = data.get("folder_order", {})
+        if isinstance(saved, dict):
+            merged: Dict[str, List[str]] = dict(self.folder_order)
+            for parent, children in saved.items():
+                if not isinstance(children, list):
+                    continue
+                clean_parent = self._normalize_folder(str(parent))
+                parsed = [
+                    self._normalize_folder(str(child))
+                    for child in children
+                    if self._normalize_folder(str(child))
+                ]
+                if parsed:
+                    current = [
+                        child for child in merged.get(clean_parent, [])
+                        if child not in parsed
+                    ]
+                    merged[clean_parent] = parsed + current
+            self.folder_order = merged
+        self._sanitize_folder_order()
+        self.stamps_changed.emit()
+
+    # ------------------------------------------------------------------
     # Atomic Disk Persistence & v1 -> v2 Migration
     # ------------------------------------------------------------------
     def save_to_disk(self) -> None:
-        """Atomically writes global stamps, folders, and recents to disk."""
+        """Atomically writes global stamps, folders, folder order, and recents to disk."""
         try:
+            self._sanitize_folder_order()
             global_stamps = [s.to_dict() for s in self.stamps.values() if s.scope == "global"]
             payload = {
                 "format_version": STAMP_FORMAT_VERSION,
                 "folders": sorted(self.folders),
+                "folder_order": {
+                    parent: list(children)
+                    for parent, children in self.folder_order.items()
+                },
                 "recent_ids": [sid for sid in self.recent_ids if sid in self.stamps],
                 "stamps": global_stamps,
             }
@@ -507,6 +744,21 @@ class StampManager(QObject):
             for f_name in data.get("folders", []):
                 if isinstance(f_name, str) and f_name.strip():
                     self.folders.add(f_name.strip("/"))
+            raw_folder_order = data.get("folder_order", {})
+            if isinstance(raw_folder_order, dict):
+                parsed_order: Dict[str, List[str]] = {}
+                for parent, children in raw_folder_order.items():
+                    if not isinstance(children, list):
+                        continue
+                    clean_parent = self._normalize_folder(str(parent))
+                    parsed_children = [
+                        self._normalize_folder(str(child))
+                        for child in children
+                        if self._normalize_folder(str(child))
+                    ]
+                    if parsed_children:
+                        parsed_order[clean_parent] = parsed_children
+                self.folder_order = parsed_order
             self.recent_ids = [str(sid) for sid in data.get("recent_ids", []) if isinstance(sid, str)]
         else:
             logger.warning("Unexpected stamp library format in %s", self.storage_path)
@@ -721,7 +973,13 @@ class StampManager(QObject):
                     f"{preset.name} ({preset.tile_size}px != {project_tile_size}px)"
                 )
 
-            self.stamps[preset.id] = preset
+            if preset.sort_order <= 0:
+                self.stamps[preset.id] = preset
+                updated_scopes = self._append_stamp_order(preset)
+                for scope_name in updated_scopes:
+                    touched_scopes.add(scope_name)
+            else:
+                self.stamps[preset.id] = preset
             existing_names[preset.name.lower()] = preset.id
             if preset.folder:
                 self.folders.add(preset.folder)

@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.localization import get_localization, tr
+from ..core.manual_order import manual_order_key, move_items_before_after
 from ..core.paths.prebuilt_analyzer import (
     analyze_prebuilt_region,
     detect_material_groups,
@@ -60,6 +61,7 @@ from .drag_drop_helpers import (
     folder_parent,
     normalize_folder_path,
     remap_folder_path,
+    resolve_between_drop,
 )
 from .grid_folder_view import (
     FolderGridList,
@@ -158,7 +160,83 @@ class PathsTreeWidget(DropHighlightTreeWidget):
         else:
             self.set_drop_target_root()
 
+    def _find_item_by_key(self, kind: str, value: str) -> Optional[QTreeWidgetItem]:
+        stack = [self.topLevelItem(i) for i in range(self.topLevelItemCount())]
+        while stack:
+            item = stack.pop()
+            if item is None:
+                continue
+            if item.data(0, _ROLE_ITEM_TYPE) == kind and item.data(0, _ROLE_ITEM_ID) == value:
+                return item
+            for idx in range(item.childCount()):
+                stack.append(item.child(idx))
+        return None
+
+    def _between_context(self, event):
+        payload = self._decode_drop(event)
+        if payload is None:
+            return None
+        paths = payload.get("paths", [])
+        folders = payload.get("folders", [])
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        target_item = self.itemAt(pos)
+        if target_item is None:
+            return None
+        itype = target_item.data(0, _ROLE_ITEM_TYPE)
+        iid = target_item.data(0, _ROLE_ITEM_ID)
+        if itype == "folder":
+            if not folders or paths:
+                return None
+            target_path = normalize_folder_path(iid)
+            if not target_path or target_path in folders:
+                return None
+            parent = folder_parent(target_path)
+            if any(folder_parent(folder) != parent for folder in folders):
+                return None
+            edge_only = True
+            source_value = folders[0]
+            target_key = ("folder", target_path)
+        elif itype == "path":
+            if not paths or folders:
+                return None
+            target_at = self.panel._get_autotile(iid)
+            if target_at is None or iid in paths:
+                return None
+            target_folder = normalize_folder_path(getattr(target_at, "folder", ""))
+            for at_id in paths:
+                at = self.panel._get_autotile(at_id)
+                if at is None or normalize_folder_path(getattr(at, "folder", "")) != target_folder:
+                    return None
+            edge_only = False
+            source_value = paths[0]
+            target_key = ("path", iid)
+        else:
+            return None
+        rect = self.visualItemRect(target_item)
+        center_after = True
+        source_item = self._find_item_by_key(itype, source_value)
+        if source_item is not None and source_item is not target_item:
+            source_rect = self.visualItemRect(source_item)
+            center_after = (source_rect.top(), source_rect.left()) < (rect.top(), rect.left())
+        in_zone, after = resolve_between_drop(
+            rect,
+            pos,
+            vertical=True,
+            edge_only=edge_only,
+            edge_ratio=0.28,
+            center_after=center_after,
+        )
+        if not in_zone:
+            return None
+        return target_item, target_key, payload, after
+
     def dragEnterEvent(self, event) -> None:
+        between = self._between_context(event)
+        if between is not None:
+            target_item, _key, _payload, after = between
+            self.set_drop_between_target(target_item, after)
+            event.acceptProposedAction()
+            return
         payload = self._decode_drop(event)
         if payload is None:
             self.clear_drop_target()
@@ -176,6 +254,12 @@ class PathsTreeWidget(DropHighlightTreeWidget):
             event.ignore()
 
     def dragMoveEvent(self, event) -> None:
+        between = self._between_context(event)
+        if between is not None:
+            target_item, _key, _payload, after = between
+            self.set_drop_between_target(target_item, after)
+            event.acceptProposedAction()
+            return
         payload = self._decode_drop(event)
         if payload is None:
             self.clear_drop_target()
@@ -193,6 +277,21 @@ class PathsTreeWidget(DropHighlightTreeWidget):
             event.ignore()
 
     def dropEvent(self, event) -> None:
+        between = self._between_context(event)
+        if between is not None:
+            self.clear_drop_target()
+            _target_item, target_key, payload, after = between
+            kind, value = target_key
+            if kind == "folder":
+                ok = self.panel._reorder_folders_to_target(payload.get("folders", []), value, after)
+            else:
+                ok = self.panel._reorder_paths_to_target(payload.get("paths", []), value, after)
+            if ok:
+                event.setDropAction(Qt.DropAction.MoveAction)
+                event.accept()
+            else:
+                event.ignore()
+            return
         payload = self._decode_drop(event)
         target = self._target_from_item(self.itemAt(event.position().toPoint()))
         self.clear_drop_target()
@@ -404,6 +503,12 @@ class PathsPanel(QWidget):
         if self._view_mode not in ("list", "grid"):
             self._view_mode = "list"
         self._thumb_size: int = max(32, min(96, int(self._settings.value("paths_panel/thumb_size", 48))))
+        self._initial_sort_mode: str = str(self._settings.value("paths_panel/sort_mode", "name") or "name")
+        if self._initial_sort_mode not in (
+            "name", "custom", "created", "last_used", "tile_size", "source", "strategy"
+        ):
+            self._initial_sort_mode = "name"
+        self._folder_order: Dict[str, List[str]] = self._load_folder_order()
         self._active_path_id: Optional[str] = None
         self._custom_folders: List[str] = []
         for raw_folder in self._settings.value("paths_panel/folders", []) or []:
@@ -519,7 +624,7 @@ class PathsPanel(QWidget):
         self.cmb_sort.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
-        self.cmb_sort.currentIndexChanged.connect(self.refresh)
+        self.cmb_sort.currentIndexChanged.connect(self._on_sort_changed)
         controls.addWidget(self.cmb_sort)
         root.addLayout(controls)
 
@@ -555,6 +660,9 @@ class PathsPanel(QWidget):
             perform_drop=self._grid_perform_paths_drop,
             drag_provider=self._grid_paths_drag_payload,
             drag_cleanup=self._grid_paths_drag_cleanup,
+            can_drop_between=self._grid_can_reorder_paths,
+            perform_drop_between=self._grid_perform_reorder_paths,
+            between_center_after=self._grid_between_center_after_paths,
         )
         self.grid_list.customContextMenuRequested.connect(self._on_grid_context_menu)
         self.grid_list.itemClicked.connect(self._on_grid_item_clicked)
@@ -590,10 +698,13 @@ class PathsPanel(QWidget):
         self.cmb_filter.blockSignals(False)
 
     def _populate_sort_combo(self) -> None:
-        cur = self.cmb_sort.currentData() or "name"
+        cur = self.cmb_sort.currentData() if self.cmb_sort.count() else None
+        if cur is None:
+            cur = self._initial_sort_mode
         self.cmb_sort.blockSignals(True)
         self.cmb_sort.clear()
         self.cmb_sort.addItem(tr("paths_panel.sort.name"), "name")
+        self.cmb_sort.addItem(tr("paths_panel.sort.custom"), "custom")
         self.cmb_sort.addItem(tr("paths_panel.sort.created"), "created")
         self.cmb_sort.addItem(tr("paths_panel.sort.last_used"), "last_used")
         self.cmb_sort.addItem(tr("paths_panel.sort.tile_size"), "tile_size")
@@ -602,6 +713,56 @@ class PathsPanel(QWidget):
         idx = self.cmb_sort.findData(cur)
         self.cmb_sort.setCurrentIndex(idx if idx >= 0 else 0)
         self.cmb_sort.blockSignals(False)
+
+    def _on_sort_changed(self, _index: int) -> None:
+        mode = str(self.cmb_sort.currentData() or "name")
+        self._initial_sort_mode = mode
+        self._settings.setValue("paths_panel/sort_mode", mode)
+        self.refresh()
+
+    def _activate_custom_sort_mode(self) -> None:
+        mode = str(self.cmb_sort.currentData() or "name")
+        if mode == "custom":
+            return
+        idx = self.cmb_sort.findData("custom")
+        if idx >= 0:
+            self.cmb_sort.blockSignals(True)
+            self.cmb_sort.setCurrentIndex(idx)
+            self.cmb_sort.blockSignals(False)
+        self._initial_sort_mode = "custom"
+        self._settings.setValue("paths_panel/sort_mode", "custom")
+
+    def _load_folder_order(self) -> Dict[str, List[str]]:
+        raw = self._settings.value("paths_panel/folder_order", "")
+        parsed: Any = raw
+        if isinstance(raw, str):
+            if not raw.strip():
+                return {}
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                return {}
+        if not isinstance(parsed, dict):
+            return {}
+        result: Dict[str, List[str]] = {}
+        for parent, children in parsed.items():
+            if not isinstance(children, list):
+                continue
+            clean_parent = normalize_folder_path(str(parent)) if str(parent) else ""
+            items: List[str] = []
+            for child in children:
+                clean_child = normalize_folder_path(str(child))
+                if clean_child and clean_child not in items:
+                    items.append(clean_child)
+            if items:
+                result[clean_parent] = items
+        return result
+
+    def _save_folder_order(self) -> None:
+        self._settings.setValue(
+            "paths_panel/folder_order",
+            json.dumps(self._folder_order, ensure_ascii=False, sort_keys=True),
+        )
 
     def _apply_language(self, *_args: Any) -> None:
         self.btn_add.setToolTip(tr("paths_panel.action.add"))
@@ -670,6 +831,23 @@ class PathsPanel(QWidget):
                 return asset.name
         return ""
 
+    def _sort_autotiles_for_mode(self, out: List[RPGAutotile], sort_by: str) -> List[RPGAutotile]:
+        if sort_by == "created":
+            out.sort(key=lambda a: (-a.created_at, a.name.lower()))
+        elif sort_by == "last_used":
+            out.sort(key=lambda a: (-a.last_used_at, a.name.lower()))
+        elif sort_by == "tile_size":
+            out.sort(key=lambda a: (a.tile_size, a.tile_height, a.name.lower()))
+        elif sort_by == "source":
+            out.sort(key=lambda a: (self._source_name(a).lower(), a.name.lower()))
+        elif sort_by == "strategy":
+            out.sort(key=lambda a: (a.generation_mode, a.name.lower()))
+        elif sort_by == "custom":
+            out.sort(key=lambda a: (manual_order_key(a.sort_order, a.name), a.id))
+        else:
+            out.sort(key=lambda a: a.name.lower())
+        return out
+
     def _filtered_sorted_autotiles(self) -> List[RPGAutotile]:
         items = self._all_active_autotiles()
         query = self.edit_search.text().strip().lower()
@@ -695,19 +873,7 @@ class PathsPanel(QWidget):
             out.append(at)
 
         sort_by = str(self.cmb_sort.currentData() or "name")
-        if sort_by == "created":
-            out.sort(key=lambda a: (-a.created_at, a.name.lower()))
-        elif sort_by == "last_used":
-            out.sort(key=lambda a: (-a.last_used_at, a.name.lower()))
-        elif sort_by == "tile_size":
-            out.sort(key=lambda a: (a.tile_size, a.tile_height, a.name.lower()))
-        elif sort_by == "source":
-            out.sort(key=lambda a: (self._source_name(a).lower(), a.name.lower()))
-        elif sort_by == "strategy":
-            out.sort(key=lambda a: (a.generation_mode, a.name.lower()))
-        else:
-            out.sort(key=lambda a: (a.sort_order, a.name.lower()))
-        return out
+        return self._sort_autotiles_for_mode(out, sort_by)
 
     # ------------------------------------------------------------------
     # VIEW MODE & REFRESH
@@ -783,6 +949,95 @@ class PathsPanel(QWidget):
             if not getattr(at, "archived", False) and getattr(at, "folder", ""):
                 sources.append(at.folder)
         return collect_folder_paths(sources)
+
+    def _ordered_child_folder_paths(
+        self,
+        parent_path: str,
+        all_paths: Optional[List[str]] = None,
+    ) -> List[str]:
+        clean_parent = normalize_folder_path(parent_path)
+        paths = all_paths if all_paths is not None else self._all_folder_paths()
+        defaults = direct_child_folders(clean_parent, paths)
+        if str(self.cmb_sort.currentData() or "name") != "custom":
+            return defaults
+        saved = self._folder_order.get(clean_parent, [])
+        valid_set = set(defaults)
+        ordered = [
+            path for path in saved
+            if path in valid_set
+        ]
+        seen: Set[str] = set()
+        result: List[str] = []
+        for path in ordered:
+            if path not in seen:
+                seen.add(path)
+                result.append(path)
+        for path in defaults:
+            if path not in seen:
+                result.append(path)
+        return result
+
+    def _base_path_ids_in_folder(self, folder_path: str) -> List[str]:
+        clean = normalize_folder_path(folder_path)
+        items = [
+            at for at in self._all_active_autotiles()
+            if normalize_folder_path(getattr(at, "folder", "")) == clean
+        ]
+        sort_by = str(self.cmb_sort.currentData() or "name")
+        self._sort_autotiles_for_mode(items, sort_by)
+        return [at.id for at in items]
+
+    def _reorder_paths_to_target(self, moving_ids: List[str], target_id: str, after: bool) -> bool:
+        target = self._get_autotile(target_id)
+        if target is None or not moving_ids or target_id in moving_ids:
+            return False
+        clean = normalize_folder_path(getattr(target, "folder", ""))
+        for at_id in moving_ids:
+            at = self._get_autotile(at_id)
+            if at is None or normalize_folder_path(getattr(at, "folder", "")) != clean:
+                return False
+        base_ids = self._base_path_ids_in_folder(clean)
+        if target_id not in base_ids:
+            return False
+        new_ids = move_items_before_after(base_ids, moving_ids, target_id, after)
+        for index, at_id in enumerate(new_ids, start=1):
+            at = self._get_autotile(at_id)
+            if at is not None:
+                at.sort_order = index
+        self._activate_custom_sort_mode()
+        self.paths_modified.emit()
+        self.refresh()
+        return True
+
+    def _reorder_folders_to_target(self, moving_paths: List[str], target_path: str, after: bool) -> bool:
+        target = normalize_folder_path(target_path)
+        moving = [normalize_folder_path(p) for p in moving_paths if normalize_folder_path(p)]
+        all_paths = set(self._all_folder_paths())
+        if not target or target not in all_paths or not moving or target in moving:
+            return False
+        parent = folder_parent(target)
+        for path in moving:
+            if path not in all_paths or folder_parent(path) != parent:
+                return False
+        base_paths = self._ordered_child_folder_paths(parent, list(all_paths))
+        new_paths = move_items_before_after(base_paths, moving, target, after)
+        self._folder_order[parent] = list(new_paths)
+        self._save_folder_order()
+        self._activate_custom_sort_mode()
+        self.refresh()
+        return True
+
+    def _remap_folder_order(self, mapping: Dict[str, str]) -> None:
+        remapped: Dict[str, List[str]] = {}
+        for parent, children in self._folder_order.items():
+            new_parent = remap_folder_path(parent, mapping) if parent else ""
+            bucket = remapped.setdefault(new_parent, [])
+            for child in children:
+                new_child = remap_folder_path(child, mapping)
+                if new_child and new_child not in bucket:
+                    bucket.append(new_child)
+        self._folder_order = remapped
+        self._save_folder_order()
 
     def _save_custom_folders(self) -> None:
         normalized: List[str] = []
@@ -904,21 +1159,22 @@ class PathsPanel(QWidget):
         folder_paths = collect_folder_paths(sources)
         folder_nodes: Dict[str, QTreeWidgetItem] = {}
         folder_icon = IconFactory.get_icon("folder", 16)
-        for fpath in folder_paths:
-            parent_path = folder_parent(fpath)
-            parent_item = folder_nodes.get(parent_path)
-            label = folder_name(fpath)
-            fitem = (
-                QTreeWidgetItem(parent_item, [label])
-                if parent_item is not None
-                else QTreeWidgetItem(self.tree, [label])
-            )
-            fitem.setIcon(0, folder_icon)
-            fitem.setData(0, _ROLE_ITEM_TYPE, "folder")
-            fitem.setData(0, _ROLE_ITEM_ID, fpath)
-            fitem.setToolTip(0, fpath)
-            fitem.setExpanded(searching or (fpath in self._expanded_folders))
-            folder_nodes[fpath] = fitem
+        def add_folders(parent_path: str, parent_item: Optional[QTreeWidgetItem]) -> None:
+            for fpath in self._ordered_child_folder_paths(parent_path, folder_paths):
+                label = folder_name(fpath)
+                fitem = (
+                    QTreeWidgetItem(parent_item, [label])
+                    if parent_item is not None
+                    else QTreeWidgetItem(self.tree, [label])
+                )
+                fitem.setIcon(0, folder_icon)
+                fitem.setData(0, _ROLE_ITEM_TYPE, "folder")
+                fitem.setData(0, _ROLE_ITEM_ID, fpath)
+                fitem.setToolTip(0, fpath)
+                fitem.setExpanded(searching or (fpath in self._expanded_folders))
+                folder_nodes[fpath] = fitem
+                add_folders(fpath, fitem)
+        add_folders("", None)
 
         for at in items:
             folder_path = normalize_folder_path(at.folder)
@@ -973,7 +1229,7 @@ class PathsPanel(QWidget):
         all_folders = self._all_folder_paths()
         if not filtered:
             item_folders = [normalize_folder_path(getattr(a, "folder", "")) for a in self._all_active_autotiles()]
-            for child in direct_child_folders(self._grid_folder, all_folders):
+            for child in self._ordered_child_folder_paths(self._grid_folder, all_folders):
                 count = folder_count_for(child, item_folders)
                 tile = create_folder_tile(child, count, sz)
                 tile.setData(_ROLE_ITEM_TYPE, "folder")
@@ -1116,6 +1372,82 @@ class PathsPanel(QWidget):
         if payload is None:
             return False
         return self._move_path_items_to_folder(payload, target)
+
+    def _grid_can_reorder_paths(self, mime, item: QListWidgetItem, after: bool) -> bool:
+        payload = self._decode_path_mime(mime)
+        if payload is None or item is None:
+            return False
+        paths = payload.get("paths", [])
+        folders = payload.get("folders", [])
+        kind = grid_item_kind(item)
+        value = grid_item_value(item)
+        if kind == GRID_KIND_FOLDER:
+            if not value or not folders or paths:
+                return False
+            target = normalize_folder_path(value)
+            moving = [normalize_folder_path(f) for f in folders]
+            if target in moving:
+                return False
+            parent = folder_parent(target)
+            return all(folder_parent(f) == parent for f in moving)
+        if kind == "item":
+            if not value or not paths or folders:
+                return False
+            target_at = self._get_autotile(value)
+            if target_at is None or value in paths:
+                return False
+            folder = normalize_folder_path(getattr(target_at, "folder", ""))
+            for at_id in paths:
+                at = self._get_autotile(at_id)
+                if at is None or normalize_folder_path(getattr(at, "folder", "")) != folder:
+                    return False
+            return True
+        return False
+
+    def _grid_perform_reorder_paths(self, mime, item: QListWidgetItem, after: bool) -> bool:
+        if not self._grid_can_reorder_paths(mime, item, after):
+            return False
+        payload = self._decode_path_mime(mime)
+        if payload is None or item is None:
+            return False
+        kind = grid_item_kind(item)
+        value = str(grid_item_value(item) or "")
+        if kind == GRID_KIND_FOLDER:
+            return self._reorder_folders_to_target(payload.get("folders", []), value, after)
+        return self._reorder_paths_to_target(payload.get("paths", []), value, after)
+
+    def _grid_between_center_after_paths(self, mime, item: QListWidgetItem) -> Optional[bool]:
+        payload = self._decode_path_mime(mime)
+        if payload is None or item is None:
+            return None
+        source_item = None
+        if payload.get("folders") and not payload.get("paths"):
+            source_path = normalize_folder_path(payload["folders"][0])
+            for index in range(self.grid_list.count()):
+                candidate = self.grid_list.item(index)
+                if (
+                    candidate is not None
+                    and grid_item_kind(candidate) == GRID_KIND_FOLDER
+                    and normalize_folder_path(grid_item_value(candidate) or "") == source_path
+                ):
+                    source_item = candidate
+                    break
+        elif payload.get("paths") and not payload.get("folders"):
+            source_id = payload["paths"][0]
+            for index in range(self.grid_list.count()):
+                candidate = self.grid_list.item(index)
+                if (
+                    candidate is not None
+                    and grid_item_kind(candidate) == "item"
+                    and grid_item_value(candidate) == source_id
+                ):
+                    source_item = candidate
+                    break
+        if source_item is None or source_item is item:
+            return None
+        source_rect = self.grid_list.visualItemRect(source_item)
+        target_rect = self.grid_list.visualItemRect(item)
+        return (source_rect.top(), source_rect.left()) < (target_rect.top(), target_rect.left())
 
     def _grid_paths_drag_payload(self):
         grid = self.grid_list
@@ -1386,6 +1718,7 @@ class PathsPanel(QWidget):
             mapping[folder] = new_path
         changed = False
         if mapping:
+            self._remap_folder_order(mapping)
             remapped_custom: List[str] = []
             for raw in self._custom_folders:
                 new_folder = remap_folder_path(normalize_folder_path(raw), mapping)
@@ -1410,13 +1743,33 @@ class PathsPanel(QWidget):
                     at.folder = new_folder
                     changed = True
             changed = changed or any(old != new for old, new in mapping.items())
-        for at_id in paths:
-            at = self._get_autotile(at_id)
-            if at is None:
-                continue
-            if normalize_folder_path(at.folder) != target_clean:
-                at.folder = target_clean
-                changed = True
+        if paths:
+            moved: List[RPGAutotile] = []
+            for at_id in paths:
+                at = self._get_autotile(at_id)
+                if at is None:
+                    continue
+                if normalize_folder_path(at.folder) != target_clean:
+                    at.folder = target_clean
+                    moved.append(at)
+                    changed = True
+            if moved:
+                existing_paths = [
+                    other for other in self._all_active_autotiles()
+                    if other not in moved
+                    and normalize_folder_path(getattr(other, "folder", "")) == target_clean
+                ]
+                existing_paths.sort(
+                    key=lambda a: (manual_order_key(a.sort_order, a.name), a.id)
+                )
+                next_order = 1
+                for existing in existing_paths:
+                    if existing.sort_order != next_order:
+                        existing.sort_order = next_order
+                    next_order += 1
+                for at in moved:
+                    at.sort_order = next_order
+                    next_order += 1
         if not changed:
             self.refresh()
             return True
@@ -1460,6 +1813,7 @@ class PathsPanel(QWidget):
             )
             return
         mapping = {old_clean: new_path}
+        self._remap_folder_order(mapping)
         updated_custom: List[str] = []
         for raw in self._custom_folders:
             folder = remap_folder_path(normalize_folder_path(raw), mapping)

@@ -4,6 +4,17 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.16.0] - 2026-12-31
+
+### Dodano — Ręczne sortowanie metodą przeciągania w Tileset Library, Stamps i Paths
+- **Nowy tryb sortowania Custom (kolejność ręczna) (`tileset_palette_widget.py`, `stamps_panel.py`, `paths_panel.py`, `localization.py`):** Kontrolka Sort we wszystkich trzech bibliotekach zawiera teraz `Sort: Custom (Manual Order)` / `Sortuj: Ręcznie (kolejność ręczna)`. Przeciągnięcie elementu lub folderu pomiędzy dwa elementy automatycznie przełącza panel na ten tryb, zamiast po cichu ignorować upuszczenie, a wybrany tryb sortowania jest zapamiętywany między sesjami obok dotychczasowych sortowań automatycznych (nazwa, rozmiar kafelka, ostatnie, data utworzenia, źródło, tryb generowania, rozmiar/warstwy stempla).
+- **Zmiana kolejności w drzewie/liście i siatce (`drag_drop_helpers.py`, `grid_folder_view.py`, `core/manual_order.py`):** Wspólne helpery przenoszą pojedyncze i wielokrotnie zaznaczone elementy przed/po celu, zachowując ich względną kolejność. Widoki drzewa/listy rozróżniają upuszczenie **do środka folderu** (dotychczasowe podświetlenie całego wiersza akcentem motywu) od upuszczenia **pomiędzy elementami** (cienka linia wstawienia w kolorze akcentu z centralnego `ThemeManager`); widoki siatki używają analogicznego akcentowego wskaźnika, a kafelki folderów zachowują środkową strefę upuszczania do folderu. Multi-selekcja, zabezpieczenia przed upuszczeniem folderu do siebie/podfolderu oraz dotychczasowe przenoszenie do folderów działają bez zmian.
+- **Trwałość ręcznej kolejności per folder:**
+  - **Tileset Library:** Kolejność elementów jest zapisywana w `asset_ids` węzła kategorii, a folderów w nowej liście `child_order`, serializowanej zarówno w konfiguracji biblioteki aplikacji, jak i w `category_tree` pliku `.tmmap`; nowe elementy/foldery trafiają na koniec, a usunięte są bezpiecznie pomijane.
+  - **Stamps:** `StampPreset` otrzymuje zapisywane `sort_order` w globalnym JSON stempli, stemplach projektu i `.tmmap`; `StampManager` przechowuje `folder_order` per rodzic w globalnym JSON oraz metadanych stempli projektu w `.tmmap`, dodając nowe/przenoszone stemple i foldery na koniec i usuwając nieaktualne wpisy.
+  - **Paths:** `RPGAutotile.sort_order` jest nadawane per folder i odtwarzane z konfiguracji autotile / `.tmmap`; kolejność folderów per rodzic jest zapisywana w ustawieniach aplikacji i przemapowywana przy zmianie nazwy/przenoszeniu folderu. Nowe/przenoszone ścieżki trafiają na koniec, a zarchiwizowane/usunięte nie psują zapisanej kolejności.
+- **Skupione testy regresyjne (`tests/test_manual_order_drag_drop.py`):** Obejmują zmianę kolejności w root i podfolderach (pojedynczo i z multi-selekcją), zmianę kolejności folderów w drzewie i siatce, automatyczne przełączenie na tryb Custom, wskaźniki wstawienia w kolorze akcentu zweryfikowane offscreen z własnym akcentem, trwałość po zapisie/odczycie konfiguracji/JSON/`.tmmap` i restarcie, zmiany filtrów/widoków, bezpieczne dodawanie nowych/usuwanie istniejących elementów oraz nienaruszone sortowania automatyczne.
+
 ## [9.15.2] - 2026-12-31
 
 ### Naprawiono — Czytelne ikony zaznaczonych/przełączalnych pozycji w menu Widok i pozostałych menu
