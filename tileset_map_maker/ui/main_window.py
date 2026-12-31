@@ -2359,6 +2359,8 @@ class MainWindow(QMainWindow):
             self.terrain_generator,
             self.history_manager,
             self,
+            asset_manager=getattr(self, "asset_manager", None),
+            stamp_manager=getattr(self, "stamp_manager", None),
         )
         dialog.generated.connect(
             lambda _result: (
