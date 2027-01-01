@@ -113,13 +113,43 @@ class MapModel:
         idx = self.get_layer_index(layer_id)
         if idx is not None:
             source = self.layers[idx]
-            clone = source.clone(f"{source.name} (Kopia)")
+            if source.is_group:
+                clones = self.duplicate_group(layer_id)
+                if not clones:
+                    return None
+                active = next((layer for layer in clones if not layer.is_group), None)
+                return active or clones[0]
+            clone = source.clone(f"{source.name} (Copy)")
             self.layers.insert(idx + 1, clone)
             if not clone.is_group:
                 self.active_layer_id = clone.id
             self.is_modified = True
             return clone
         return None
+
+    def duplicate_group(
+        self, group_id: str, suffix: str = " (Copy)"
+    ) -> Optional[List[Layer]]:
+        """Deep-clones a layer group with every descendant, assigning fresh unique IDs."""
+        from .layer_group import clone_group_subtree
+
+        root_index = self.get_layer_index(group_id)
+        if root_index is None:
+            return None
+        root = self.layers[root_index]
+        if not root.is_group:
+            return None
+        clones = clone_group_subtree(self, group_id, rename_root_suffix=suffix)
+        if not clones:
+            return None
+        insert_at = root_index + 1
+        for offset, layer in enumerate(clones):
+            self.layers.insert(insert_at + offset, layer)
+        active = next((layer for layer in clones if not layer.is_group), None)
+        if active is not None:
+            self.active_layer_id = active.id
+        self.is_modified = True
+        return clones
 
     def move_layer(self, from_index: int, to_index: int) -> bool:
         if 0 <= from_index < len(self.layers) and 0 <= to_index < len(self.layers):

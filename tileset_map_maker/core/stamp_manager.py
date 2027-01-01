@@ -1049,6 +1049,8 @@ class StampManager(QObject):
 
         # Render layers bottom-to-top preserving order and opacity
         for layer in preset.layers:
+            if not getattr(layer, "visible", True):
+                continue
             painter.save()
             painter.setOpacity(max(0.0, min(1.0, layer.opacity)))
             for (c, r), item in layer.items.items():

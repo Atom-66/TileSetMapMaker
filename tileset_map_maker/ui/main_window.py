@@ -53,7 +53,11 @@ from .history_panel import HistoryPanel
 from .layer_panel import LayerPanel
 from .stamps_panel import StampsLibraryPanel
 from .paths_panel import PathsPanel
-from .dialogs.stamp_dialogs import LayerMappingDialog, SaveStampDialog
+from .dialogs.stamp_dialogs import (
+    CreateStampFromGroupDialog,
+    LayerMappingDialog,
+    SaveStampDialog,
+)
 from .tool_panel import ToolPanel, CompactToolDockTitleBar
 from .brush_options_bar import BrushOptionsBar
 from .widgets.context_tool_bar import ContextToolBar
@@ -333,6 +337,8 @@ class MainWindow(QMainWindow):
         self.layer_dock.setFeatures(dock_features)
         self.layer_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.layer_panel = LayerPanel(self.project, self.history_manager, self.layer_dock)
+        self.layer_panel.asset_manager = self.asset_manager
+        self.layer_panel.stamp_from_group_callback = self.create_stamp_from_group
         self.layer_dock.setWidget(
             _scrollable_dock_content(self.layer_panel, horizontal_scroll=False)
         )
@@ -1246,6 +1252,22 @@ class MainWindow(QMainWindow):
         self.act_layer_dup = QAction(IconFactory.get_icon("copy", 16), tr("action.layer_duplicate"), self)
         self.act_layer_dup.triggered.connect(self.layer_panel._duplicate_layer)
         menu_layer.addAction(self.act_layer_dup)
+        self.act_layer_dup_group = QAction(IconFactory.get_icon("copy", 16), tr("action.layer_duplicate_group"), self)
+        self.act_layer_dup_group.triggered.connect(lambda: self.layer_panel.duplicate_selected_group())
+        menu_layer.addAction(self.act_layer_dup_group)
+        self.act_layer_copy_group = QAction(IconFactory.get_icon("copy", 16), tr("action.layer_copy_group"), self)
+        self.act_layer_copy_group.triggered.connect(lambda: self.layer_panel.copy_selected_group())
+        menu_layer.addAction(self.act_layer_copy_group)
+        self.act_layer_paste_group = QAction(IconFactory.get_icon("paste", 16), tr("action.layer_paste_group"), self)
+        self.act_layer_paste_group.triggered.connect(lambda: self.layer_panel.paste_group())
+        menu_layer.addAction(self.act_layer_paste_group)
+        self.act_layer_create_stamp = QAction(
+            IconFactory.get_icon("save_stamp", 16), tr("action.layer_create_stamp"), self
+        )
+        self.act_layer_create_stamp.triggered.connect(
+            lambda: self.layer_panel.create_stamp_from_selected_group()
+        )
+        menu_layer.addAction(self.act_layer_create_stamp)
         self.act_layer_del = QAction(IconFactory.get_icon("trash", 16), tr("action.layer_delete"), self)
         self.act_layer_del.triggered.connect(self.layer_panel._delete_layer)
         menu_layer.addAction(self.act_layer_del)
@@ -1781,6 +1803,10 @@ class MainWindow(QMainWindow):
             ("act_layer_add", "action.layer_add"),
             ("act_layer_add_group", "action.layer_add_group"),
             ("act_layer_dup", "action.layer_duplicate"),
+            ("act_layer_dup_group", "action.layer_duplicate_group"),
+            ("act_layer_copy_group", "action.layer_copy_group"),
+            ("act_layer_paste_group", "action.layer_paste_group"),
+            ("act_layer_create_stamp", "action.layer_create_stamp"),
             ("act_layer_del", "action.layer_delete"),
             ("act_tileset_import", "action.tileset_import"),
             ("act_tileset_import_folder", "action.tileset_import_folder"),
@@ -2141,6 +2167,47 @@ class MainWindow(QMainWindow):
         self.tool_panel.select_tool_by_key("stamp")
         self._refresh_context_tool_bar("stamp")
         self.canvas.update()
+
+    def create_stamp_from_group(self, group_id: Optional[str] = None) -> None:
+        """Opens Create Stamp from Group dialog for the selected layer group."""
+        active_map = self.project.get_active_map()
+        group = None
+        if group_id:
+            group = active_map.get_layer(group_id)
+        if group is None and hasattr(self, "layer_panel") and self.layer_panel:
+            selected = self.layer_panel._resolve_selected_layer()
+            if selected is not None and selected.is_group:
+                group = selected
+        if group is None or not group.is_group:
+            QMessageBox.warning(
+                self,
+                tr("stamp.from_group.title", name=""),
+                tr("stamp.from_group.no_group"),
+            )
+            return
+        dlg = CreateStampFromGroupDialog(
+            map_model=active_map,
+            group=group,
+            stamp_manager=self.stamp_manager,
+            asset_manager=self.asset_manager,
+            allow_project_scope=True,
+            parent=self,
+        )
+        if dlg.exec():
+            preset = dlg.build_preset()
+            if preset is None:
+                QMessageBox.warning(
+                    self,
+                    tr("stamp.from_group.title", name=group.name),
+                    tr("stamp.from_group.empty"),
+                )
+                return
+            self.stamp_manager.add_stamp(preset, asset_manager=self.asset_manager)
+            self.stamps_dock.show()
+            self.stamps_dock.raise_()
+            self.notification_banner.show_message(
+                tr("dialog.stamp.saved", name=preset.name), "success"
+            )
 
     def _on_stamp_randomizer_pool_requested(self, stamp_ids: list) -> None:
         stamp_tool = self.tool_panel.get_tool("stamp")

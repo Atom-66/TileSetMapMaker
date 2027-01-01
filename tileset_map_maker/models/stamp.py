@@ -27,6 +27,9 @@ class StampLayerData:
     layer_type: str = "tile"  # "tile", "object", "collision"
     opacity: float = 1.0
     items: Dict[Tuple[int, int], MapItem] = field(default_factory=dict)
+    visible: bool = True
+    blend_mode: str = "normal"
+    group_path: str = ""
 
     def clone(self) -> "StampLayerData":
         return StampLayerData(
@@ -34,6 +37,9 @@ class StampLayerData:
             layer_type=self.layer_type,
             opacity=self.opacity,
             items={k: v.clone() for k, v in self.items.items()},
+            visible=self.visible,
+            blend_mode=self.blend_mode,
+            group_path=self.group_path,
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -41,6 +47,9 @@ class StampLayerData:
             "name": self.name,
             "layer_type": self.layer_type,
             "opacity": self.opacity,
+            "visible": self.visible,
+            "blend_mode": self.blend_mode,
+            "group_path": self.group_path,
             "items": [
                 {"rel_col": c, "rel_row": r, "item": item.to_dict()}
                 for (c, r), item in sorted(self.items.items())
@@ -62,6 +71,9 @@ class StampLayerData:
             layer_type=str(data.get("layer_type", "tile")),
             opacity=float(data.get("opacity", 1.0)),
             items=items,
+            visible=bool(data.get("visible", True)),
+            blend_mode=str(data.get("blend_mode", "normal") or "normal"),
+            group_path=str(data.get("group_path", "") or ""),
         )
 
 

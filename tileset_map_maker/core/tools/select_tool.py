@@ -875,6 +875,34 @@ class StampTool(BaseTool):
         return True, ""
 
     # ------------------------------------------------------------------
+    # Group hierarchy helpers (multi-layer stamps with nested groups)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _ensure_group_hierarchy(
+        active_map,
+        group_path: str,
+        created_layers: List[Tuple[int, Layer]],
+    ) -> Optional[str]:
+        parts = [part.strip() for part in str(group_path or "").split("/") if part.strip()]
+        parent_id: Optional[str] = None
+        for part in parts:
+            found = next(
+                (
+                    layer
+                    for layer in active_map.layers
+                    if layer.is_group and layer.group_id == parent_id and layer.name == part
+                ),
+                None,
+            )
+            if found is None:
+                found = Layer(name=part, is_group=True, group_id=parent_id)
+                insert_idx = len(active_map.layers)
+                active_map.layers.insert(insert_idx, found)
+                created_layers.append((insert_idx, found))
+            parent_id = found.id
+        return parent_id
+
+    # ------------------------------------------------------------------
     # Core single-stamp application into stroke buffers
     # ------------------------------------------------------------------
     def _apply_stamp_at(self, col: int, row: int, context: ToolContext, allow_prompt: bool) -> bool:
@@ -917,7 +945,19 @@ class StampTool(BaseTool):
                 if existing is not None:
                     resolved_layers[idx] = existing
                 else:
-                    new_layer = Layer(name=slayer.name, layer_type=slayer.layer_type, opacity=slayer.opacity)
+                    group_id = self._ensure_group_hierarchy(
+                        active_map,
+                        getattr(slayer, "group_path", ""),
+                        self._stroke_created_layers,
+                    )
+                    new_layer = Layer(
+                        name=slayer.name,
+                        layer_type=slayer.layer_type,
+                        opacity=slayer.opacity,
+                        visible=bool(getattr(slayer, "visible", True)),
+                        blend_mode=getattr(slayer, "blend_mode", "normal") or "normal",
+                        group_id=group_id,
+                    )
                     insert_idx = len(active_map.layers)
                     active_map.layers.insert(insert_idx, new_layer)
                     self._stroke_created_layers.append((insert_idx, new_layer))
@@ -1056,6 +1096,8 @@ class StampTool(BaseTool):
         previews: List[MapItem] = []
 
         for slayer in stamp.layers:
+            if not getattr(slayer, "visible", True):
+                continue
             for (rc, rr), item in slayer.items.items():
                 tc = origin_c + rc
                 tr = origin_r + rr

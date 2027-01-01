@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.0] - 2027-01-01
+
+### Added — Layer group duplication/copy-paste and “Create Stamp from Group”
+- **Deep group duplication (`models/layer_group.py`, `ui/layer_panel.py`, `core/history.py`):** **Duplicate Group** (`Ctrl+D`, toolbar duplicate button, layer context menu, Layer menu) clones the selected group with all nested subgroups, layers, tiles, objects, collisions, animations, pixel edits and properties. Every copied group and layer receives a fresh unique ID, animation groups are remapped, hierarchy/order/visibility/lock/opacity/blend mode/auto-tiling flags are preserved, and the root group name gets a localized ` (Copy)` / ` (Kopia)` suffix. The whole operation is one atomic `LayerSubtreeAddCommand` with full Undo/Redo.
+- **Copy Group → Paste Group (`Ctrl+C` / `Ctrl+V`, context menu, Layer menu):** Copies a group subtree into a reusable panel clipboard and pastes it as a child of a selected group, as a sibling of a selected layer, or at the top level (right-click empty tree area / Layer menu). Works across open maps in the same project when tile size matches and referenced assets are available; incompatible tile sizes or missing tilesets are rejected with a localized warning.
+- **Create Stamp from Group… (`core/layer_group_stamp.py`, `ui/dialogs/stamp_dialogs.py`, `main_window.py`):** New context-menu action and Layer menu entry opens a dialog with stamp name (defaults to group name), target Stamps folder, library scope (Global/Project), capture area (tight content bounds by default, or whole map), options to include hidden layers and keep empty layers (hidden layers are ignored by default), and save mode (multi-layer preserving layer structure or flattened). Includes a live composited thumbnail preview from all visible layers.
+- **Multi-layer stamp format extended backward-compatibly (`models/stamp.py`, `core/stamp_manager.py`, `core/tools/select_tool.py`):** `StampLayerData` gains optional `visible`, `blend_mode` and `group_path` fields saved in v2 JSON and `.tmmap` while legacy single-layer stamps load unchanged. Nested group paths are recreated as real layer groups when placing with “create layer”, new layers preserve opacity/blend mode/visibility, hidden stamp layers are excluded from thumbnails and previews, and animations/pixel edits are copied. Placement remains one atomic Undo/Redo step.
+- **Persistence & i18n:** Global stamp JSON, project-scoped stamps inside `.tmmap`, Stamps folders and manual ordering integrate with the existing v9.15.x systems; all new UI strings have EN/PL translations.
+- **Tests (`tests/test_layer_group_stamp_features.py`):** Covers nested group duplication (unique IDs, deep-copy isolation, preserved metadata, single-step Undo/Redo), cross-map copy/paste and compatibility validation, tight/whole-map bounds, hidden/empty layer options, flattened mode, thumbnail compositing, dialog options/preview, stamp placement with group hierarchy/opacity/animations and Undo/Redo, and save/load of duplicated groups plus project/global stamps in `.tmmap` and stamp JSON.
+
 ## [9.16.1] - 2026-12-31
 
 ### Fixed — Cleaner "Restore the default panel layout" icon

@@ -372,6 +372,9 @@ class Project:
     def duplicate_layer(self, layer_id: str) -> Optional[Layer]:
         return self.get_active_map().duplicate_layer(layer_id)
 
+    def duplicate_group(self, group_id: str, suffix: str = " (Copy)") -> Optional[List[Layer]]:
+        return self.get_active_map().duplicate_group(group_id, suffix=suffix)
+
     def move_layer(self, from_index: int, to_index: int) -> bool:
         return self.get_active_map().move_layer(from_index, to_index)
 

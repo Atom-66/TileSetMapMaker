@@ -16,17 +16,24 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QSizePolicy,
 )
-from PyQt6.QtGui import QIcon
+from PyQt6.QtGui import QAction, QIcon
 
 from ..models.project import Project
 from ..core.localization import tr, get_localization
 from ..models.layer import Layer
+from ..models.layer_group import (
+    clone_group_subtree,
+    collect_group_subtree,
+    instantiate_group_snapshot,
+    snapshot_group_layers,
+)
 from ..core.history import (
     HistoryManager,
     LayerAddCommand,
     LayerRemoveCommand,
     LayerMoveCommand,
     LayerClearCommand,
+    LayerSubtreeAddCommand,
 )
 from .icons import IconFactory
 from .widgets.responsive_flow_layout import ResponsiveFlowLayout
@@ -67,10 +74,35 @@ class LayerPanel(QWidget):
         super().__init__(parent)
         self.project = project
         self.history_manager = history_manager
+        self.asset_manager = None
+        self.stamp_from_group_callback = None
+        self._group_clipboard = None
+        self._clipboard_project_id = None
 
         self._init_ui()
+        self._init_tree_actions()
         self.refresh_layers()
         get_localization().languageChanged.connect(self._apply_language)
+
+    def _init_tree_actions(self) -> None:
+        """Panel-scoped shortcuts active while focus is inside the layer tree."""
+        self.act_duplicate_group = QAction(self.tree_widget)
+        self.act_duplicate_group.setShortcut("Ctrl+D")
+        self.act_duplicate_group.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.act_duplicate_group.triggered.connect(self._duplicate_selected_group_or_layer)
+        self.tree_widget.addAction(self.act_duplicate_group)
+
+        self.act_copy_group = QAction(self.tree_widget)
+        self.act_copy_group.setShortcut("Ctrl+C")
+        self.act_copy_group.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.act_copy_group.triggered.connect(self._copy_selected_group_action)
+        self.tree_widget.addAction(self.act_copy_group)
+
+        self.act_paste_group = QAction(self.tree_widget)
+        self.act_paste_group.setShortcut("Ctrl+V")
+        self.act_paste_group.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.act_paste_group.triggered.connect(self._paste_group_action)
+        self.tree_widget.addAction(self.act_paste_group)
 
     def _apply_language(self, _language: str) -> None:
         self.lbl_op_val.setText(f"{int(self.slider_opacity.value())}%")
@@ -274,6 +306,9 @@ class LayerPanel(QWidget):
         layout.addLayout(btn_layout)
 
     def set_project(self, project: Project) -> None:
+        if self._clipboard_project_id and self._clipboard_project_id != project.id:
+            self._group_clipboard = None
+            self._clipboard_project_id = None
         self.project = project
         self.refresh_layers()
 
@@ -446,13 +481,200 @@ class LayerPanel(QWidget):
             self.layer_changed.emit()
 
     def _duplicate_layer(self) -> None:
+        self._duplicate_selected_group_or_layer()
+
+    def _after_history_change(self) -> None:
+        self.refresh_layers()
+        self.layer_changed.emit()
+
+    def _resolve_selected_layer(self, layer_id: Optional[str] = None) -> Optional[Layer]:
+        if layer_id:
+            return self.project.get_layer(layer_id)
         item = self.tree_widget.currentItem()
-        lid = item.data(0, Qt.ItemDataRole.UserRole) if item else self.project.active_layer_id
-        if lid:
-            cloned = self.project.duplicate_layer(lid)
-            if cloned:
-                self.refresh_layers()
-                self.layer_changed.emit()
+        if item is not None:
+            lid = item.data(0, Qt.ItemDataRole.UserRole)
+            layer = self.project.get_layer(lid)
+            if layer is not None:
+                return layer
+        return self.project.get_active_layer()
+
+    def _duplicate_selected_group_or_layer(self) -> None:
+        target = self._resolve_selected_layer()
+        if target is None:
+            return
+        if target.is_group:
+            self.duplicate_selected_group(target.id)
+        else:
+            self._duplicate_single_layer(target.id)
+
+    def _duplicate_single_layer(self, layer_id: str) -> Optional[Layer]:
+        active_map = self.project.get_active_map()
+        source = active_map.get_layer(layer_id)
+        if source is None or source.is_group:
+            return None
+        idx = active_map.get_layer_index(layer_id)
+        if idx is None:
+            return None
+        new_name = tr("layer.duplicate_copy_name", name=source.name)
+        from ..models.layer_group import clone_layer_subtree
+
+        clones = clone_layer_subtree(
+            [source],
+            root_old_id=source.id,
+            root_parent_id=source.group_id,
+            rename_root=new_name,
+        )
+        if not clones:
+            return None
+        cmd = LayerSubtreeAddCommand(
+            self.project,
+            clones,
+            idx + 1,
+            map_id=active_map.id,
+            description=tr("layer.command_duplicate_layer", name=source.name),
+            on_change=self._after_history_change,
+        )
+        cmd.execute()
+        self.history_manager.push(cmd)
+        return clones[0]
+
+    def duplicate_selected_group(self, group_id: Optional[str] = None) -> Optional[list]:
+        """Deep-clones the selected/selected-id group (with descendants) as one Undo step."""
+        target = self._resolve_selected_layer(group_id)
+        if target is None or not target.is_group:
+            return None
+        active_map = self.project.get_active_map()
+        subtree = collect_group_subtree(active_map, target.id)
+        if not subtree:
+            return None
+        indices = [
+            index
+            for index, layer in enumerate(active_map.layers)
+            if layer.id in {item.id for item in subtree}
+        ]
+        insert_at = (max(indices) + 1) if indices else len(active_map.layers)
+        new_name = tr("layer.duplicate_copy_name", name=target.name)
+        clones = clone_group_subtree(
+            active_map,
+            target.id,
+            rename_root=new_name,
+        )
+        if not clones:
+            return None
+        cmd = LayerSubtreeAddCommand(
+            self.project,
+            clones,
+            insert_at,
+            map_id=active_map.id,
+            description=tr("layer.command_duplicate_group", name=target.name),
+            on_change=self._after_history_change,
+        )
+        cmd.execute()
+        self.history_manager.push(cmd)
+        return clones
+
+    def _selected_group_id(self) -> Optional[str]:
+        target = self._resolve_selected_layer()
+        if target is not None and target.is_group:
+            return target.id
+        return None
+
+    def copy_selected_group(self, group_id: Optional[str] = None) -> bool:
+        """Copies a group subtree to the panel clipboard (cross-map paste supported)."""
+        target = self._resolve_selected_layer(group_id)
+        if target is None or not target.is_group:
+            return False
+        snapshot = snapshot_group_layers(self.project.get_active_map(), target.id)
+        if not snapshot:
+            return False
+        self._group_clipboard = snapshot
+        self._clipboard_project_id = self.project.id
+        return True
+
+    def _copy_selected_group_action(self) -> None:
+        self.copy_selected_group()
+
+    def has_group_clipboard(self) -> bool:
+        return bool(self._group_clipboard)
+
+    def paste_group(
+        self,
+        target_layer_id: Optional[str] = None,
+        *,
+        to_root: bool = False,
+    ) -> Optional[list]:
+        """Pastes the copied group snapshot as one atomic Undo/Redo step."""
+        if not self._group_clipboard:
+            return None
+        if self._clipboard_project_id and self._clipboard_project_id != self.project.id:
+            self._group_clipboard = None
+            self._clipboard_project_id = None
+            return None
+        snapshot = self._group_clipboard
+        active_map = self.project.get_active_map()
+        if int(snapshot.get("tile_size", active_map.tile_size)) != int(active_map.tile_size):
+            QMessageBox.warning(
+                self,
+                tr("layer.paste_group_title"),
+                tr("layer.paste_group_tile_size_mismatch"),
+            )
+            return None
+        asset_manager = self.asset_manager
+        if asset_manager is not None:
+            missing = []
+            autotiles = getattr(asset_manager, "rpg_autotiles", {}) or {}
+            for aid in snapshot.get("asset_ids", []) or []:
+                if asset_manager.get_asset(aid) is None and aid not in autotiles:
+                    missing.append(aid)
+            if missing:
+                QMessageBox.warning(
+                    self,
+                    tr("layer.paste_group_title"),
+                    tr("layer.paste_group_missing_assets", assets=", ".join(missing)),
+                )
+                return None
+
+        if to_root:
+            parent_id = None
+            insert_at = len(active_map.layers)
+        else:
+            target = self._resolve_selected_layer(target_layer_id)
+            if target is not None and target.is_group:
+                parent_id = target.id
+                insert_at = len(active_map.layers)
+            elif target is not None:
+                parent_id = target.group_id
+                idx = active_map.get_layer_index(target.id)
+                insert_at = (idx + 1) if idx is not None else len(active_map.layers)
+            else:
+                parent_id = None
+                insert_at = len(active_map.layers)
+        clones = instantiate_group_snapshot(snapshot, target_parent_id=parent_id)
+        if not clones:
+            return None
+        cmd = LayerSubtreeAddCommand(
+            self.project,
+            clones,
+            insert_at,
+            map_id=active_map.id,
+            description=tr("layer.command_paste_group"),
+            on_change=self._after_history_change,
+        )
+        cmd.execute()
+        self.history_manager.push(cmd)
+        return clones
+
+    def _paste_group_action(self) -> None:
+        self.paste_group()
+
+    def create_stamp_from_selected_group(self, group_id: Optional[str] = None) -> bool:
+        target = self._resolve_selected_layer(group_id)
+        if target is None or not target.is_group:
+            return False
+        if callable(self.stamp_from_group_callback):
+            self.stamp_from_group_callback(target.id)
+            return True
+        return False
 
     def _delete_layer(self) -> None:
         if len(self.project.layers) <= 1:
@@ -532,17 +754,37 @@ class LayerPanel(QWidget):
             self.refresh_layers()
             self.layer_changed.emit()
 
-    def _on_context_menu(self, pos) -> None:
-        item = self.tree_widget.itemAt(pos)
-        if not item:
-            return
+    def _build_context_menu(self, item: QTreeWidgetItem) -> QMenu:
         lid = item.data(0, Qt.ItemDataRole.UserRole)
         layer = self.project.get_layer(lid)
-        if not layer:
-            return
-
         menu = QMenu(self)
-        act_rename = menu.addAction(
+        if not layer:
+            return menu
+        if layer.is_group:
+            menu.addAction(
+                IconFactory.get_icon("copy", 16),
+                tr("layer.context_duplicate_group"),
+                lambda: self.duplicate_selected_group(layer.id),
+            )
+            menu.addAction(
+                IconFactory.get_icon("copy", 16),
+                tr("layer.context_copy_group"),
+                lambda: self.copy_selected_group(layer.id),
+            )
+        act_paste = menu.addAction(
+            IconFactory.get_icon("paste", 16),
+            tr("layer.context_paste_group"),
+            lambda: self.paste_group(layer.id),
+        )
+        act_paste.setEnabled(bool(self._group_clipboard))
+        if layer.is_group:
+            menu.addAction(
+                IconFactory.get_icon("save_stamp", 16),
+                tr("layer.context_create_stamp"),
+                lambda: self.create_stamp_from_selected_group(layer.id),
+            )
+        menu.addSeparator()
+        menu.addAction(
             IconFactory.get_icon("pencil", 16),
             tr("layer.context_rename"),
             lambda: self._on_item_double_clicked(item, 0),
@@ -568,6 +810,24 @@ class LayerPanel(QWidget):
             )
             clear_action.setEnabled(not layer.locked)
         menu.addAction(IconFactory.get_icon("trash", 16), tr("layer.context_delete"), self._delete_layer)
+        return menu
+
+    def _on_context_menu(self, pos) -> None:
+        item = self.tree_widget.itemAt(pos)
+        if not item:
+            if self._group_clipboard:
+                menu = QMenu(self)
+                menu.addAction(
+                    IconFactory.get_icon("paste", 16),
+                    tr("layer.context_paste_group"),
+                    lambda: self.paste_group(to_root=True),
+                )
+                menu.exec(self.tree_widget.viewport().mapToGlobal(pos))
+            return
+        lid = item.data(0, Qt.ItemDataRole.UserRole)
+        if not self.project.get_layer(lid):
+            return
+        menu = self._build_context_menu(item)
         menu.exec(self.tree_widget.mapToGlobal(pos))
 
     def _set_parent_group(self, layer: Layer, parent_id: Optional[str]) -> None:

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
 from abc import ABC, abstractmethod
-from typing import List, Dict, Tuple, Optional
+from typing import Any, List, Dict, Tuple, Optional
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ..models.layer import Layer, MapItem
@@ -223,6 +223,75 @@ class LayerRemoveCommand(Command):
             self.project.layers.insert(self.index, restored)
             self.project.active_layer_id = self.layer_id
             self.project.is_modified = True
+
+
+class LayerSubtreeAddCommand(Command):
+    """Atomic Undo/Redo command adding a cloned layer group/subtree as one history step."""
+
+    def __init__(
+        self,
+        project: Project,
+        layers: List[Layer],
+        insert_index: int,
+        *,
+        map_id: Optional[str] = None,
+        description: str = "Duplicate layer group",
+        on_change: Optional[Any] = None,
+        select_new: bool = True,
+    ):
+        super().__init__(description)
+        self.project = project
+        self.layers = list(layers)
+        self.insert_index = max(0, int(insert_index))
+        active_map = project.get_active_map()
+        self.map_id = map_id or active_map.id
+        self._layer_ids = [layer.id for layer in self.layers]
+        self.prev_active_layer_id = active_map.active_layer_id
+        self.new_active_layer_id = (
+            next((layer.id for layer in self.layers if not layer.is_group), None)
+            if select_new
+            else None
+        )
+        self._on_change = on_change
+        self._inserted = False
+
+    def _target_map(self):
+        target = self.project.maps.get(self.map_id) if self.map_id else None
+        return target or self.project.get_active_map()
+
+    def execute(self) -> None:
+        target = self._target_map()
+        index = max(0, min(self.insert_index, len(target.layers)))
+        for offset, layer in enumerate(self.layers):
+            if target.get_layer(layer.id) is None:
+                target.layers.insert(min(index + offset, len(target.layers)), layer)
+        if self.new_active_layer_id and target.get_layer(self.new_active_layer_id):
+            target.active_layer_id = self.new_active_layer_id
+        target.is_modified = True
+        self.project.is_modified = True
+        self._inserted = True
+        self._notify()
+
+    def undo(self) -> None:
+        target = self._target_map()
+        removed_ids = set(self._layer_ids)
+        target.layers = [layer for layer in target.layers if layer.id not in removed_ids]
+        if target.active_layer_id in removed_ids:
+            if self.prev_active_layer_id and target.get_layer(self.prev_active_layer_id):
+                target.active_layer_id = self.prev_active_layer_id
+            else:
+                target.get_active_layer()
+        target.is_modified = True
+        self.project.is_modified = True
+        self._inserted = False
+        self._notify()
+
+    def _notify(self) -> None:
+        if callable(self._on_change):
+            try:
+                self._on_change()
+            except Exception:
+                pass
 
 
 class LayerMoveCommand(Command):

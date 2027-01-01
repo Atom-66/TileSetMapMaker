@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QRadioButton,
     QSpinBox,
@@ -31,6 +32,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ...core.localization import tr
+from ...core.layer_group_stamp import build_stamp_from_group
 from ...core.stamp_manager import StampManager
 from ...models.layer import ItemType, MapItem
 from ...models.stamp import (
@@ -108,6 +110,8 @@ class _InteractiveStampCanvas(QWidget):
 
         # Render all layers in order
         for layer in self.preset.layers:
+            if not getattr(layer, "visible", True):
+                continue
             painter.save()
             painter.setOpacity(max(0.0, min(1.0, layer.opacity)))
             for (c, r), item in layer.items.items():
@@ -594,7 +598,14 @@ class LayerMappingDialog(QDialog):
         table.verticalHeader().setVisible(False)
 
         for idx, slayer in enumerate(stamp.layers):
-            src_item = QTableWidgetItem(f"{slayer.name} ({slayer.layer_type}, {len(slayer.items)})")
+            label = slayer.name
+            group_path = getattr(slayer, "group_path", "")
+            if group_path:
+                label = f"{group_path}/{label}"
+            details = f"{label} ({slayer.layer_type}, {len(slayer.items)})"
+            if not getattr(slayer, "visible", True):
+                details += " " + tr("stamp.mapping.hidden_suffix")
+            src_item = QTableWidgetItem(details)
             src_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             table.setItem(idx, 0, src_item)
 
@@ -674,3 +685,151 @@ class MissingTilesetRemapDialog(QDialog):
             for old_id, cmb in self._combos.items()
             if cmb.currentData()
         }
+
+
+class CreateStampFromGroupDialog(QDialog):
+    """Creates a reusable Stamp (prefab) from a layer group subtree."""
+
+    def __init__(
+        self,
+        *,
+        map_model: Any,
+        group: Any,
+        stamp_manager: StampManager,
+        asset_manager: Any,
+        allow_project_scope: bool = True,
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__(parent)
+        self.map_model = map_model
+        self.group = group
+        self.stamp_manager = stamp_manager
+        self.asset_manager = asset_manager
+        self.setWindowTitle(tr("stamp.from_group.title", name=getattr(group, "name", "")))
+        self.setMinimumWidth(480)
+
+        root = QVBoxLayout(self)
+        root.setSpacing(8)
+
+        top = QHBoxLayout()
+        self.preview_label = QLabel(self)
+        self.preview_label.setFixedSize(148, 148)
+        self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_label.setStyleSheet(
+            "QLabel { background: rgba(127, 127, 127, 35); border-radius: 6px; }"
+        )
+        top.addWidget(self.preview_label)
+
+        info_col = QVBoxLayout()
+        self.lbl_info = QLabel(self)
+        self.lbl_info.setWordWrap(True)
+        info_col.addWidget(self.lbl_info)
+        self.lbl_empty = QLabel(tr("stamp.from_group.empty"), self)
+        self.lbl_empty.setWordWrap(True)
+        info_col.addWidget(self.lbl_empty)
+        info_col.addStretch(1)
+        top.addLayout(info_col, 1)
+        root.addLayout(top)
+
+        form = QFormLayout()
+        self.edit_name = QLineEdit(getattr(group, "name", ""), self)
+        self.edit_name.setPlaceholderText(tr("stamp.field.name_placeholder"))
+        self.edit_name.textChanged.connect(self._refresh_preview)
+        form.addRow(tr("stamp.field.name"), self.edit_name)
+
+        self.cmb_folder = QComboBox(self)
+        self.cmb_folder.setEditable(True)
+        self.cmb_folder.addItem("")
+        for folder in stamp_manager.list_folders():
+            self.cmb_folder.addItem(folder)
+        if self.cmb_folder.lineEdit() is not None:
+            self.cmb_folder.lineEdit().setPlaceholderText(
+                tr("stamp.field.folder_placeholder")
+            )
+        form.addRow(tr("stamp.field.folder"), self.cmb_folder)
+
+        self.cmb_scope = QComboBox(self)
+        self.cmb_scope.addItem(tr("stamp.scope.global"), "global")
+        if allow_project_scope:
+            self.cmb_scope.addItem(tr("stamp.scope.project"), "project")
+        form.addRow(tr("stamp.field.scope"), self.cmb_scope)
+
+        self.combo_bounds = QComboBox(self)
+        self.combo_bounds.addItem(tr("stamp.from_group.bounds_tight"), "tight")
+        self.combo_bounds.addItem(tr("stamp.from_group.bounds_whole_map"), "whole_map")
+        self.combo_bounds.currentIndexChanged.connect(self._refresh_preview)
+        form.addRow(tr("stamp.from_group.bounds_label"), self.combo_bounds)
+
+        self.combo_mode = QComboBox(self)
+        self.combo_mode.addItem(tr("stamp.from_group.mode_layers"), "layers")
+        self.combo_mode.addItem(tr("stamp.from_group.mode_flat"), "flat")
+        self.combo_mode.currentIndexChanged.connect(self._refresh_preview)
+        form.addRow(tr("stamp.from_group.mode_label"), self.combo_mode)
+
+        self.chk_include_hidden = QCheckBox(tr("stamp.from_group.include_hidden"), self)
+        self.chk_include_hidden.setChecked(False)
+        self.chk_include_hidden.toggled.connect(self._refresh_preview)
+        form.addRow("", self.chk_include_hidden)
+
+        self.chk_keep_empty = QCheckBox(tr("stamp.from_group.keep_empty"), self)
+        self.chk_keep_empty.setChecked(False)
+        self.chk_keep_empty.toggled.connect(self._refresh_preview)
+        form.addRow("", self.chk_keep_empty)
+
+        root.addLayout(form)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            parent=self,
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+
+        self._refresh_preview()
+
+    def build_preset(self) -> Optional[StampPreset]:
+        name = self.edit_name.text().strip() or getattr(self.group, "name", "") or tr("stamp.default_name")
+        scope = str(self.cmb_scope.currentData() or "global")
+        folder = self.cmb_folder.currentText().strip().strip("/")
+        return build_stamp_from_group(
+            self.map_model,
+            self.group.id,
+            name,
+            folder=folder,
+            scope=scope,
+            tight_bounds=self.combo_bounds.currentData() == "tight",
+            include_hidden=self.chk_include_hidden.isChecked(),
+            keep_empty=self.chk_keep_empty.isChecked(),
+            flatten=self.combo_mode.currentData() == "flat",
+            asset_manager=self.asset_manager,
+        )
+
+    def _refresh_preview(self, *_args) -> None:
+        preset = self.build_preset()
+        if preset is None:
+            self.preview_label.clear()
+            self.lbl_info.setText("")
+            self.lbl_empty.setVisible(True)
+            return
+        self.lbl_empty.setVisible(False)
+        self.lbl_info.setText(
+            tr(
+                "stamp.info.dims_layers",
+                w=preset.width,
+                h=preset.height,
+                layers=preset.layer_count,
+            )
+        )
+        pm = StampManager.render_preset_thumbnail(preset, self.asset_manager, size=140)
+        self.preview_label.setPixmap(pm)
+
+    def accept(self) -> None:
+        if self.build_preset() is None:
+            QMessageBox.warning(
+                self,
+                tr("stamp.from_group.title", name=getattr(self.group, "name", "")),
+                tr("stamp.from_group.empty"),
+            )
+            return
+        super().accept()
