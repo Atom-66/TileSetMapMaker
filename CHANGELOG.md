@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.4] - 2027-01-02
+
+### Fixed — Failed project loads no longer corrupt the open project's resource library
+- **Transactional project loading (`core/project_io.py`):** `ProjectIO.load_project()` now works in two phases. The container/manifest is parsed and validated, assets are staged in a temporary `AssetManager` (with its own embedded-resource provider), autotiles are staged in a temporary `AutoTileEngine`, and the `Project` is built before any live state is touched. Only after every step succeeds is the staged library committed in place into the live `asset_manager`/`autotile_engine` and project stamp folder metadata merged into `stamp_manager`.
+- **Failure isolation:** If a `.tmmap` manifest is corrupt, incomplete or has invalid field types (for example `project.maps[0].layers` is a string), `load_project()` returns `None` with a diagnostic in `ProjectIO.get_last_error()` while the currently open project keeps its previous embedded provider, assets, autotiles, stamps and working `read_asset_bytes()`/`get_pixmap()`. Legacy JSON files with errors behave the same way instead of clearing the live provider.
+- **In-place state adoption (`core/asset_manager.py`, `core/autotile_engine.py`):** New `replace_state_from()` methods adopt staged state while preserving the live object identity, signal connections, cache budget and `AutoTileEngine.asset_manager` binding, so widgets bound to the managers keep working after a successful open.
+- **Regression tests (`tests/test_project_io_transactional.py`):** Cover corrupt `.tmmap` (wrong `layers` type), missing `project` section, corrupt legacy JSON and successful reloads after deleting the external tileset: failed loads preserve provider identity/path, assets, bytes, pixmaps, autotiles and stamp folders, while successful loads replace stale state and restore assets, autotiles, project stamps and folder metadata.
+
 ## [9.17.3] - 2027-01-02
 
 ### Fixed — Crash recovery now actually prompts and restores unsaved autosaves

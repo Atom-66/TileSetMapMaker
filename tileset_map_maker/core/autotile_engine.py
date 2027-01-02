@@ -674,6 +674,11 @@ class AutoTileEngine:
             "rpg_autotiles": {at_id: at.to_dict() for at_id, at in self.rpg_autotiles.items()},
         }
 
+    def replace_state_from(self, other: "AutoTileEngine") -> None:
+        """Adopts staged autotile state in place, keeping the live asset_manager binding."""
+        self.rpg_autotiles = dict(other.rpg_autotiles)
+        self.active_rpg_autotile_id = other.active_rpg_autotile_id
+
     def load_from_dict(
         self, data: Dict[str, Any], asset_manager: Optional[Any] = None
     ) -> None:

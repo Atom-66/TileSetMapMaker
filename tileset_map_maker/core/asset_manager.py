@@ -1109,6 +1109,33 @@ class AssetManager(QObject):
             "recent_asset_ids": self.recent_asset_ids,
         }
 
+    def replace_state_from(self, other: "AssetManager") -> None:
+        """
+        Adopts another manager's loaded library state in place.
+
+        Keeps this manager's identity, signal connections, import defaults provider
+        and cache budget so widgets bound to it keep working. Used to commit a
+        transactionally staged project load only after every parsing step succeeded.
+        """
+        self.assets = other.assets
+        self.hash_to_id = other.hash_to_id
+        self.category_tree = other.category_tree
+        self.recent_asset_ids = list(other.recent_asset_ids)
+        self.rpg_autotiles = dict(other.rpg_autotiles)
+        self._embedded_provider = other._embedded_provider
+        self.selected_item = None
+        self._pixmap_cache.clear()
+        self._image_cache.clear()
+        self._thumbnail_cache.clear()
+        self._tile_region_cache.clear()
+        self._missing_asset_ids.clear()
+        self._search_index.clear()
+        self._search_index_dirty = True
+        self.cache_generation += 1
+        self.assets_changed.emit()
+        self.categories_changed.emit()
+        self.autotiles_changed.emit()
+
     def load_from_dict(self, data: Dict[str, Any]) -> None:
         self.assets.clear()
         self.hash_to_id.clear()

@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.17.4] - 2027-01-02
+
+### Naprawiono — Nieudane wczytanie projektu nie psuje już biblioteki zasobów otwartego projektu
+- **Transakcyjne wczytywanie projektu (`core/project_io.py`):** `ProjectIO.load_project()` działa teraz dwufazowo. Kontener/manifest jest parsowany i walidowany, zasoby są przygotowywane w tymczasowym `AssetManager` (z własnym providerem osadzonych zasobów), autotile w tymczasowym `AutoTileEngine`, a `Project` jest budowany zanim jakikolwiek żywy stan zostanie zmieniony. Dopiero po powodzeniu wszystkich kroków przygotowana biblioteka jest podmieniana w miejscu w żywych `asset_manager`/`autotile_engine`, a metadane folderów stempli są scalane z `stamp_manager`.
+- **Izolacja błędów:** Gdy manifest `.tmmap` jest uszkodzony, niepełny lub ma nieprawidłowe typy pól (np. `project.maps[0].layers` jest tekstem), `load_project()` zwraca `None` z diagnostyką w `ProjectIO.get_last_error()`, a bieżący projekt zachowuje wcześniejszy provider osadzonych zasobów, assety, autotile, stemple oraz działające `read_asset_bytes()`/`get_pixmap()`. Błędne pliki legacy JSON działają tak samo i nie czyszczą już żywego providera.
+- **Podmiana stanu w miejscu (`core/asset_manager.py`, `core/autotile_engine.py`):** Nowe metody `replace_state_from()` przyjmują przygotowany stan, zachowując tożsamość żywych obiektów, połączenia sygnałów, limit cache i powiązanie `AutoTileEngine.asset_manager`, więc widżety powiązane z menedżerami działają po udanym otwarciu.
+- **Testy regresyjne (`tests/test_project_io_transactional.py`):** Obejmują uszkodzony `.tmmap` (zły typ `layers`), brak sekcji `project`, uszkodzony legacy JSON oraz udane wczytanie po usunięciu zewnętrznego tilesetu: nieudane otwarcia zachowują tożsamość/ścieżkę providera, assety, bajty, pixmapy, autotile i foldery stempli, a udane zastępują stary stan i przywracają assety, autotile, stemple projektu i metadane folderów.
+
 ## [9.17.3] - 2027-01-02
 
 ### Naprawiono — Odtwarzanie po awarii faktycznie proponuje i przywraca niezapisany autozapis

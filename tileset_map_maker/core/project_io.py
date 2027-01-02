@@ -21,6 +21,7 @@ from .asset_manager import (
     MAX_EMBEDDED_RESOURCE_BYTES,
     is_safe_archive_member,
 )
+from .autotile_engine import AutoTileEngine
 from .render_engine import RenderEngine, RenderOptions
 from .external_formats import (
     ExternalFormatError,
@@ -284,6 +285,11 @@ class ProjectIO:
         """
         Loads a project from either a portable .tmmap v2 ZIP container or a legacy .tmmap v1 JSON file.
         Restores asset library, lazy embedded resource provider, layers, maps, autotile rules, and stamps.
+
+        Loading is transactional: parsing, project construction and asset/autotile staging happen
+        in temporary objects, and the live asset_manager/autotile_engine/stamp_manager are only
+        updated after every stage succeeded. A corrupt project therefore never modifies the
+        resources of the currently open project.
         """
         try:
             if not os.path.exists(file_path):
@@ -293,14 +299,17 @@ class ProjectIO:
             if is_zip:
                 raw_data = ProjectIO._validate_zip_container(file_path)
                 data = ProjectIO._validate_and_migrate(raw_data)
-                asset_manager.set_embedded_provider(EmbeddedResourceProvider(file_path))
+                embedded_provider: Optional[EmbeddedResourceProvider] = (
+                    EmbeddedResourceProvider(file_path)
+                )
             else:
-                asset_manager.set_embedded_provider(None)
+                embedded_provider = None
                 with open(file_path, "r", encoding="utf-8") as f:
                     data = ProjectIO._validate_and_migrate(json.load(f))
 
-            # Clear stale autotile registrations before loading new assets and autotiles
-            asset_manager.rpg_autotiles.clear()
+            # Phase 1: stage assets and autotiles in temporary objects without mutating live state.
+            staged_assets = AssetManager()
+            staged_assets.set_embedded_provider(embedded_provider)
 
             if "assets" in data:
                 assets_data = copy.deepcopy(data["assets"])
@@ -320,20 +329,32 @@ class ProjectIO:
                             # Keep original path for diagnostics/recovery if it was malformed
                             asset["file_path"] = stored_path
                 if isinstance(data["assets"], dict):
-                    asset_manager.load_from_dict(assets_data)
+                    staged_assets.load_from_dict(assets_data)
                 else:
-                    asset_manager.load_from_dict({"assets": assets})
+                    staged_assets.load_from_dict({"assets": assets})
             else:
-                asset_manager.load_from_dict({"assets": []})
+                staged_assets.load_from_dict({"assets": []})
 
+            staged_engine: Optional[AutoTileEngine] = None
             if autotile_engine is not None:
+                staged_engine = AutoTileEngine(asset_manager=staged_assets)
                 if "autotile" in data and isinstance(data["autotile"], dict):
-                    autotile_engine.load_from_dict(
-                        data["autotile"], asset_manager=asset_manager
+                    staged_engine.load_from_dict(
+                        data["autotile"], asset_manager=staged_assets
                     )
                 else:
-                    autotile_engine.rpg_autotiles.clear()
-                    autotile_engine.active_rpg_autotile_id = None
+                    staged_engine.rpg_autotiles.clear()
+                    staged_engine.active_rpg_autotile_id = None
+
+            project_data = data.get("project", {})
+            project = Project.from_dict(project_data)
+            project.file_path = file_path
+            project.is_modified = False
+
+            # Phase 2: commit staged state only after the project was built successfully.
+            asset_manager.replace_state_from(staged_assets)
+            if autotile_engine is not None and staged_engine is not None:
+                autotile_engine.replace_state_from(staged_engine)
 
             if (
                 stamp_manager is not None
@@ -346,10 +367,6 @@ class ProjectIO:
                 except Exception:
                     pass
 
-            project_data = data.get("project", {})
-            project = Project.from_dict(project_data)
-            project.file_path = file_path
-            project.is_modified = False
             ProjectIO._last_error = None
             return project
         except Exception as e:
