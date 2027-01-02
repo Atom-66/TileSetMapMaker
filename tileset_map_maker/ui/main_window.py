@@ -27,7 +27,7 @@ from PyQt6.QtGui import QAction, QIcon, QKeySequence, QKeyEvent, QColor
 
 from ..models.project import Project
 from ..models.asset import Asset, AssetType, SelectedSubTile
-from ..models.layer import ItemType, MapItem
+from ..models.layer import CollisionShape, ItemType, MapItem
 from ..core.asset_manager import AssetManager, INVALID_IMAGE_ERROR_PREFIX
 from ..core.config_manager import ConfigManager
 from ..core.render_engine import RenderEngine
@@ -44,6 +44,7 @@ from ..models.terrain import TerrainGenerator
 from ..core.tools.select_tool import SelectTool
 from ..core.tools.wand import WandTool
 from ..core.tools.object_tool import ObjectTool
+from ..core.tools.collision_tool import CollisionTool
 from ..core.tools.base import BaseTool
 from .icons import IconFactory
 from .map_canvas import MapCanvas
@@ -537,6 +538,54 @@ class MainWindow(QMainWindow):
         bar.set_tool_header(tool_key, tr(f"tool.{tool_key}"))
 
         bs = self.canvas.tool_context.brush_settings
+
+        if tool_key == "collision":
+            from PyQt6.QtWidgets import QComboBox
+
+            collision_tool = self.tool_panel.get_tool("collision")
+            if not isinstance(collision_tool, CollisionTool):
+                collision_tool = None
+            bar.add_separator()
+            if collision_tool is not None:
+                cmb_shape = QComboBox(bar)
+                cmb_shape.addItem(
+                    tr("collision.shape_rectangle"), CollisionShape.RECTANGLE.value
+                )
+                cmb_shape.addItem(
+                    tr("collision.shape_ellipse"), CollisionShape.ELLIPSE.value
+                )
+                current_shape = getattr(collision_tool.shape, "value", "rectangle")
+                idx_shape = cmb_shape.findData(current_shape)
+                if idx_shape >= 0:
+                    cmb_shape.setCurrentIndex(idx_shape)
+                cmb_shape.currentIndexChanged.connect(
+                    lambda _i, c=cmb_shape, t=collision_tool: t.set_shape(c.currentData())
+                )
+                bar.add_widget(cmb_shape)
+                bar.add_button(
+                    text=tr("collision.snap_grid"),
+                    icon_name="grid",
+                    tooltip=tr("collision.snap_grid_tooltip"),
+                    checkable=True,
+                    checked=bool(getattr(collision_tool, "snap_to_grid", True)),
+                    on_toggled=lambda ch, t=collision_tool: setattr(
+                        t, "snap_to_grid", bool(ch)
+                    ),
+                )
+                bar.add_separator()
+                bar.add_button(
+                    text=tr("collision.delete_selected"),
+                    icon_name="trash",
+                    tooltip=tr("collision.delete_selected_tooltip"),
+                    on_clicked=self._delete_selection,
+                )
+            active_layer = self.project.get_active_layer()
+            if active_layer is None or active_layer.layer_type != "collision":
+                hint = QLabel(tr("collision.requires_layer"), bar)
+                hint.setObjectName("CollisionLayerHint")
+                bar.add_widget(hint)
+            bar.finalize_layout()
+            return
 
         if tool_key in ("brush", "eraser"):
             from PyQt6.QtWidgets import QSpinBox
@@ -1280,6 +1329,11 @@ class MainWindow(QMainWindow):
         self.act_layer_add_group = QAction(IconFactory.get_icon("folder", 16), tr("action.layer_add_group"), self)
         self.act_layer_add_group.triggered.connect(self.layer_panel._add_group)
         menu_layer.addAction(self.act_layer_add_group)
+        self.act_layer_add_collision = QAction(
+            IconFactory.get_icon("collision", 16), tr("action.layer_add_collision"), self
+        )
+        self.act_layer_add_collision.triggered.connect(self.layer_panel._add_collision_layer)
+        menu_layer.addAction(self.act_layer_add_collision)
         self.act_layer_dup = QAction(IconFactory.get_icon("copy", 16), tr("action.layer_duplicate"), self)
         self.act_layer_dup.triggered.connect(self.layer_panel._duplicate_layer)
         menu_layer.addAction(self.act_layer_dup)
@@ -1322,7 +1376,7 @@ class MainWindow(QMainWindow):
         # 7. Tools
         menu_tools = mb.addMenu(tr("menu.tools"))
         self._tool_menu_actions = []
-        for tool_name in ["brush", "eraser", "fill", "line", "rect", "select", "wand", "object", "eyedropper", "stamp"]:
+        for tool_name in ["brush", "eraser", "fill", "line", "rect", "select", "wand", "object", "collision", "eyedropper", "stamp"]:
             tool_obj = self.tool_panel.get_tool(tool_name)
             if tool_obj:
                 act = QAction(
@@ -1399,6 +1453,7 @@ class MainWindow(QMainWindow):
             Qt.Key.Key_S: "select",
             Qt.Key.Key_W: "wand",
             Qt.Key.Key_V: "object",
+            Qt.Key.Key_C: "collision",
             Qt.Key.Key_I: "eyedropper",
             Qt.Key.Key_T: "stamp",
         }
@@ -1421,6 +1476,7 @@ class MainWindow(QMainWindow):
             "select": "selection",
             "wand": "wand",
             "object": "free_object",
+            "collision": "collision",
             "eyedropper": "eyedropper",
             "stamp": "stamp",
         }
@@ -1933,6 +1989,7 @@ class MainWindow(QMainWindow):
             ("act_new_map", "action.new_map"),
             ("act_layer_add", "action.layer_add"),
             ("act_layer_add_group", "action.layer_add_group"),
+            ("act_layer_add_collision", "action.layer_add_collision"),
             ("act_layer_dup", "action.layer_duplicate"),
             ("act_layer_dup_group", "action.layer_duplicate_group"),
             ("act_layer_copy_group", "action.layer_copy_group"),
@@ -2161,6 +2218,11 @@ class MainWindow(QMainWindow):
                 self.minimap_widget.invalidate()
             else:
                 self.minimap_widget.request_incremental_refresh()
+        if (
+            not self.history_manager.last_change_was_tile_edit
+            and hasattr(self, "layer_panel")
+        ):
+            self.layer_panel.refresh_layers()
         # Undo/Redo of map-level commands (e.g. RemoveMapCommand) can add/remove
         # maps; keep tabs, histories and dirty dots consistent with the project.
         self._sync_map_tabs_with_project()
@@ -2173,6 +2235,8 @@ class MainWindow(QMainWindow):
         self.canvas.set_active_layer(self.project.get_active_layer())
         if hasattr(self, "minimap_widget") and self.minimap_widget:
             self.minimap_widget.update()
+        if isinstance(self.canvas.active_tool, CollisionTool) and hasattr(self, "context_tool_bar"):
+            self._refresh_context_tool_bar("collision")
         self.canvas.update()
 
     def _on_files_dropped(self, paths: List[str]) -> None:
@@ -2295,6 +2359,11 @@ class MainWindow(QMainWindow):
                 self.project.get_active_layer().remove_object(oid)
             obj_tool.selected_ids.clear()
             self.canvas.tool_context.selected_object_ids.clear()
+            self.canvas.update()
+        col_tool = self.canvas.active_tool
+        if isinstance(col_tool, CollisionTool) and col_tool.selected_ids:
+            col_tool.delete_selected(self.canvas.tool_context)
+            self.properties_panel.set_selected_item(None)
             self.canvas.update()
 
     def _get_current_stamp_paint_item(self) -> Optional[MapItem]:

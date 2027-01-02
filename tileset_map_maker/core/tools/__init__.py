@@ -9,6 +9,7 @@ from .eyedropper import EyedropperTool
 from .select_tool import SelectTool, StampTool
 from .wand import WandTool
 from .object_tool import ObjectTool, ObjectTransformCommand
+from .collision_tool import CollisionTool
 
 __all__ = [
     "BaseTool",
@@ -24,4 +25,5 @@ __all__ = [
     "WandTool",
     "ObjectTool",
     "ObjectTransformCommand",
+    "CollisionTool",
 ]

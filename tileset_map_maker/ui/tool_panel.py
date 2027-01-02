@@ -28,6 +28,7 @@ from ..core.tools import (
     EyedropperTool,
     ObjectTool,
     WandTool,
+    CollisionTool,
 )
 from .icons import IconFactory
 from ..core.localization import tr, get_localization
@@ -136,11 +137,12 @@ class ToolPanel(QWidget):
         ("select", tr("tool.select") + " (S)"),
         ("wand", tr("tool.wand") + " (W)"),
         ("object", tr("tool.object") + " (V)"),
+        ("collision", tr("tool.collision") + " (C)"),
         ("eyedropper", tr("tool.eyedropper") + " (I)"),
         ("stamp", tr("tool.stamp") + " (T)"),
     ]
 
-    # Separate logical groups: Drawing (0-4) | Selection (5-6) | Other tools (7-9)
+    # Separate logical groups: Drawing (0-4) | Selection (5-6) | Other tools (7-10)
     _GROUP_BREAKS = {4, 6}
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -155,6 +157,7 @@ class ToolPanel(QWidget):
             "select": SelectTool(),
             "wand": WandTool(),
             "object": ObjectTool(),
+            "collision": CollisionTool(),
             "eyedropper": EyedropperTool(),
             "stamp": StampTool(),
         }
@@ -186,6 +189,7 @@ class ToolPanel(QWidget):
             "select": ("tool.select", "S", "tool.desc.select"),
             "wand": ("tool.wand", "W", "tool.desc.wand"),
             "object": ("tool.object", "V", "tool.desc.object"),
+            "collision": ("tool.collision", "C", "tool.desc.collision"),
             "eyedropper": ("tool.eyedropper", "I", "tool.desc.eyedropper"),
             "stamp": ("tool.stamp", "T", "tool.desc.stamp"),
         }

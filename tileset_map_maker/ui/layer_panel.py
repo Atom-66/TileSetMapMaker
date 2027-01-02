@@ -34,6 +34,7 @@ from ..core.history import (
     LayerMoveCommand,
     LayerClearCommand,
     LayerSubtreeAddCommand,
+    LayerTypeChangeCommand,
 )
 from .icons import IconFactory
 from .widgets.responsive_flow_layout import ResponsiveFlowLayout
@@ -119,6 +120,8 @@ class LayerPanel(QWidget):
         hdr_item.setToolTip(1, tr("layers.visibility"))
         hdr_item.setToolTip(2, tr("layers.lock"))
         hdr_item.setToolTip(3, tr("action.autotile"))
+        if hasattr(self, "btn_add_collision"):
+            self.btn_add_collision.setToolTip(tr("layers.add_collision_tooltip"))
         self.refresh_layers()
 
     def _init_ui(self) -> None:
@@ -263,6 +266,14 @@ class LayerPanel(QWidget):
         btn_add_grp.setStyleSheet(btn_style)
         btn_add_grp.clicked.connect(self._add_group)
 
+        btn_add_collision = QToolButton()
+        btn_add_collision.setObjectName("btn_add_collision_layer")
+        btn_add_collision.setIcon(IconFactory.get_icon("collision", 16))
+        btn_add_collision.setToolTip(tr("layers.add_collision_tooltip"))
+        btn_add_collision.setStyleSheet(btn_style)
+        btn_add_collision.clicked.connect(self._add_collision_layer)
+        self.btn_add_collision = btn_add_collision
+
         btn_dup = QToolButton()
         btn_dup.setIcon(IconFactory.get_icon("copy", 16))
         btn_dup.setToolTip(tr("layers.duplicate_tooltip"))
@@ -292,11 +303,12 @@ class LayerPanel(QWidget):
         btn_down.setToolTip(tr("layers.down_tooltip"))
         btn_down.setStyleSheet(btn_style)
         btn_down.clicked.connect(self._move_down)
-        for button in (btn_add, btn_add_grp, btn_dup, btn_del, btn_clear, btn_up, btn_down):
+        for button in (btn_add, btn_add_grp, btn_add_collision, btn_dup, btn_del, btn_clear, btn_up, btn_down):
             button.setFixedSize(28, 28)
 
         btn_layout.addWidget(btn_add)
         btn_layout.addWidget(btn_add_grp)
+        btn_layout.addWidget(btn_add_collision)
         btn_layout.addWidget(btn_dup)
         btn_layout.addWidget(btn_del)
         btn_layout.addWidget(btn_clear)
@@ -324,10 +336,22 @@ class LayerPanel(QWidget):
             item = QTreeWidgetItem(parent_item or self.tree_widget)
             item.setData(0, Qt.ItemDataRole.UserRole, layer.id)
 
-            item.setIcon(0, IconFactory.get_icon("folder" if layer.is_group else "file", 16))
-            count = len(layer.tiles) + len(layer.objects)
-            count_str = f" ({count})" if not layer.is_group else ""
-            item.setText(0, f"{layer.name}{count_str}")
+            if layer.is_group:
+                item.setIcon(0, IconFactory.get_icon("folder", 16))
+            elif layer.layer_type == "collision":
+                item.setIcon(0, IconFactory.get_icon("collision", 16))
+            else:
+                item.setIcon(0, IconFactory.get_icon("file", 16))
+            count = len(layer.tiles) + len(layer.objects) + len(layer.collisions)
+            if layer.is_group:
+                item.setText(0, layer.name)
+            else:
+                type_label = tr(f"layer.type_{layer.layer_type}")
+                item.setData(0, Qt.ItemDataRole.UserRole + 1, layer.layer_type)
+                item.setToolTip(
+                    0, f"{layer.name} — {tr('layer.context_layer_type')}: {type_label}"
+                )
+                item.setText(0, f"{layer.name} ({count})")
 
             # Visibility button / icon
             item.setIcon(1, IconFactory.get_icon("eye" if layer.visible else "eye-off", 16))
@@ -339,9 +363,13 @@ class LayerPanel(QWidget):
             item.setText(2, "")
             item.setTextAlignment(2, Qt.AlignmentFlag.AlignCenter)
 
-            # Auto-tiling indicator
+            # Auto-tiling indicator (collision layers show a collision type icon instead)
             if not layer.is_group:
-                if layer.auto_tiling_enabled:
+                if layer.layer_type == "collision":
+                    item.setIcon(3, IconFactory.get_icon("collision", 16))
+                    item.setText(3, "")
+                    item.setToolTip(3, tr("layer.type_collision"))
+                elif layer.auto_tiling_enabled:
                     item.setIcon(3, IconFactory.get_icon("bolt", 16))
                     item.setText(3, "")
                 else:
@@ -499,6 +527,106 @@ class LayerPanel(QWidget):
             )
             cmd.execute()
             self.history_manager.push(cmd)
+
+    def _selected_parent_group_id(self) -> Optional[str]:
+        item = self.tree_widget.currentItem()
+        if not item:
+            return None
+        lid = item.data(0, Qt.ItemDataRole.UserRole)
+        target = self.project.get_layer(lid)
+        if target is None:
+            return None
+        if target.is_group:
+            return target.id
+        return target.group_id
+
+    def _add_collision_layer(self) -> None:
+        """Prompts for a name and creates a new collision layer (undoable)."""
+        name, ok = QInputDialog.getText(
+            self,
+            tr("layer.add_collision_title"),
+            tr("layer.add_collision_prompt"),
+            text=tr(
+                "layer.default_collision_name", index=len(self.project.layers) + 1
+            ),
+        )
+        if ok and name.strip():
+            self.create_collision_layer(name.strip())
+
+    def create_collision_layer(
+        self,
+        name: Optional[str] = None,
+        *,
+        group_id: Optional[str] = None,
+    ) -> Layer:
+        """Creates a collision layer through history and makes it active."""
+        if name is None:
+            name = tr(
+                "layer.default_collision_name", index=len(self.project.layers) + 1
+            )
+        if group_id is None:
+            group_id = self._selected_parent_group_id()
+        new_layer = Layer(name=name, layer_type="collision", group_id=group_id)
+        cmd = LayerAddCommand(
+            self.project, new_layer, on_change=self._after_history_change
+        )
+        cmd.execute()
+        self.history_manager.push(cmd)
+        self.project.set_active_layer(new_layer.id)
+        return new_layer
+
+    def set_layer_type(
+        self,
+        layer_id: str,
+        new_type: str,
+        *,
+        confirm: bool = True,
+    ) -> bool:
+        """Changes a layer type (tile/object/collision) as one Undo/Redo step.
+
+        Switching a layer that already contains tiles (or collision shapes)
+        away from its type is confirmed first so data is never hidden silently.
+        """
+        if new_type not in ("tile", "object", "collision"):
+            return False
+        layer = self.project.get_layer(layer_id)
+        if layer is None or layer.is_group or layer.layer_type == new_type:
+            return False
+        type_label = tr(f"layer.type_{new_type}")
+        message = ""
+        if layer.tiles and new_type != "tile":
+            message = tr(
+                "layer.type_change_tiles_confirm",
+                name=layer.name,
+                type=type_label,
+            )
+        elif layer.collisions and new_type != "collision":
+            message = tr(
+                "layer.type_change_collisions_confirm",
+                name=layer.name,
+                type=type_label,
+            )
+        if message and confirm:
+            answer = QMessageBox.question(
+                self,
+                tr("layer.type_change_title"),
+                message,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        cmd = LayerTypeChangeCommand(
+            self.project,
+            layer.id,
+            new_type,
+            description=tr(
+                "layer.command_change_type", name=layer.name, type=type_label
+            ),
+            on_change=self._after_history_change,
+        )
+        cmd.execute()
+        self.history_manager.push(cmd)
+        return True
 
     def _duplicate_layer(self) -> None:
         self._duplicate_selected_group_or_layer()
@@ -807,6 +935,26 @@ class LayerPanel(QWidget):
             )
         menu.addSeparator()
         menu.addAction(
+            IconFactory.get_icon("collision", 16),
+            tr("layer.context_new_collision"),
+            lambda: self.create_collision_layer(
+                group_id=layer.id if layer.is_group else layer.group_id
+            ),
+        )
+        if not layer.is_group:
+            type_menu = menu.addMenu(
+                IconFactory.get_icon("layers", 16), tr("layer.context_layer_type")
+            )
+            for type_key in ("tile", "object", "collision"):
+                action = type_menu.addAction(
+                    tr(f"layer.type_{type_key}"),
+                    lambda t=type_key, lid=layer.id: self.set_layer_type(lid, t),
+                )
+                action.setCheckable(True)
+                action.setChecked(layer.layer_type == type_key)
+                action.setEnabled(layer.layer_type != type_key)
+        menu.addSeparator()
+        menu.addAction(
             IconFactory.get_icon("pencil", 16),
             tr("layer.context_rename"),
             lambda: self._on_item_double_clicked(item, 0),
@@ -837,14 +985,19 @@ class LayerPanel(QWidget):
     def _on_context_menu(self, pos) -> None:
         item = self.tree_widget.itemAt(pos)
         if not item:
+            menu = QMenu(self)
+            menu.addAction(
+                IconFactory.get_icon("collision", 16),
+                tr("layer.context_new_collision"),
+                lambda: self.create_collision_layer(),
+            )
             if self._group_clipboard:
-                menu = QMenu(self)
                 menu.addAction(
                     IconFactory.get_icon("paste", 16),
                     tr("layer.context_paste_group"),
                     lambda: self.paste_group(to_root=True),
                 )
-                menu.exec(self.tree_widget.viewport().mapToGlobal(pos))
+            menu.exec(self.tree_widget.viewport().mapToGlobal(pos))
             return
         lid = item.data(0, Qt.ItemDataRole.UserRole)
         if not self.project.get_layer(lid):

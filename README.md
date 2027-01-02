@@ -63,9 +63,10 @@ QT_QPA_PLATFORM=offscreen python3 run_app.py --smoke-test
 
 ### Map Editor & Drawing Tools
 - Multi-map projects with independent tabs, dimensions, tile sizes, backgrounds, and per-map Undo/Redo stacks.
-- Vector tool strip (`Tools` panel): Brush (`B`), Eraser (`E`), Flood Fill (`G`), Line (`L`), Rectangle (`U`), Selection (`S`), Magic Wand (`W`), Object Tool (`V`), Eyedropper (`I`), and Stamp (`T`).
+- Vector tool strip (`Tools` panel): Brush (`B`), Eraser (`E`), Flood Fill (`G`), Line (`L`), Rectangle (`U`), Selection (`S`), Magic Wand (`W`), Object Tool (`V`), Collision Tool (`C`), Eyedropper (`I`), and Stamp (`T`).
 - Tile transformations (90° rotation, horizontal/vertical flip), brush size, randomizer variants with no-repeat mode, and custom stamps.
 - Layer management with groups, visibility, locking, opacity, blend modes, and collision/object layers.
+- Collision editing on collision layers: dedicated tool for drawing rectangle/ellipse shapes with tile-grid snapping (optional free placement), selecting, moving, resizing and deleting shapes, blocking/trigger toggles, interaction labels and custom properties, full Undo/Redo, and collision-aware JSON/TMX export.
 - Paths Generator & Terrain Generator for rapid 2D level prototyping.
 - Interactive Minimap, Properties inspector with collapsible sections, and Operation History panel.
 - Automatic session backup and crash recovery.

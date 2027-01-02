@@ -30,6 +30,7 @@ from ..core.tools.base import BaseTool, ToolContext
 from ..core.tools.brush import BrushTool
 from ..core.tools.eraser import EraserTool
 from ..core.tools.object_tool import ObjectTool
+from ..core.tools.collision_tool import CollisionTool
 from ..core.tools.select_tool import StampTool, SelectTool
 from ..core.tools.wand import WandTool
 from .icons import IconFactory
@@ -455,6 +456,29 @@ class MapCanvas(QWidget):
             else None
         )
 
+        collision_tool = (
+            effective_tool if isinstance(effective_tool, CollisionTool) else None
+        )
+        selected_collision_ids = (
+            list(collision_tool.selected_ids) if collision_tool is not None else []
+        )
+        collision_preview = None
+        if collision_tool is not None and not self.is_right_erasing:
+            preview_rect = collision_tool.preview_rect()
+            if preview_rect is not None:
+                active_layer = self.tool_context.active_layer or self.project.get_active_layer()
+                off_x = float(active_layer.offset_x) if active_layer is not None else 0.0
+                off_y = float(active_layer.offset_y) if active_layer is not None else 0.0
+                collision_preview = {
+                    "x": preview_rect.x() + off_x,
+                    "y": preview_rect.y() + off_y,
+                    "width": preview_rect.width(),
+                    "height": preview_rect.height(),
+                    "shape": collision_tool.shape.value,
+                    "blocking": True,
+                    "trigger": False,
+                }
+
         overlay_options = RenderOptions(
             show_grid=False,
             show_selection=True,
@@ -462,6 +486,8 @@ class MapCanvas(QWidget):
             selection_cells=sel_cells,
             selection_region=sel_region,
             selected_object_ids=self.tool_context.selected_object_ids,
+            selected_collision_ids=selected_collision_ids,
+            collision_preview=collision_preview,
             preview_items=previews,
             preview_opacity=self.brush_preview_opacity,
             render_checkerboard=False,
@@ -584,6 +610,8 @@ class MapCanvas(QWidget):
                 selection_cells=sel_cells,
                 selection_region=sel_region,
                 selected_object_ids=self.tool_context.selected_object_ids,
+                selected_collision_ids=selected_collision_ids,
+                collision_preview=collision_preview,
                 preview_items=previews,
                 preview_opacity=self.brush_preview_opacity,
                 render_checkerboard=self.show_checkerboard,
@@ -887,6 +915,16 @@ class MapCanvas(QWidget):
                         else None
                     )
                     self.object_selected.emit(selected)
+                if isinstance(self.active_tool, CollisionTool):
+                    if self.active_tool.last_error:
+                        self.operation_error.emit(self.active_tool.last_error)
+                        self.active_tool.last_error = ""
+                    selected = (
+                        layer.get_collision(self.active_tool.selected_ids[0])
+                        if layer and self.active_tool.selected_ids
+                        else None
+                    )
+                    self.object_selected.emit(selected)
                 if isinstance(self.active_tool, (BrushTool, EraserTool)):
                     dirty_w = self._estimate_tool_dirty_world_rect(tool_col, tool_row)
                     self._queue_vp_dirty_world(dirty_w)
@@ -1026,6 +1064,17 @@ class MapCanvas(QWidget):
                 if isinstance(self.active_tool, SelectTool) and self.active_tool.last_error:
                     self.operation_error.emit(tr(self.active_tool.last_error))
                     self.active_tool.last_error = ""
+                if isinstance(self.active_tool, CollisionTool):
+                    if self.active_tool.last_error:
+                        self.operation_error.emit(self.active_tool.last_error)
+                        self.active_tool.last_error = ""
+                    layer_after = self.project.get_active_layer()
+                    selected = (
+                        layer_after.get_collision(self.active_tool.selected_ids[0])
+                        if layer_after and self.active_tool.selected_ids
+                        else None
+                    )
+                    self.object_selected.emit(selected)
                 self.update()
             self._end_edit_stroke()
             event.accept()

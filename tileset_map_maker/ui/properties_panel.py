@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QScrollArea,
     QFrame,
     QLineEdit,
+    QCheckBox,
     QDoubleSpinBox,
     QToolButton,
     QApplication,
@@ -21,10 +22,14 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import pyqtSignal
 from ..models.project import Project
-from ..models.layer import MapItem
+from ..models.layer import CollisionObject, MapItem
 from ..models.asset import Asset, AssetType, SelectedSubTile
 from ..core.asset_manager import AssetManager
-from ..core.history import HistoryManager, ObjectPropertyChangeCommand
+from ..core.history import (
+    HistoryManager,
+    ObjectPropertyChangeCommand,
+    CollisionUpdateCommand,
+)
 from ..core.localization import tr, get_localization
 from .styles import get_canvas_theme_colors
 
@@ -146,6 +151,9 @@ class PropertiesPanel(QWidget):
         self._loaded_state: Optional[Dict[str, Any]] = None
         self._loaded_fields: Optional[Dict[str, Any]] = None
         self._loaded_context: Optional[Tuple[str, str, str]] = None
+        self._loaded_collision_state: Optional[Dict[str, Any]] = None
+        self._loaded_collision_fields: Optional[Dict[str, Any]] = None
+        self._loaded_collision_context: Optional[Tuple[str, str, str]] = None
 
         self._init_ui()
         get_localization().languageChanged.connect(self._retranslate)
@@ -261,6 +269,28 @@ class PropertiesPanel(QWidget):
         self.txt_object_properties.editingFinished.connect(
             self._save_object_properties
         )
+        self.chk_collision_blocking = QCheckBox()
+        self.chk_collision_trigger = QCheckBox()
+        self.txt_collision_label = QLineEdit()
+        self.txt_collision_label.setMinimumWidth(0)
+        self.txt_collision_properties = QLineEdit()
+        self.txt_collision_properties.setMinimumWidth(0)
+        self.txt_collision_properties.setPlaceholderText(
+            "key=value, hp=100:integer"
+        )
+        for label_key, field in (
+            ("properties.collision_blocking", self.chk_collision_blocking),
+            ("properties.collision_trigger", self.chk_collision_trigger),
+            ("properties.collision_label", self.txt_collision_label),
+            ("properties.collision_properties", self.txt_collision_properties),
+        ):
+            self.form_sel.addRow(tr(label_key), field)
+        self.chk_collision_blocking.toggled.connect(self._save_collision_properties)
+        self.chk_collision_trigger.toggled.connect(self._save_collision_properties)
+        self.txt_collision_label.editingFinished.connect(self._save_collision_properties)
+        self.txt_collision_properties.editingFinished.connect(
+            self._save_collision_properties
+        )
         v_sel_layout.addLayout(self.form_sel)
 
         c_layout.addWidget(self.grp_sel)
@@ -340,6 +370,10 @@ class PropertiesPanel(QWidget):
                     self.txt_interaction,
                     self.spin_interaction_radius,
                     self.txt_object_properties,
+                    self.chk_collision_blocking,
+                    self.chk_collision_trigger,
+                    self.txt_collision_label,
+                    self.txt_collision_properties,
                 ),
                 (
                     "properties.type",
@@ -350,6 +384,10 @@ class PropertiesPanel(QWidget):
                     "properties.interaction",
                     "properties.radius",
                     "properties.custom_properties",
+                    "properties.collision_blocking",
+                    "properties.collision_trigger",
+                    "properties.collision_label",
+                    "properties.collision_properties",
                 ),
             ),
         ):
@@ -432,10 +470,29 @@ class PropertiesPanel(QWidget):
                 f"{obj.dest_h * abs(obj.scale_y):.1f}"
             )
             self._load_object_fields(obj)
+            self._clear_collision_fields()
+        elif isinstance(self.selected_item, CollisionObject):
+            collision = self.selected_item
+            shape_key = (
+                "properties.collision_ellipse"
+                if collision.shape.value == "ellipse"
+                else "properties.collision_rectangle"
+            )
+            self.lbl_sel_type.setText(tr(shape_key))
+            self.lbl_sel_name.setText(collision.interaction_label or collision.id)
+            self.lbl_sel_pos.setText(
+                f"X: {collision.x:.0f}, Y: {collision.y:.0f}"
+            )
+            self.lbl_sel_size.setText(
+                f"{collision.width:.0f} × {collision.height:.0f}"
+            )
+            self._clear_object_fields()
+            self._load_collision_fields(collision)
         else:
             self._loaded_state = None
             self._loaded_fields = None
             self._loaded_context = None
+            self._clear_collision_fields()
             self.lbl_sel_type.setText(tr("properties.no_selection"))
             self.lbl_sel_name.setText("-")
             self.lbl_sel_pos.setText("-")
@@ -451,6 +508,14 @@ class PropertiesPanel(QWidget):
             self.txt_object_properties,
         ):
             field.setEnabled(is_object)
+        is_collision = isinstance(self.selected_item, CollisionObject)
+        for field in (
+            self.chk_collision_blocking,
+            self.chk_collision_trigger,
+            self.txt_collision_label,
+            self.txt_collision_properties,
+        ):
+            field.setEnabled(is_collision)
 
     @staticmethod
     def _object_state(obj: MapItem) -> Dict[str, Any]:
@@ -461,6 +526,140 @@ class PropertiesPanel(QWidget):
             "properties": copy.deepcopy(dict(obj.properties or {})),
             "property_types": copy.deepcopy(dict(obj.property_types or {})),
         }
+
+    def _clear_object_fields(self) -> None:
+        self._loaded_state = None
+        self._loaded_fields = None
+        self._loaded_context = None
+
+    def _clear_collision_fields(self) -> None:
+        self._loaded_collision_state = None
+        self._loaded_collision_fields = None
+        self._loaded_collision_context = None
+
+    def _find_collision_location(
+        self, collision: CollisionObject
+    ) -> Tuple[Optional[str], Optional[str]]:
+        active_map = self.project.get_active_map()
+        ordered = []
+        if active_map is not None:
+            ordered.append(active_map)
+        ordered.extend(
+            m for m in self.project.maps.values() if m is not active_map
+        )
+        for map_model in ordered:
+            for layer in map_model.layers:
+                for candidate in layer.collisions:
+                    if candidate is collision:
+                        return map_model.id, layer.id
+        collision_id = getattr(collision, "id", None)
+        if collision_id:
+            for map_model in ordered:
+                for layer in map_model.layers:
+                    if layer.get_collision(collision_id) is not None:
+                        return map_model.id, layer.id
+        return None, None
+
+    @staticmethod
+    def _format_collision_properties(properties: Dict[str, Any]) -> str:
+        types: Dict[str, str] = {}
+        for key, value in (properties or {}).items():
+            if isinstance(value, bool):
+                types[key] = "boolean"
+            elif isinstance(value, int):
+                types[key] = "integer"
+            elif isinstance(value, float):
+                types[key] = "float"
+            else:
+                types[key] = "string"
+        return PropertiesPanel._format_properties(properties or {}, types)
+
+    def _load_collision_fields(self, collision: CollisionObject) -> None:
+        map_id, layer_id = self._find_collision_location(collision)
+        self._loading_fields = True
+        try:
+            blocking = bool(collision.blocking)
+            trigger = bool(collision.trigger)
+            label = str(collision.interaction_label or "")
+            properties_text = self._format_collision_properties(
+                collision.properties
+            )
+            self.chk_collision_blocking.setChecked(blocking)
+            self.chk_collision_trigger.setChecked(trigger)
+            self.txt_collision_label.setText(label)
+            self.txt_collision_properties.setText(properties_text)
+            self._loaded_collision_state = CollisionUpdateCommand.capture(collision)
+            self._loaded_collision_fields = {
+                "blocking": blocking,
+                "trigger": trigger,
+                "interaction_label": label,
+                "properties_text": properties_text,
+            }
+            if map_id and layer_id:
+                self._loaded_collision_context = (map_id, layer_id, collision.id)
+            else:
+                self._loaded_collision_context = None
+        finally:
+            self._loading_fields = False
+
+    def _save_collision_properties(self) -> None:
+        if self._loading_fields:
+            return
+        if not isinstance(self.selected_item, CollisionObject):
+            return
+        if (
+            self._loaded_collision_state is None
+            or self._loaded_collision_fields is None
+            or self._loaded_collision_context is None
+        ):
+            self.refresh()
+            return
+        map_id, layer_id, collision_id = self._loaded_collision_context
+        map_model = self.project.maps.get(map_id)
+        layer = map_model.get_layer(layer_id) if map_model is not None else None
+        collision = (
+            layer.get_collision(collision_id) if layer is not None else None
+        )
+        if collision is None:
+            self.refresh()
+            return
+
+        before = copy.deepcopy(self._loaded_collision_state)
+        after = copy.deepcopy(before)
+        loaded = self._loaded_collision_fields
+        blocking = bool(self.chk_collision_blocking.isChecked())
+        if blocking != loaded.get("blocking", True):
+            after["blocking"] = blocking
+        trigger = bool(self.chk_collision_trigger.isChecked())
+        if trigger != loaded.get("trigger", False):
+            after["trigger"] = trigger
+        label = self.txt_collision_label.text().strip()
+        if label != loaded.get("interaction_label", ""):
+            after["interaction_label"] = label
+        properties_text = self.txt_collision_properties.text()
+        if properties_text != loaded.get("properties_text", ""):
+            properties, _types = self._parse_properties(properties_text)
+            after["properties"] = properties
+
+        after = CollisionUpdateCommand._normalize_state(after)
+        if after == before:
+            return
+
+        command = CollisionUpdateCommand(
+            self.project,
+            layer_id,
+            collision_id,
+            before,
+            after,
+            map_id=map_id,
+            description=tr("collision.command_update"),
+        )
+        manager = self._history_for_map(map_id)
+        command.execute()
+        if manager is not None:
+            manager.push(command)
+        self.refresh()
+        self.object_changed.emit()
 
     def _find_object_location(
         self, obj: MapItem

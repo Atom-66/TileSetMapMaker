@@ -4,6 +4,17 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.20.0] - 2027-01-02
+
+### Added — Collision layer management and collision shape editing UI
+
+- **Collision layers in the Layers panel (`ui/layer_panel.py`, `ui/main_window.py`):** new **New Collision Layer** toolbar button, context-menu entry and Layer menu action create a `layer_type="collision"` layer through `LayerAddCommand` (major Undo/Redo and dirty tracking). The context menu gains a **Layer Type** submenu (`Tile` / `Object` / `Collision`) backed by the new `LayerTypeChangeCommand`; switching a layer that contains tiles (or collision shapes) away from its type asks for confirmation first so data is never hidden silently. Collision layers show a dedicated icon, type tooltip and collision count in the tree. All texts are localized in EN/PL.
+- **Collision drawing/editing tool (`core/tools/collision_tool.py`, `core/tools/__init__.py`, `ui/tool_panel.py`, `ui/map_canvas.py`, `ui/main_window.py`):** new **Collision** tool (`C` shortcut, tool panel button, Tools menu entry, context toolbar) works on the active collision layer. Draw rectangle or ellipse shapes by dragging (tile-grid snapping on by default, optional free placement via the **Snap to Grid** toggle), select shapes, move them, resize them with corner handles, delete them (Delete key, context toolbar button) and cancel in-progress drags with Esc; every operation goes through Undo/Redo (`CollisionAddCommand`, `CollisionUpdateCommand`, `CollisionRemoveCommand`).
+- **Collision properties and canvas preview (`ui/properties_panel.py`, `core/render_engine.py`):** the Properties panel shows `blocking`, `trigger`, `interaction_label` and custom `properties` for the selected collision shape with undoable commits. The canvas/renderer draws a dashed creation preview and accent selection handles for the edited shape, keeping the existing red = blocking / blue = trigger-walkable collision visualization (renderer still draws collisions only for `layer_type == "collision"`).
+- **Save/export consistency (`core/external_formats.py`):** TMX export writes the collision interaction label as `tileset_map_maker.interaction_label` and import restores it (instead of falling back to the object name), so `.tmmap`, TMX round-trips and `ProjectIO.export_collision_json()` preserve shape, `blocking`, `trigger`, label and properties for `walkable` / `get_interactions_at` gameplay data.
+- **Docs and new icon:** README.md / README.pl.md document the collision tool and layer workflow; new `icons/outline/collision.svg` icon registered in `IconFactory`, shortcut described in the Shortcuts dialog and Preferences list.
+- **Regression tests (`tests/test_collision_ui.py`):** collision layer creation + Undo/Redo and panel display, layer type switching with tile/collision confirmation, rectangle and ellipse drawing with grid snap and free mode (tool API and real canvas mouse events), selection/move/resize/delete/cancel with Undo/Redo, Properties panel fields + Undo/Redo, renderer colors and collision-layer-only drawing, selection/preview overlays, `.tmmap` + JSON + TMX export/import round-trips, `walkable`, offscreen canvas PNG screenshot with pixel checks, and MainWindow tool/context-toolbar/shortcut/EN-PL integration.
+
 ## [9.19.0] - 2027-01-02
 
 ### Added — Working animated GIF/APNG map export with UI access

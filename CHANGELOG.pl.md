@@ -4,6 +4,17 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.20.0] - 2027-01-02
+
+### Dodano — Zarządzanie warstwami kolizji i edycja kształtów kolizji w UI
+
+- **Warstwy kolizji w panelu Warstwy (`ui/layer_panel.py`, `ui/main_window.py`):** nowy przycisk **Nowa warstwa kolizji**, pozycja w menu kontekstowym i akcja menu Warstwa tworzą warstwę `layer_type="collision"` przez `LayerAddCommand` (pełne Undo/Redo i oznaczanie zmian). Menu kontekstowe zyskuje podmenu **Typ warstwy** (`Kafelki` / `Obiekty` / `Kolizje`) oparte na nowym `LayerTypeChangeCommand`; zmiana typu warstwy z kafelkami (lub kształtami kolizji) wymaga najpierw potwierdzenia, żeby dane nie zostały ukryte po cichu. Warstwy kolizji pokazują dedykowaną ikonę, podpowiedź typu i liczbę kolizji w drzewie. Wszystkie teksty w EN/PL.
+- **Narzędzie rysowania/edycji kolizji (`core/tools/collision_tool.py`, `core/tools/__init__.py`, `ui/tool_panel.py`, `ui/map_canvas.py`, `ui/main_window.py`):** nowe narzędzie **Kolizje** (skrót `C`, przycisk w panelu Narzędzia, pozycja w menu Narzędzia, pasek kontekstowy) działa na aktywnej warstwie kolizji. Rysowanie prostokątów i elips przez przeciąganie (przyciąganie do siatki kafelków domyślnie włączone, opcjonalnie swobodnie przełącznikiem **Przyciągaj do siatki**), zaznaczanie kształtów, przesuwanie, zmiana rozmiaru uchwytami narożników, usuwanie (klawisz Delete, przycisk na pasku kontekstowym) i anulowanie przeciągania klawiszem Esc; każda operacja przez Undo/Redo (`CollisionAddCommand`, `CollisionUpdateCommand`, `CollisionRemoveCommand`).
+- **Właściwości kolizji i podgląd na canvasie (`ui/properties_panel.py`, `core/render_engine.py`):** panel Właściwości pokazuje `blocking`, `trigger`, `interaction_label` i własne `properties` zaznaczonego kształtu kolizji z cofalnym zatwierdzaniem. Canvas/renderer rysuje przerywany podgląd tworzenia oraz wyróżnione uchwyty zaznaczenia, zachowując dotychczasową wizualizację czerwony = blokująca / niebieski = przechodnia (renderer nadal rysuje kolizje tylko dla `layer_type == "collision"`).
+- **Spójność zapisu/eksportu (`core/external_formats.py`):** eksport TMX zapisuje etykietę interakcji kolizji jako `tileset_map_maker.interaction_label`, a import ją odtwarza (zamiast zastępować nazwą obiektu), więc `.tmmap`, round-trip TMX i `ProjectIO.export_collision_json()` zachowują kształt, `blocking`, `trigger`, etykietę i właściwości dla danych `walkable` / `get_interactions_at`.
+- **Dokumentacja i nowa ikona:** README.md / README.pl.md opisują narzędzie kolizji i przepływ pracy z warstwami; nowa ikona `icons/outline/collision.svg` zarejestrowana w `IconFactory`, skrót opisany w dialogu Skróty i liście Preferencji.
+- **Testy regresyjne (`tests/test_collision_ui.py`):** tworzenie warstwy kolizji + Undo/Redo i wyświetlanie w panelu, zmiana typu warstwy z potwierdzeniem kafelków/kolizji, rysowanie prostokąta i elipsy z przyciąganiem i swobodnie (API narzędzia i prawdziwe zdarzenia myszy na canvasie), zaznaczanie/przesuwanie/zmiana rozmiaru/usuwanie/anulowanie z Undo/Redo, pola panelu Właściwości + Undo/Redo, kolory renderera i rysowanie tylko na warstwie kolizji, nakładki zaznaczenia/podglądu, round-trip `.tmmap` + JSON + TMX, `walkable`, zrzut offscreen canvasu PNG z weryfikacją pikseli oraz integracja MainWindow (narzędzie/pasek kontekstowy/skrót/EN-PL).
+
 ## [9.19.0] - 2027-01-02
 
 ### Dodano — Działający eksport animowanych map GIF/APNG z dostępem w UI

@@ -32,8 +32,8 @@ class TestReportedEditorRegressions(unittest.TestCase):
         panel._apply_orientation(Qt.Orientation.Horizontal)
         layout = panel.layout()
         self.assertIsNotNone(layout)
-        # 10 tool buttons + 2 logical group separators (Drawing | Selection | Other) all on row 0
-        self.assertEqual(layout.count(), 12)
+        # 11 tool buttons + 2 logical group separators (Drawing | Selection | Other) all on row 0
+        self.assertEqual(layout.count(), 13)
         self.assertTrue(
             all(layout.itemAt(index).widget() for index in range(layout.count()))
         )

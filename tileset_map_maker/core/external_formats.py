@@ -726,6 +726,7 @@ class TiledTMX:
                             "tileset_map_maker.blocking": collision.blocking,
                             "tileset_map_maker.trigger": collision.trigger,
                             "tileset_map_maker.collision_id": collision.id,
+                            "tileset_map_maker.interaction_label": collision.interaction_label,
                         },
                     )
 
@@ -1316,6 +1317,9 @@ class TiledTMX:
                             f"Obiekt kolizji '{object_node.get('name', object_node.get('id', '?'))}' używa nieobsługiwanego kształtu."
                         )
                         continue
+                    collision_label = object_props.pop(
+                        "tileset_map_maker.interaction_label", None
+                    )
                     collision = CollisionObject(
                         x, y, w, h,
                         shape=(
@@ -1336,7 +1340,11 @@ class TiledTMX:
                         trigger=bool(
                             object_props.pop("tileset_map_maker.trigger", False)
                         ),
-                        interaction_label=object_node.get("name", ""),
+                        interaction_label=(
+                            str(collision_label)
+                            if collision_label is not None
+                            else object_node.get("name", "")
+                        ),
                         properties=object_props,
                     )
                     layer.add_collision(collision)

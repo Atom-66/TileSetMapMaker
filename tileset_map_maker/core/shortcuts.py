@@ -19,6 +19,7 @@ DEFAULT_SHORTCUTS: Dict[str, str] = {
     "selection": "S",
     "wand": "W",
     "free_object": "V",
+    "collision": "C",
     "eyedropper": "I",
     "stamp": "T",
     "radial": "Q",

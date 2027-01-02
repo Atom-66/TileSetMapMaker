@@ -1110,7 +1110,7 @@ class PreferencesDialog(QDialog):
             values.update(saved)
         preferred_order = [
             "brush", "eraser", "fill", "wand", "selection",
-            "free_object", "eyedropper", "line", "rectangle",
+            "free_object", "collision", "eyedropper", "line", "rectangle",
             "stamp", "radial", "undo", "redo", "copy",
             "paste_stamp", "delete", "fullscreen",
             "save_project", "open_project", "export",

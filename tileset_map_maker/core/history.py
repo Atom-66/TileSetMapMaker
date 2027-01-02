@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from typing import Any, List, Dict, Tuple, Optional
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from ..models.layer import Layer, MapItem
+from ..models.layer import CollisionShape, Layer, MapItem
 from ..models.map_model import MapModel
 from ..models.project import Project
 
@@ -245,6 +245,317 @@ class ObjectPropertyChangeCommand(Command):
         if map_model is not None:
             map_model.is_modified = True
         self.project.is_modified = True
+
+    def execute(self) -> None:
+        self._apply(self.after)
+
+    def undo(self) -> None:
+        self._apply(self.before)
+
+
+class LayerTypeChangeCommand(Command):
+    """Undoable change of a layer type (``tile`` / ``object`` / ``collision``).
+
+    Validation of layer contents (e.g. confirming a tile layer switch) belongs
+    to the UI layer; this command only applies and reverts the type with dirty
+    state, revision bump and an optional ``on_change`` UI callback.
+    """
+
+    VALID_LAYER_TYPES = ("tile", "object", "collision")
+
+    def __init__(
+        self,
+        project: Project,
+        layer_id: str,
+        new_layer_type: str,
+        *,
+        map_id: Optional[str] = None,
+        description: str = "",
+        on_change: Optional[Any] = None,
+    ):
+        if new_layer_type not in self.VALID_LAYER_TYPES:
+            raise ValueError(f"Unsupported layer type: {new_layer_type!r}")
+        target_map = project.get_active_map()
+        self.project = project
+        self.map_id = map_id or (target_map.id if target_map is not None else None)
+        self.layer_id = layer_id
+        self.new_layer_type = new_layer_type
+        self._on_change = on_change
+        layer = target_map.get_layer(layer_id) if target_map is not None else None
+        self.old_layer_type = layer.layer_type if layer is not None else "tile"
+        super().__init__(
+            description
+            or f"Zmień typ warstwy '{layer.name if layer is not None else ''}'"
+        )
+
+    def _target_map(self):
+        target = self.project.maps.get(self.map_id) if self.map_id else None
+        return target or self.project.get_active_map()
+
+    def _apply(self, layer_type: str) -> None:
+        target = self._target_map()
+        if target is None:
+            return
+        layer = target.get_layer(self.layer_id)
+        if layer is None or layer.is_group:
+            return
+        layer.layer_type = layer_type
+        layer.bump_revision()
+        target.is_modified = True
+        self.project.is_modified = True
+        self._notify()
+
+    def execute(self) -> None:
+        self._apply(self.new_layer_type)
+
+    def undo(self) -> None:
+        self._apply(self.old_layer_type)
+
+    def _notify(self) -> None:
+        if callable(self._on_change):
+            try:
+                self._on_change()
+            except Exception:
+                pass
+
+
+class _CollisionCommandBase(Command):
+    """Shared map/layer/collision resolution for collision edit commands."""
+
+    def __init__(
+        self,
+        project: Project,
+        layer_id: str,
+        collision_id: Optional[str],
+        *,
+        map_id: Optional[str] = None,
+        description: str = "",
+        on_change: Optional[Any] = None,
+    ):
+        super().__init__(description)
+        self.project = project
+        active_map = project.get_active_map()
+        self.map_id = map_id or (active_map.id if active_map is not None else None)
+        self.layer_id = layer_id
+        self.collision_id = collision_id
+        self._on_change = on_change
+
+    def _resolve(self):
+        target = self.project.maps.get(self.map_id) if self.map_id else None
+        if target is None:
+            target = self.project.get_active_map()
+        if target is None:
+            return None, None, None
+        layer = target.get_layer(self.layer_id)
+        if layer is None:
+            return target, None, None
+        collision = (
+            layer.get_collision(self.collision_id) if self.collision_id else None
+        )
+        return target, layer, collision
+
+    def _mark_changed(self, target, layer) -> None:
+        if layer is not None and hasattr(layer, "bump_revision"):
+            layer.bump_revision()
+        if target is not None:
+            target.is_modified = True
+        self.project.is_modified = True
+        self._notify()
+
+    def _notify(self) -> None:
+        if callable(self._on_change):
+            try:
+                self._on_change()
+            except Exception:
+                pass
+
+
+class CollisionAddCommand(_CollisionCommandBase):
+    """Adds a ``CollisionObject`` to a layer as one Undo/Redo step."""
+
+    def __init__(
+        self,
+        project: Project,
+        layer_id: str,
+        collision,
+        *,
+        map_id: Optional[str] = None,
+        description: str = "Dodaj kolizję",
+        on_change: Optional[Any] = None,
+    ):
+        super().__init__(
+            project,
+            layer_id,
+            collision.id,
+            map_id=map_id,
+            description=description,
+            on_change=on_change,
+        )
+        self.collision = collision
+
+    def execute(self) -> None:
+        target, layer, _existing = self._resolve()
+        if layer is None or layer.locked:
+            return
+        if layer.get_collision(self.collision.id) is None:
+            layer.add_collision(self.collision)
+        self._mark_changed(target, layer)
+
+    def undo(self) -> None:
+        target, layer, _existing = self._resolve()
+        if layer is None:
+            return
+        layer.remove_collision(self.collision.id)
+        self._mark_changed(target, layer)
+
+
+class CollisionRemoveCommand(_CollisionCommandBase):
+    """Removes a ``CollisionObject`` from a layer as one Undo/Redo step."""
+
+    def __init__(
+        self,
+        project: Project,
+        layer_id: str,
+        collision,
+        *,
+        map_id: Optional[str] = None,
+        description: str = "Usuń kolizję",
+        on_change: Optional[Any] = None,
+    ):
+        super().__init__(
+            project,
+            layer_id,
+            collision.id,
+            map_id=map_id,
+            description=description,
+            on_change=on_change,
+        )
+        self.collision = collision
+
+    def execute(self) -> None:
+        target, layer, _existing = self._resolve()
+        if layer is None or layer.locked:
+            return
+        layer.remove_collision(self.collision.id)
+        self._mark_changed(target, layer)
+
+    def undo(self) -> None:
+        target, layer, _existing = self._resolve()
+        if layer is None:
+            return
+        if layer.get_collision(self.collision.id) is None:
+            layer.add_collision(self.collision)
+        self._mark_changed(target, layer)
+
+
+class CollisionUpdateCommand(_CollisionCommandBase):
+    """Undoable edit of a collision shape's geometry and gameplay properties."""
+
+    STATE_KEYS = (
+        "x",
+        "y",
+        "width",
+        "height",
+        "shape",
+        "blocking",
+        "trigger",
+        "interaction_label",
+        "properties",
+    )
+
+    def __init__(
+        self,
+        project: Project,
+        layer_id: str,
+        collision_id: str,
+        before: Dict[str, Any],
+        after: Dict[str, Any],
+        *,
+        map_id: Optional[str] = None,
+        description: str = "Edytuj kolizję",
+        on_change: Optional[Any] = None,
+    ):
+        super().__init__(
+            project,
+            layer_id,
+            collision_id,
+            map_id=map_id,
+            description=description,
+            on_change=on_change,
+        )
+        self.before = self._normalize_state(before)
+        self.after = self._normalize_state(after)
+
+    @staticmethod
+    def capture(collision) -> Dict[str, Any]:
+        return CollisionUpdateCommand._normalize_state(
+            {
+                "x": collision.x,
+                "y": collision.y,
+                "width": collision.width,
+                "height": collision.height,
+                "shape": collision.shape.value,
+                "blocking": collision.blocking,
+                "trigger": collision.trigger,
+                "interaction_label": collision.interaction_label,
+                "properties": collision.properties,
+            }
+        )
+
+    @staticmethod
+    def _normalize_state(state: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        state = state or {}
+        shape_value = state.get("shape", CollisionShape.RECTANGLE.value)
+        if isinstance(shape_value, CollisionShape):
+            shape_value = shape_value.value
+        try:
+            shape_value = CollisionShape(shape_value).value
+        except ValueError:
+            shape_value = CollisionShape.RECTANGLE.value
+        try:
+            width = max(1.0, float(state.get("width", 1.0)))
+        except (TypeError, ValueError):
+            width = 1.0
+        try:
+            height = max(1.0, float(state.get("height", 1.0)))
+        except (TypeError, ValueError):
+            height = 1.0
+        try:
+            x = float(state.get("x", 0.0))
+            y = float(state.get("y", 0.0))
+        except (TypeError, ValueError):
+            x, y = 0.0, 0.0
+        return {
+            "x": x,
+            "y": y,
+            "width": width,
+            "height": height,
+            "shape": shape_value,
+            "blocking": bool(state.get("blocking", True)),
+            "trigger": bool(state.get("trigger", False)),
+            "interaction_label": str(state.get("interaction_label") or ""),
+            "properties": copy.deepcopy(dict(state.get("properties") or {})),
+        }
+
+    @staticmethod
+    def apply_state(collision, state: Dict[str, Any]) -> None:
+        state = CollisionUpdateCommand._normalize_state(state)
+        collision.x = state["x"]
+        collision.y = state["y"]
+        collision.width = state["width"]
+        collision.height = state["height"]
+        collision.shape = CollisionShape(state["shape"])
+        collision.blocking = state["blocking"]
+        collision.trigger = state["trigger"]
+        collision.interaction_label = state["interaction_label"]
+        collision.properties = copy.deepcopy(state["properties"])
+
+    def _apply(self, state: Dict[str, Any]) -> None:
+        target, layer, collision = self._resolve()
+        if collision is None:
+            return
+        self.apply_state(collision, state)
+        self._mark_changed(target, layer)
 
     def execute(self) -> None:
         self._apply(self.after)

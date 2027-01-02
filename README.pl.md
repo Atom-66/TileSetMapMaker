@@ -63,9 +63,10 @@ QT_QPA_PLATFORM=offscreen python3 run_app.py --smoke-test
 
 ### Edytor map i narzędzia rysowania
 - Wielomapowe projekty z niezależnymi zakładkami, wymiarami, rozmiarem kafelków, tłem oraz osobnymi stosami Cofnij/Ponów dla każdej mapy.
-- Wektorowy panel narzędzi (`Narzędzia`): Pędzel (`B`), Gumka (`E`), Wypełnienie (`G`), Linia (`L`), Prostokąt (`U`), Zaznaczenie (`S`), Różdżka (`W`), Narzędzie obiektów (`V`), Pipeta (`I`) oraz Stempel (`T`).
+- Wektorowy panel narzędzi (`Narzędzia`): Pędzel (`B`), Gumka (`E`), Wypełnienie (`G`), Linia (`L`), Prostokąt (`U`), Zaznaczenie (`S`), Różdżka (`W`), Narzędzie obiektów (`V`), Narzędzie kolizji (`C`), Pipeta (`I`) oraz Stempel (`T`).
 - Transformacje kafelków (obrót co 90°, odbicie poziome/pionowe), rozmiar pędzla, losowe warianty (Randomizer) z trybem bez powtórzeń oraz własne stemple.
 - Zarządzanie warstwami z grupami, widocznością, blokowaniem, kryciem, trybami mieszania oraz warstwami kolizji i obiektów.
+- Edycja kolizji na warstwach kolizji: dedykowane narzędzie do rysowania prostokątów i elips z przyciąganiem do siatki kafelków (opcjonalnie swobodnie), zaznaczanie, przesuwanie, zmiana rozmiaru i usuwanie kształtów, przełączniki blokująca/trigger, etykiety interakcji i własne właściwości, pełne Undo/Redo oraz eksport kolizji do JSON/TMX.
 - Generator ścieżek (Paths) oraz generator terenu (Terrain Generator) do szybkiego prototypowania poziomów 2D.
 - Interaktywna Minimapa, inspektor Właściwości ze zwijanymi sekcjami oraz panel Historii operacji.
 - Automatyczne kopie zapasowe sesji i odzyskiwanie po awarii.

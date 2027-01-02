@@ -16,7 +16,7 @@ from PyQt6.QtGui import (
 )
 
 from ..models.project import Project
-from ..models.layer import Layer, MapItem
+from ..models.layer import CollisionShape, Layer, MapItem
 from .asset_manager import AssetManager
 from .performance_metrics import PerformanceMetrics
 from .animation import AnimationScheduler, AnimationDefinition
@@ -47,6 +47,8 @@ class RenderOptions:
         scale: float = 1.0,
         render_checkerboard: bool = True,
         selection_region: Optional[QRegion] = None,
+        selected_collision_ids: Optional[List[str]] = None,
+        collision_preview: Optional[Dict] = None,
     ):
         self.show_grid = show_grid
         self.grid_color = grid_color
@@ -55,6 +57,8 @@ class RenderOptions:
         self.selection_cells = selection_cells
         self.selection_region = selection_region
         self.selected_object_ids = selected_object_ids or []
+        self.selected_collision_ids = selected_collision_ids or []
+        self.collision_preview = collision_preview
         self.preview_items = preview_items or []
         self.preview_opacity = preview_opacity
         self.only_layer_ids = only_layer_ids
@@ -969,6 +973,97 @@ class RenderEngine:
         if options.selected_object_ids:
             self.draw_selected_objects(painter, project, options.selected_object_ids)
 
+        # 7. Collision editing overlays (selection handles + creation preview)
+        if options.selected_collision_ids:
+            self.draw_selected_collisions(
+                painter, project, options.selected_collision_ids
+            )
+        if options.collision_preview:
+            self.draw_collision_preview(painter, options.collision_preview)
+
+    @staticmethod
+    def _collision_base_color(blocking: bool, trigger: bool) -> QColor:
+        if blocking:
+            return QColor(239, 68, 68)
+        return QColor(59, 130, 246)
+
+    def draw_selected_collisions(
+        self,
+        painter: QPainter,
+        project: Project,
+        selected_ids: List[str],
+    ) -> None:
+        """Draws accent outlines and corner resize handles for selected collisions."""
+        if not selected_ids:
+            return
+        painter.save()
+        pen = QPen(self._theme_accent_color(240))
+        pen.setWidth(2)
+        pen.setStyle(Qt.PenStyle.SolidLine)
+        handle_pen = QPen(QColor(30, 30, 36), 1)
+        handle_brush = QBrush(QColor(255, 255, 255))
+        for layer in project.layers:
+            if layer.is_group or layer.layer_type != "collision":
+                continue
+            for collision in layer.collisions:
+                if collision.id not in selected_ids:
+                    continue
+                rect = QRectF(
+                    collision.x + layer.offset_x,
+                    collision.y + layer.offset_y,
+                    collision.width,
+                    collision.height,
+                )
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                if collision.shape == CollisionShape.ELLIPSE:
+                    painter.drawEllipse(rect)
+                else:
+                    painter.drawRect(rect)
+                painter.setPen(handle_pen)
+                painter.setBrush(handle_brush)
+                hs = 7.0
+                for pt in (
+                    rect.topLeft(),
+                    rect.topRight(),
+                    rect.bottomLeft(),
+                    rect.bottomRight(),
+                ):
+                    painter.drawRect(
+                        QRectF(pt.x() - hs / 2, pt.y() - hs / 2, hs, hs)
+                    )
+        painter.restore()
+
+    def draw_collision_preview(self, painter: QPainter, preview: Dict) -> None:
+        """Draws the in-progress collision shape matching renderer colors."""
+        if not preview:
+            return
+        rect = QRectF(
+            float(preview.get("x", 0.0)),
+            float(preview.get("y", 0.0)),
+            max(1.0, float(preview.get("width", 1.0))),
+            max(1.0, float(preview.get("height", 1.0))),
+        )
+        base = self._collision_base_color(
+            bool(preview.get("blocking", True)), bool(preview.get("trigger", False))
+        )
+        fill = QColor(base)
+        fill.setAlpha(70)
+        pen = QPen(base.lighter(140))
+        pen.setWidthF(2.0)
+        pen.setStyle(Qt.PenStyle.DashLine)
+        painter.save()
+        painter.setBrush(QBrush(fill))
+        painter.setPen(pen)
+        if (
+            str(preview.get("shape", CollisionShape.RECTANGLE.value))
+            == CollisionShape.ELLIPSE.value
+        ):
+            painter.drawEllipse(rect)
+        else:
+            painter.drawRect(rect)
+        painter.restore()
+
     def _draw_selection_overlay(self, painter, project, options, tw, th) -> None:
         if not (
             options.show_selection
@@ -1035,6 +1130,14 @@ class RenderEngine:
         # Selected Objects Bounding Handles
         if options.selected_object_ids:
             self.draw_selected_objects(painter, project, options.selected_object_ids)
+
+        # Collision editing overlays
+        if options.selected_collision_ids:
+            self.draw_selected_collisions(
+                painter, project, options.selected_collision_ids
+            )
+        if options.collision_preview:
+            self.draw_collision_preview(painter, options.collision_preview)
 
     def draw_grid(
         self,

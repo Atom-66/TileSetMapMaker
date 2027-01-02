@@ -169,6 +169,7 @@ class IconFactory:
         "map": "map",
         "map_settings": "map-edit",
         "layers": "layers-intersect",
+        "collision": "collision",
         "arrows-maximize": "arrows-maximize",
         "fullscreen": "arrows-maximize",
         "toolbar-customize": "toolbar-customize",

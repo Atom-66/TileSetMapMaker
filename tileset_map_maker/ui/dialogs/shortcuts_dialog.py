@@ -58,6 +58,7 @@ class ShortcutsDialog(QDialog):
             ("rectangle", "U"),
             ("selection", "S"),
             ("free_object", "V"),
+            ("collision", "C"),
             ("eyedropper", "I"),
             ("stamp", "T"),
             ("rotate", "R"),
