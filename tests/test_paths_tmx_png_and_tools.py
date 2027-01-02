@@ -1,12 +1,14 @@
 import base64
 import gzip
 import hashlib
+import json
 import math
 import os
 import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 import zlib
 import xml.etree.ElementTree as ET
 
@@ -572,12 +574,34 @@ class TestPngMapImport(unittest.TestCase):
         os.makedirs(project_dir)
         save_path = os.path.join(project_dir, "png_project.tmmap")
         self.assertTrue(ProjectIO.save_project(proj, self.am, save_path))
-        copied_assets = os.listdir(os.path.join(project_dir, "assets"))
-        self.assertEqual(len(copied_assets), 1)
-        self.assertTrue(
-            os.path.isfile(os.path.join(project_dir, "assets", copied_assets[0]))
-        )
+        # Since v2 .tmmap is a self-contained ZIP container: imported assets are
+        # embedded as resources/sha256_<digest>.<ext> instead of a sibling assets/ dir.
+        self.assertFalse(os.path.exists(os.path.join(project_dir, "assets")))
+        self.assertTrue(zipfile.is_zipfile(save_path))
+        with zipfile.ZipFile(save_path, "r") as archive:
+            names = archive.namelist()
+            self.assertIn("manifest.json", names)
+            embedded = [name for name in names if name.startswith("resources/")]
+            self.assertEqual(len(embedded), 1)
+            self.assertGreater(len(archive.read(embedded[0])), 0)
+            manifest = json.loads(
+                archive.read("manifest.json").decode("utf-8")
+            )
+            self.assertIn(embedded[0], manifest.get("resource_index", {}))
+            manifest_assets = manifest.get("assets", {})
+            asset_entries = (
+                manifest_assets.get("assets", [])
+                if isinstance(manifest_assets, dict)
+                else manifest_assets
+            )
+            self.assertEqual(len(asset_entries), 1)
+            self.assertEqual(
+                asset_entries[0].get("embedded_resource"), embedded[0]
+            )
 
+        # Moving the project directory alone must keep it fully loadable.
+        source_png = os.path.join(self.tmp.name, "alpha_map.png")
+        os.remove(source_png)
         moved_project_dir = os.path.join(self.tmp.name, "moved_project")
         os.rename(project_dir, moved_project_dir)
 

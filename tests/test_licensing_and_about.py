@@ -8,6 +8,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from PyQt6.QtGui import QColor, QImage
@@ -106,10 +107,17 @@ class TestLicensingAndAbout(unittest.TestCase):
             self.assertTrue(ProjectIO.export_tmx(project, am, tmx_path))
             self.assertTrue(ProjectIO.export_png(project, RenderEngine(am), png_path))
 
-            for text_file in (tmmap_path, tmx_path):
-                content = Path(text_file).read_text(encoding="utf-8")
+            # v2 .tmmap is a binary ZIP container; inspect its JSON manifest and
+            # the exported TMX text instead of decoding the archive as UTF-8.
+            self.assertTrue(zipfile.is_zipfile(tmmap_path))
+            with zipfile.ZipFile(tmmap_path, "r") as archive:
+                self.assertIn("manifest.json", archive.namelist())
+                manifest_text = archive.read("manifest.json").decode("utf-8")
+            tmx_text = Path(tmx_path).read_text(encoding="utf-8")
+            for content in (manifest_text, tmx_text):
                 self.assertNotIn("GPL", content)
                 self.assertNotIn("GNU GENERAL PUBLIC LICENSE", content)
+                self.assertNotIn("watermark", content.lower())
 
             exported_png = QImage(png_path)
             self.assertEqual((exported_png.width(), exported_png.height()), (64, 64))

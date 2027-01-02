@@ -105,6 +105,12 @@ class MainWindow(QMainWindow):
     ):
         super().__init__()
         self.setObjectName("TileSetMapMakerMainWindow")
+        self._testing_mode = (
+            "unittest" in sys.modules
+            or "--smoke-test" in sys.argv
+            or os.environ.get("TILESET_MM_TESTING", "").strip().lower()
+            in {"1", "true", "yes", "on"}
+        )
         self._app_settings = settings or QSettings("TileSetMapMaker", "TileSetMapMaker")
         self.drag_safety = DragSafetyManager(QApplication.instance())
         self.diagnostics = DiagnosticService()
@@ -155,10 +161,7 @@ class MainWindow(QMainWindow):
             self.notification_banner.show_message(
                 tr("notify.config_recovered", path=backup_path), "warning"
             )
-        if (
-            "unittest" not in sys.modules
-            and "--smoke-test" not in sys.argv
-        ):
+        if not self._testing_mode:
             startup_recovered = self._check_startup_autosave_recovery()
             if (
                 not startup_recovered
@@ -509,8 +512,7 @@ class MainWindow(QMainWindow):
         )
         if (
             os.environ.get("TMM_DISABLE_UPDATE_CHECK") != "1"
-            and "--smoke-test" not in sys.argv
-            and "unittest" not in sys.modules
+            and not self._testing_mode
         ):
             self.update_manager.start_background_schedule()
 

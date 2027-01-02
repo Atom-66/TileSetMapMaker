@@ -89,6 +89,7 @@ class LibraryMoveSelectionTests(unittest.TestCase):
             "XDG_CONFIG_HOME": self.tmp.name,
             "QT_QPA_PLATFORM": "offscreen",
             "PYTHONDONTWRITEBYTECODE": "1",
+            "TILESET_MM_TESTING": "1",
         })
         script = """
 import sys

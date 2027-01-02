@@ -81,6 +81,10 @@ class TestRoadmapCompletion(unittest.TestCase):
             asset_manager=self.asset_mgr,
             history_manager=HistoryManager(),
         )
+        # HUD visibility is an opt-in user preference (show_hud defaults to False),
+        # so enable the overlay explicitly to test its rendering path.
+        self.assertFalse(canvas.show_hud)
+        canvas.show_hud = True
         self.assertTrue(canvas.show_hud)
         canvas.cursor_tile_col = 5
         canvas.cursor_tile_row = 8

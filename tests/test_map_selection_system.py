@@ -346,7 +346,8 @@ app.processEvents()
         with tempfile.TemporaryDirectory() as directory:
             env = os.environ.copy()
             env.update({"TILESET_CONFIG_DIR": directory, "XDG_CONFIG_HOME": directory,
-                        "QT_QPA_PLATFORM": "offscreen", "PYTHONDONTWRITEBYTECODE": "1"})
+                        "QT_QPA_PLATFORM": "offscreen", "PYTHONDONTWRITEBYTECODE": "1",
+                        "TILESET_MM_TESTING": "1"})
             result = subprocess.run([sys.executable, "-c", script], env=env,
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)

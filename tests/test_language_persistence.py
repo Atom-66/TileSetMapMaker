@@ -21,6 +21,7 @@ def _spawn_check_language(config_dir: str, os_lang: str) -> str:
     env = dict(os.environ)
     env["QT_QPA_PLATFORM"] = "offscreen"
     env["TILESET_CONFIG_DIR"] = config_dir
+    env["TILESET_MM_TESTING"] = "1"
     env["LANG"] = os_lang
     env["LC_ALL"] = os_lang
     code = (

@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.20.6] - 2027-01-02
+
+### Fixed — Outdated tests updated to the v2 `.tmmap` ZIP format, current translations and test-mode startup
+
+- **v2 `.tmmap` ZIP container tests (`tests/test_phase10_release.py`, `tests/test_paths_tmx_png_and_tools.py`, `tests/test_licensing_and_about.py`):** save/load cycle checks now read `manifest.json` from the ZIP archive instead of decrypting the binary container as UTF-8 JSON; PNG map save/reload tests verify embedded `resources/sha256_*` blobs, `resource_index`/`embedded_resource` manifest entries and portability after deleting the source image and moving the project directory (no sibling `assets/` directory); licensing export checks inspect the UTF-8 manifest and TMX text for GPL/watermark absence.
+- **Current bilingual labels (`tests/test_stage2_palette_verification.py`):** Properties panel label assertions now compare against the current `properties.single_tile`, `properties.tileset_block`, `properties.cell` and `properties.tiles` translations in both Polish and English, including verification that switching language updates the displayed type label.
+- **HUD and subprocess startup (`tests/test_roadmap_completion.py`, `tests/test_map_selection_system.py`, `tests/test_library_move_selection.py`, `tests/test_language_persistence.py`, `ui/main_window.py`):** the HUD render test asserts the opt-in `show_hud` default is `False` and enables the overlay explicitly before rendering; `MainWindow` recognizes `TILESET_MM_TESTING=1` (in addition to `unittest`/`--smoke-test`) to skip startup recovery/onboarding and background update scheduling, and subprocess shortcut/library/language tests set it so modal onboarding cannot block or timeout the test scenario.
+- **Verification:** targeted 68 tests pass, `scripts/run_tests_parallel.py --workers 6` passes 119/119 modules, `scripts/check_i18n.py` passes (2028 keys) and `run_app.py --smoke-test` exits 0.
+
 ## [9.20.5] - 2027-01-02
 
 ### Fixed — Complete UI localization (file filters, tooltips, placeholders) and View/minimap retranslation

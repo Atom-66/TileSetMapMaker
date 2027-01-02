@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.20.6] - 2027-01-02
+
+### Naprawiono — Aktualizacja nieaktualnych testów do formatu `.tmmap` v2 (ZIP), bieżących tłumaczeń i trybu testowego
+
+- **Testy kontenera `.tmmap` v2 ZIP (`tests/test_phase10_release.py`, `tests/test_paths_tmx_png_and_tools.py`, `tests/test_licensing_and_about.py`):** testy cykli zapisu/odczytu czytają teraz `manifest.json` z archiwum ZIP zamiast dekodować binarny kontener jako JSON UTF-8; test zapisu/odczytu mapy PNG weryfikuje osadzone zasoby `resources/sha256_*`, wpisy `resource_index`/`embedded_resource` w manifeście oraz przenośność po usunięciu źródłowego obrazu i przeniesieniu katalogu projektu (bez katalogu `assets/` obok); test eksportu licencyjnego sprawdza tekst manifestu i TMX pod kątem braku GPL/znaku wodnego.
+- **Bieżące etykiety dwujęzyczne (`tests/test_stage2_palette_verification.py`):** asercje etykiet panelu właściwości porównują teraz aktualne tłumaczenia `properties.single_tile`, `properties.tileset_block`, `properties.cell` i `properties.tiles` po polsku i angielsku, z weryfikacją aktualizacji etykiety typu po zmianie języka.
+- **HUD i uruchamianie w subprocessie (`tests/test_roadmap_completion.py`, `tests/test_map_selection_system.py`, `tests/test_library_move_selection.py`, `tests/test_language_persistence.py`, `ui/main_window.py`):** test renderowania HUD sprawdza domyślne wyłączenie preferencji `show_hud` i jawnie włącza nakładkę przed rysowaniem; `MainWindow` rozpoznaje `TILESET_MM_TESTING=1` (obok `unittest`/`--smoke-test`), pomijając odzyskiwanie/onboarding przy starcie i harmonogram aktualizacji w tle, a testy subprocessowe skrótów/biblioteki/języka ustawiają tę zmienną, aby modalny onboarding nie blokował ani nie powodował przekroczenia czasu scenariusza.
+- **Weryfikacja:** 68 wskazanych testów przechodzi, `scripts/run_tests_parallel.py --workers 6` zalicza 119/119 modułów, `scripts/check_i18n.py` przechodzi (2028 kluczy), a `run_app.py --smoke-test` kończy się kodem 0.
+
 ## [9.20.5] - 2027-01-02
 
 ### Naprawiono — Kompletna lokalizacja UI (filtry plików, podpowiedzi, placeholdery) i retranslacja menu View/minimapy

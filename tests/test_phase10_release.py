@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from typing import Optional, get_type_hints
 
 from PIL import Image
@@ -113,8 +114,14 @@ class TestPhase10Release(unittest.TestCase):
                 )
                 project = restored
                 manager = AssetManager()
-            with open(path, encoding="utf-8") as handle:
-                payload = json.load(handle)
+            # v2 .tmmap is a ZIP container (manifest.json + embedded resources/),
+            # not the legacy plain JSON file.
+            self.assertTrue(zipfile.is_zipfile(path))
+            with zipfile.ZipFile(path, "r") as archive:
+                self.assertIn("manifest.json", archive.namelist())
+                payload = json.loads(
+                    archive.read("manifest.json").decode("utf-8")
+                )
             self.assertEqual(payload["project"]["name"], "Cycles")
             self.assertTrue(os.path.exists(path + ".bak"))
 

@@ -10,7 +10,7 @@ from tileset_map_maker.core.asset_manager import AssetManager
 from tileset_map_maker.ui.main_window import MainWindow
 from tileset_map_maker.ui.tileset_palette_widget import TilesetPaletteWidget, TilesetCanvas
 from tileset_map_maker.ui.dialogs.tileset_import_dialog import TilesetImportDialog
-from tileset_map_maker.core.localization import get_localization
+from tileset_map_maker.core.localization import get_localization, tr
 
 
 class TestStage2PaletteVerification(unittest.TestCase):
@@ -175,12 +175,23 @@ class TestStage2PaletteVerification(unittest.TestCase):
         self.assertEqual(selected.sub_w, 32)
         self.assertEqual(selected.sub_h, 32)
 
-        # Check PropertiesPanel reflects this selection
+        # Check PropertiesPanel reflects this selection in both languages using
+        # current tr() keys (labels became bilingual after the v9.x i18n update,
+        # e.g. "Single tileset tile (Pojedynczy kafelek)").
         props = win.properties_panel
-        self.assertEqual(props.lbl_sel_type.text(), "Pojedynczy kafelek tilesetu")
-        self.assertIn("Komórka (2, 1)", props.lbl_sel_name.text())
-        self.assertEqual(props.lbl_sel_pos.text(), "X: 64 px, Y: 32 px")
-        self.assertEqual(props.lbl_sel_size.text(), "32 × 32 px")
+        seen_type_labels = set()
+        for language in ("pl", "en"):
+            win.localization.set_language(language, persist=False)
+            type_label = props.lbl_sel_type.text()
+            seen_type_labels.add(type_label)
+            self.assertEqual(type_label, tr("properties.single_tile"))
+            self.assertIn(
+                tr("properties.cell", col=2, row=1),
+                props.lbl_sel_name.text(),
+            )
+            self.assertEqual(props.lbl_sel_pos.text(), "X: 64 px, Y: 32 px")
+            self.assertEqual(props.lbl_sel_size.text(), "32 × 32 px")
+        self.assertEqual(len(seen_type_labels), 2)
 
     def test_06_multi_tile_brush_selection_updates_properties_panel(self):
         """6. Mouse drag multi-tile selection (e.g. 3x2) arms multi-tile brush and updates Properties."""
@@ -209,12 +220,22 @@ class TestStage2PaletteVerification(unittest.TestCase):
         self.assertEqual(selected.sub_w, 96)
         self.assertEqual(selected.sub_h, 64)
 
-        # Check PropertiesPanel reflects multi-tile block
+        # Check PropertiesPanel reflects multi-tile block in both languages using
+        # current tr() keys (e.g. "Tileset tile block (Blok kafelków)").
         props = win.properties_panel
-        self.assertEqual(props.lbl_sel_type.text(), "Blok kafelków tilesetu")
-        self.assertIn("3 × 2 kafelków", props.lbl_sel_name.text())
-        self.assertEqual(props.lbl_sel_pos.text(), "X: 0 px, Y: 32 px")
-        self.assertEqual(props.lbl_sel_size.text(), "96 × 64 px")
+        seen_type_labels = set()
+        for language in ("pl", "en"):
+            win.localization.set_language(language, persist=False)
+            type_label = props.lbl_sel_type.text()
+            seen_type_labels.add(type_label)
+            self.assertEqual(type_label, tr("properties.tileset_block"))
+            self.assertIn(
+                f"3 × 2 {tr('properties.tiles')}",
+                props.lbl_sel_name.text(),
+            )
+            self.assertEqual(props.lbl_sel_pos.text(), "X: 0 px, Y: 32 px")
+            self.assertEqual(props.lbl_sel_size.text(), "96 × 64 px")
+        self.assertEqual(len(seen_type_labels), 2)
 
 
 if __name__ == "__main__":
