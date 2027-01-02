@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
-from typing import Optional, Any
+import copy
+from typing import Optional, Any, Callable, Dict, Tuple
 from PyQt6.QtCore import Qt, QRect
 from PyQt6.QtGui import QPixmap, QPainter, QColor
 from PyQt6.QtWidgets import (
@@ -23,6 +24,7 @@ from ..models.project import Project
 from ..models.layer import MapItem
 from ..models.asset import Asset, AssetType, SelectedSubTile
 from ..core.asset_manager import AssetManager
+from ..core.history import HistoryManager, ObjectPropertyChangeCommand
 from ..core.localization import tr, get_localization
 from .styles import get_canvas_theme_colors
 
@@ -137,6 +139,13 @@ class PropertiesPanel(QWidget):
         self.project = project
         self.asset_manager = asset_manager
         self.selected_item: Optional[Any] = None
+        self._history_manager: Optional[HistoryManager] = None
+        self._history_connected: Optional[HistoryManager] = None
+        self.history_provider: Optional[Callable[[str], HistoryManager]] = None
+        self._loading_fields = False
+        self._loaded_state: Optional[Dict[str, Any]] = None
+        self._loaded_fields: Optional[Dict[str, Any]] = None
+        self._loaded_context: Optional[Tuple[str, str, str]] = None
 
         self._init_ui()
         get_localization().languageChanged.connect(self._retranslate)
@@ -268,6 +277,43 @@ class PropertiesPanel(QWidget):
         self.selected_item = item
         self.refresh()
 
+    @property
+    def history_manager(self) -> Optional[HistoryManager]:
+        return self._history_manager
+
+    @history_manager.setter
+    def history_manager(self, manager: Optional[HistoryManager]) -> None:
+        if self._history_connected is not None:
+            try:
+                self._history_connected.history_changed.disconnect(
+                    self._on_history_changed
+                )
+            except Exception:
+                pass
+            self._history_connected = None
+        self._history_manager = manager
+        if manager is not None:
+            manager.history_changed.connect(self._on_history_changed)
+            self._history_connected = manager
+
+    def set_history_manager(self, manager: Optional[HistoryManager]) -> None:
+        self.history_manager = manager
+
+    def _on_history_changed(self, *_args) -> None:
+        # Undo/Redo (or any other command) may have changed the selected
+        # object's properties; keep the fields in sync with the live model.
+        self.refresh()
+
+    def _history_for_map(self, map_id: Optional[str]) -> Optional[HistoryManager]:
+        if self.history_provider is not None:
+            try:
+                manager = self.history_provider(map_id)
+            except Exception:
+                manager = None
+            if manager is not None:
+                return manager
+        return self._history_manager
+
     def _retranslate(self, *_args) -> None:
         self.grp_map.setTitle(tr("properties.map_title"))
         self.grp_layer.setTitle(tr("properties.layer_title"))
@@ -385,13 +431,11 @@ class PropertiesPanel(QWidget):
                 f"{obj.dest_w * abs(obj.scale_x):.1f} × "
                 f"{obj.dest_h * abs(obj.scale_y):.1f}"
             )
-            self.txt_object_type.setText(obj.object_type)
-            self.txt_interaction.setText(obj.interaction_label)
-            self.spin_interaction_radius.setValue(obj.interaction_radius)
-            self.txt_object_properties.setText(
-                self._format_properties(obj.properties, obj.property_types)
-            )
+            self._load_object_fields(obj)
         else:
+            self._loaded_state = None
+            self._loaded_fields = None
+            self._loaded_context = None
             self.lbl_sel_type.setText(tr("properties.no_selection"))
             self.lbl_sel_name.setText("-")
             self.lbl_sel_pos.setText("-")
@@ -409,36 +453,184 @@ class PropertiesPanel(QWidget):
             field.setEnabled(is_object)
 
     @staticmethod
+    def _object_state(obj: MapItem) -> Dict[str, Any]:
+        return {
+            "object_type": str(obj.object_type or ""),
+            "interaction_label": str(obj.interaction_label or ""),
+            "interaction_radius": float(obj.interaction_radius or 0.0),
+            "properties": copy.deepcopy(dict(obj.properties or {})),
+            "property_types": copy.deepcopy(dict(obj.property_types or {})),
+        }
+
+    def _find_object_location(
+        self, obj: MapItem
+    ) -> Tuple[Optional[str], Optional[str]]:
+        active_map = self.project.get_active_map()
+        ordered = []
+        if active_map is not None:
+            ordered.append(active_map)
+        ordered.extend(
+            m for m in self.project.maps.values() if m is not active_map
+        )
+        for map_model in ordered:
+            for layer in map_model.layers:
+                for candidate in layer.objects:
+                    if candidate is obj:
+                        return map_model.id, layer.id
+        obj_id = getattr(obj, "id", None)
+        if obj_id:
+            for map_model in ordered:
+                for layer in map_model.layers:
+                    if layer.get_object(obj_id) is not None:
+                        return map_model.id, layer.id
+        if active_map is not None:
+            active_layer = active_map.get_active_layer()
+            if active_layer is not None:
+                return active_map.id, active_layer.id
+        return None, None
+
+    def _load_object_fields(self, obj: MapItem) -> None:
+        map_id, layer_id = self._find_object_location(obj)
+        self._loading_fields = True
+        try:
+            self.txt_object_type.setText(obj.object_type or "")
+            self.txt_interaction.setText(obj.interaction_label or "")
+            self.spin_interaction_radius.setValue(
+                float(obj.interaction_radius or 0.0)
+            )
+            properties_text = self._format_properties(
+                obj.properties, obj.property_types
+            )
+            self.txt_object_properties.setText(properties_text)
+            self._loaded_state = self._object_state(obj)
+            self._loaded_fields = {
+                "object_type": self.txt_object_type.text().strip(),
+                "interaction_label": self.txt_interaction.text().strip(),
+                "interaction_radius": float(self.spin_interaction_radius.value()),
+                "properties_text": properties_text,
+            }
+            if map_id and layer_id:
+                self._loaded_context = (map_id, layer_id, obj.id)
+            else:
+                self._loaded_context = None
+        finally:
+            self._loading_fields = False
+
+    _PROPERTY_TYPES = ("string", "integer", "float", "boolean")
+
+    @staticmethod
+    def _escape_property_token(text: str) -> str:
+        return str(text).replace("\\", "\\\\").replace(",", "\\,")
+
+    @staticmethod
+    def _unescape_property_token(text: str) -> str:
+        out = []
+        i = 0
+        length = len(text)
+        while i < length:
+            ch = text[i]
+            if ch == "\\" and i + 1 < length:
+                nxt = text[i + 1]
+                if nxt in ("\\", ","):
+                    out.append(nxt)
+                    i += 2
+                    continue
+            out.append(ch)
+            i += 1
+        return "".join(out)
+
+    @staticmethod
+    def _split_property_entries(text: str):
+        """Splits property entries on unescaped commas that start a new ``key=``.
+
+        Commas inside a value (escaped with a backslash, or a plain
+        ``note=Hello, world:string`` entry) stay part of the value so legacy
+        and hand-written input with commas round-trips without data loss.
+        """
+        text = text or ""
+        entries = []
+        buf = []
+        i = 0
+        length = len(text)
+        while i < length:
+            ch = text[i]
+            if ch == "\\" and i + 1 < length:
+                buf.append(ch)
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == ",":
+                j = i + 1
+                while j < length and text[j] in " \t":
+                    j += 1
+                k = j
+                segment = []
+                while k < length:
+                    c = text[k]
+                    if c == "\\" and k + 1 < length:
+                        segment.append(text[k + 1])
+                        k += 2
+                        continue
+                    if c == ",":
+                        break
+                    segment.append(c)
+                    k += 1
+                candidate = "".join(segment).strip()
+                if "=" in candidate and candidate.split("=", 1)[0].strip():
+                    entries.append("".join(buf))
+                    buf = []
+                    i += 1
+                    continue
+            buf.append(ch)
+            i += 1
+        entries.append("".join(buf))
+        return entries
+
+    @staticmethod
     def _format_properties(
         properties: dict, property_types: dict
     ) -> str:
-        return ", ".join(
-            f"{key}={value}:{property_types.get(key, 'string')}"
-            for key, value in properties.items()
-        )
+        parts = []
+        for key, value in (properties or {}).items():
+            name = str(key).strip()
+            if not name:
+                continue
+            ptype = str(
+                (property_types or {}).get(key, "string") or "string"
+            ).strip().lower()
+            if ptype not in PropertiesPanel._PROPERTY_TYPES:
+                ptype = "string"
+            escaped_name = PropertiesPanel._escape_property_token(name)
+            escaped_value = PropertiesPanel._escape_property_token(value)
+            parts.append(f"{escaped_name}={escaped_value}:{ptype}")
+        return ", ".join(parts)
 
-    def _save_object_properties(self) -> None:
-        if not isinstance(self.selected_item, MapItem):
-            return
-        obj = self.selected_item
-        obj.object_type = self.txt_object_type.text().strip()
-        obj.interaction_label = self.txt_interaction.text().strip()
-        obj.interaction_radius = self.spin_interaction_radius.value()
-        properties = {}
-        property_types = {}
-        for entry in self.txt_object_properties.text().split(","):
+    @staticmethod
+    def _parse_properties(text: str) -> Tuple[Dict[str, Any], Dict[str, str]]:
+        properties: Dict[str, Any] = {}
+        property_types: Dict[str, str] = {}
+        for entry in PropertiesPanel._split_property_entries(text or ""):
             entry = entry.strip()
             if not entry or "=" not in entry:
                 continue
-            name, raw_value = entry.split("=", 1)
+            raw_name, raw_value = entry.split("=", 1)
+            name = PropertiesPanel._unescape_property_token(
+                raw_name.strip()
+            )
+            if not name:
+                continue
             value_text = raw_value.strip()
             property_type = "string"
             if ":" in value_text:
-                value_text, property_type = value_text.rsplit(":", 1)
-                property_type = property_type.strip().lower()
+                candidate_value, candidate_type = value_text.rsplit(":", 1)
+                candidate_type = candidate_type.strip().lower()
+                if candidate_type in PropertiesPanel._PROPERTY_TYPES:
+                    value_text = candidate_value.strip()
+                    property_type = candidate_type
+            value_text = PropertiesPanel._unescape_property_token(value_text)
             try:
                 if property_type == "integer":
-                    value = int(value_text)
+                    value: Any = int(value_text)
                 elif property_type == "float":
                     value = float(value_text)
                 elif property_type == "boolean":
@@ -449,10 +641,66 @@ class PropertiesPanel(QWidget):
             except ValueError:
                 property_type = "string"
                 value = value_text
-            properties[name.strip()] = value
-            property_types[name.strip()] = property_type
-        obj.properties = properties
-        obj.property_types = property_types
-        self.project.is_modified = True
+            properties[name] = value
+            property_types[name] = property_type
+        return properties, property_types
+
+    def _save_object_properties(self) -> None:
+        if self._loading_fields:
+            return
+        if not isinstance(self.selected_item, MapItem):
+            return
+        if (
+            self._loaded_state is None
+            or self._loaded_fields is None
+            or self._loaded_context is None
+        ):
+            self.refresh()
+            return
+        map_id, layer_id, object_id = self._loaded_context
+        map_model = self.project.maps.get(map_id)
+        layer = map_model.get_layer(layer_id) if map_model is not None else None
+        obj = layer.get_object(object_id) if layer is not None else None
+        if obj is None:
+            # Selection became stale (layer/map removed); never crash or
+            # write into a different object.
+            self.refresh()
+            return
+
+        before = copy.deepcopy(self._loaded_state)
+        after = copy.deepcopy(before)
+        loaded = self._loaded_fields
+        object_type = self.txt_object_type.text().strip()
+        if object_type != loaded.get("object_type", ""):
+            after["object_type"] = object_type
+        interaction = self.txt_interaction.text().strip()
+        if interaction != loaded.get("interaction_label", ""):
+            after["interaction_label"] = interaction
+        radius = float(self.spin_interaction_radius.value())
+        if abs(radius - float(loaded.get("interaction_radius", 0.0))) > 1e-9:
+            after["interaction_radius"] = radius
+        properties_text = self.txt_object_properties.text()
+        if properties_text != loaded.get("properties_text", ""):
+            properties, property_types = self._parse_properties(properties_text)
+            after["properties"] = properties
+            after["property_types"] = property_types
+
+        if after == before:
+            return
+
+        command = ObjectPropertyChangeCommand(
+            self.project,
+            map_id,
+            layer_id,
+            object_id,
+            before,
+            after,
+        )
+        manager = self._history_for_map(map_id)
+        command.execute()
+        if manager is not None:
+            manager.push(command)
+        self.refresh()
         self.object_changed.emit()
+
     object_changed = pyqtSignal()

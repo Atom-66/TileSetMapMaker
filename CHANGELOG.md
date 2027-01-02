@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.10] - 2027-01-02
+
+### Fixed — Undoable object property edits and values containing commas
+
+- **Undoable command (`core/history.py`):** new `ObjectPropertyChangeCommand` stores the exact before/after `object_type`, `interaction_label`, `interaction_radius`, `properties` and `property_types` for an object identified by map/layer/object id. Undo restores the previous values, Redo reapplies them in one history step, the layer revision is bumped, the map and project are marked modified, and a missing map/layer/object is handled safely.
+- **Properties panel commit flow (`ui/properties_panel.py`, `ui/main_window.py`):** editing fields still commits on `editingFinished`, but only when the field values actually changed compared to the loaded state; a commit executes the command and pushes it into the active map's history (resolved per map through `MainWindow.get_map_history`). No empty history entries are produced for unchanged fields or formatting-only input, the panel reloads fields after edits, Undo/Redo and external model changes, and changing selection or removing the selected object mid-edit never writes into the wrong object or raises.
+- **Comma-safe property codec (`ui/properties_panel.py`):** property values are backslash-escaped for `,` and `\` when formatted (`note=Hello\, world:string`) and split only on unescaped commas that begin a new `key=` entry, while still accepting legacy `key=value:type` input and plain commas inside values (`note=Hello, world:string`). Empty property names are ignored, unknown type suffixes stay part of the value instead of being truncated, and integer/float/boolean/string values round-trip without data loss.
+- **Regression tests (`tests/test_object_properties_undo.py`):** cover edit → Undo restoring exact values and panel fields, Redo reapplying, no history entry for unchanged/formatting-only input, comma value round-trip and legacy format, empty-name validation, per-map histories for objects from different maps, selection change/removal during editing, and MainWindow wiring of Undo/Redo with panel refresh.
+
 ## [9.17.9] - 2027-01-02
 
 ### Fixed — Rectangular tile maps (e.g. 32×48): overlays, selection, object handles, tool hit-testing and chunk cache

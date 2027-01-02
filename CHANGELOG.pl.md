@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.17.10] - 2027-01-02
+
+### Naprawiono — Odwracalna edycja właściwości obiektu i wartości z przecinkami
+
+- **Odwracalna komenda (`core/history.py`):** nowa `ObjectPropertyChangeCommand` zapisuje dokładny stan przed/po dla `object_type`, `interaction_label`, `interaction_radius`, `properties` i `property_types` obiektu wskazanego przez id mapy/warstwy/obiektu. Cofnij przywraca poprzednie wartości, Ponów stosuje je ponownie jednym krokiem historii, rewizja warstwy jest podbijana, mapa i projekt oznaczane jako zmodyfikowane, a brakująca mapa/warstwa/obiekt jest obsługiwany bezpiecznie.
+- **Zatwierdzanie w panelu Properties (`ui/properties_panel.py`, `ui/main_window.py`):** pola nadal zatwierdzają się na `editingFinished`, ale tylko gdy wartości rzeczywiście się zmieniły względem stanu wczytanego; zatwierdzenie wykonuje komendę i trafia do historii aktywnej mapy (rozwiązywanej per mapa przez `MainWindow.get_map_history`). Brak zmian lub zmiana samego formatowania nie tworzy pustych wpisów historii, panel odświeża pola po edycji, Cofnij/Ponów i zmianach modelu z zewnątrz, a zmiana zaznaczenia lub usunięcie zaznaczonego obiektu w trakcie edycji nie zapisuje do złego obiektu i nie rzuca wyjątków.
+- **Kodek właściwości odporny na przecinki (`ui/properties_panel.py`):** wartości są escapowane backslashem dla `,` i `\` przy formatowaniu (`note=Hello\, world:string`), a wpisy dzielone są tylko po nieescapowanych przecinkach rozpoczynających nowy `key=`, przy zachowaniu zgodności ze starym formatem `key=value:type` i zwykłymi przecinkami w wartościach (`note=Hello, world:string`). Puste nazwy są pomijane, nierozpoznany sufiks typu pozostaje częścią wartości zamiast być ucinany, a wartości integer/float/boolean/string przechodzą bez utraty danych.
+- **Testy regresyjne (`tests/test_object_properties_undo.py`):** obejmują edycję → Cofnij przywracające dokładne wartości i pola panelu, Ponów stosujące ponownie, brak wpisu historii bez zmian/tylko ze zmianą formatowania, wartości z przecinkiem i stary format, walidację pustych nazw, osobne historie map dla obiektów z różnych map, zmianę/usunięcie zaznaczenia w trakcie edycji oraz podpięcie Cofnij/Ponów w MainWindow z odświeżeniem panelu.
+
 ## [9.17.9] - 2027-01-02
 
 ### Naprawiono — Mapy z prostokątnymi kafelkami (np. 32×48): nakładki, zaznaczenie, uchwyty obiektów, hit-testy narzędzi i cache chunków

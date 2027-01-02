@@ -176,6 +176,83 @@ class ObjectRemoveCommand(Command):
             self.project.is_modified = True
 
 
+class ObjectPropertyChangeCommand(Command):
+    """Undoable change of a map object's metadata and custom properties.
+
+    Stores the exact before/after state of ``object_type``,
+    ``interaction_label``, ``interaction_radius``, ``properties`` and
+    ``property_types`` for an object identified by map/layer/object id, so
+    Undo/Redo works even when the selection in the UI changed in the meantime.
+    """
+
+    def __init__(
+        self,
+        project: Project,
+        map_id: str,
+        layer_id: str,
+        object_id: str,
+        before: Dict[str, Any],
+        after: Dict[str, Any],
+        description: str = "Zmień właściwości obiektu",
+    ):
+        super().__init__(description)
+        self.project = project
+        self.map_id = map_id
+        self.layer_id = layer_id
+        self.object_id = object_id
+        self.before = self._normalize_state(before)
+        self.after = self._normalize_state(after)
+
+    @staticmethod
+    def _normalize_state(state: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        state = state or {}
+        properties = state.get("properties") or {}
+        property_types = state.get("property_types") or {}
+        try:
+            radius = float(state.get("interaction_radius") or 0.0)
+        except (TypeError, ValueError):
+            radius = 0.0
+        return {
+            "object_type": str(state.get("object_type") or ""),
+            "interaction_label": str(state.get("interaction_label") or ""),
+            "interaction_radius": radius,
+            "properties": copy.deepcopy(dict(properties)),
+            "property_types": copy.deepcopy(dict(property_types)),
+        }
+
+    def _resolve(self) -> Tuple[Optional[MapItem], Optional[Layer]]:
+        map_model = self.project.maps.get(self.map_id)
+        if map_model is None:
+            return None, None
+        layer = map_model.get_layer(self.layer_id)
+        if layer is None:
+            return None, None
+        obj = layer.get_object(self.object_id)
+        return obj, layer
+
+    def _apply(self, state: Dict[str, Any]) -> None:
+        obj, layer = self._resolve()
+        if obj is None:
+            return
+        obj.object_type = state["object_type"]
+        obj.interaction_label = state["interaction_label"]
+        obj.interaction_radius = state["interaction_radius"]
+        obj.properties = copy.deepcopy(state["properties"])
+        obj.property_types = copy.deepcopy(state["property_types"])
+        if layer is not None and hasattr(layer, "bump_revision"):
+            layer.bump_revision()
+        map_model = self.project.maps.get(self.map_id)
+        if map_model is not None:
+            map_model.is_modified = True
+        self.project.is_modified = True
+
+    def execute(self) -> None:
+        self._apply(self.after)
+
+    def undo(self) -> None:
+        self._apply(self.before)
+
+
 class LayerAddCommand(Command):
     """Command to add a layer."""
 

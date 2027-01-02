@@ -362,6 +362,8 @@ class MainWindow(QMainWindow):
         self.properties_dock.setFeatures(dock_features)
         self.properties_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.properties_panel = PropertiesPanel(self.project, self.asset_manager, self.properties_dock)
+        self.properties_panel.history_provider = self.get_map_history
+        self.properties_panel.set_history_manager(self.history_manager)
         self.properties_dock.setWidget(self.properties_panel)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.properties_dock)
 
@@ -1821,6 +1823,8 @@ class MainWindow(QMainWindow):
             self.canvas.history_manager = history_mgr
         if hasattr(self, "layer_panel") and self.layer_panel:
             self.layer_panel.history_manager = history_mgr
+        if hasattr(self, "properties_panel") and self.properties_panel:
+            self.properties_panel.set_history_manager(history_mgr)
         if hasattr(self, "history_panel") and self.history_panel:
             self.history_panel.set_history_manager(history_mgr)
         if hasattr(self, "objects_panel") and self.objects_panel:
