@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Atom-66
 from .map_settings_dialog import MapSettingsDialog, NewMapDialog
 from .export_dialog import ExportDialog, TmxExportScopeDialog
+from .animated_export_dialog import AnimatedExportDialog
 from .shortcuts_dialog import ShortcutsDialog
 from .tileset_import_dialog import TilesetImportDialog
 from .preferences_dialog import PreferencesDialog
@@ -13,6 +14,7 @@ __all__ = [
     "NewMapDialog",
     "ExportDialog",
     "TmxExportScopeDialog",
+    "AnimatedExportDialog",
     "ShortcutsDialog",
     "TilesetImportDialog",
     "PreferencesDialog",

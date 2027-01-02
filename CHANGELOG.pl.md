@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.19.0] - 2027-01-02
+
+### Dodano — Działający eksport animowanych map GIF/APNG z dostępem w UI
+
+- **Backend animacji na Pillow (`core/project_io.py`):** `ProjectIO.export_animated_map()` nie korzysta już z `QImageWriter` (który zwracał `Unsupported image format` i nie potrafił zapisać animacji wieloklatkowej). Klatki aktywnej mapy są renderowane z animacji `MapItem` przez `manual_frame` do obrazów RGBA i zapisywane przez Pillow: wieloklatkowy GIF (`save_all`, paleta z zarezerwowanym indeksem przezroczystości, czasy trwania klatek, `loop=0`, `disposal=1`) oraz APNG (`format="PNG"`, `save_all`, czasy trwania klatek, `loop=0`). `scale` używa skalowania nearest-neighbor (`Image.Resampling.NEAREST`), `transparent_bg` zachowuje kanał alfa, `crop_to_content` i `frame_count` działają jak dotychczas, a nowa opcja `speed` skaluje czasy trwania klatek. `export_gif()` / `export_apng()` zachowują dotychczasowe sygnatury.
+- **Bezpieczne błędy i atomowy zapis:** `export_animated_map()` zwraca przetłumaczony błąd EN/PL (`error.animated.no_animation`, `error.animated.unsupported_format`, `error.animated.write_failed`), gdy aktywna mapa nie ma widocznych animowanych kafelków lub zapis się nie powiedzie; plik jest zapisywany do pliku tymczasowego w katalogu docelowym i przenoszony przez `os.replace`, więc nieudany eksport nie zostawia częściowego pliku ani nie nadpisuje istniejącego.
+- **Integracja z UI (`ui/dialogs/animated_export_dialog.py`, `ui/main_window.py`):** nowe akcje menu Plik **Eksport animowanego GIF...** i **Eksport animowanego APNG...** (zarejestrowane także w kategorii paska narzędzi `import_export`) otwierają `AnimatedExportDialog` ze ścieżką pliku, skalą (1×/2×/4×/8×), liczbą klatek (Auto lub stała), prędkością odtwarzania (0,25×–4×), obszarem eksportu (cała mapa / przycięcie do zawartości) i przezroczystym tłem oraz podsumowaniem animowanych kafelków/klatek/wymiarów mapy. Dialog wywołuje `ProjectIO.export_gif()` / `export_apng()` i pokazuje konkretny błąd przy niepowodzeniu. Wszystkie nowe teksty interfejsu mają tłumaczenia EN/PL i są odświeżane przy zmianie języka.
+- **Dokumentacja:** README.md i README.pl.md opisują rzeczywisty przepływ eksportu animowanego GIF/APNG.
+- **Testy regresyjne (`tests/test_animated_export.py`):** eksport wieloklatkowego GIF i APNG (PIL i Qt odczytują pliki, `n_frames == 3`, poprawne wymiary, kolory pikseli każdej klatki, przezroczyste narożniki, czasy trwania klatek), błąd braku animacji nie zostawia częściowego pliku i nie nadpisuje istniejącego, komunikaty błędów EN/PL, skalowanie nearest-neighbor z nieprzezroczystym tłem, opcje liczby klatek/prędkości/przycięcia, przepływ eksportu dialogu dla GIF i APNG oraz tłumaczenia tytułów dialogu, a także akcje/menu/pasek narzędzi w MainWindow i zmianę języka.
+
 ## [9.18.1] - 2027-01-02
 
 ### Naprawiono — Import TMX zachowuje niekwadratowe kafelki (tilewidth != tileheight)

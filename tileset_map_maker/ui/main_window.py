@@ -66,7 +66,7 @@ from .widgets.switch_toggle import SwitchToggle
 from .widgets.update_toast import UpdateToastWidget
 from .toolbar_manager import ToolbarManager, CustomizableToolBar, ToolbarEditModeBanner
 from .minimap_widget import MinimapWidget
-from .dialogs import MapSettingsDialog, NewMapDialog, ExportDialog, TmxExportScopeDialog, ShortcutsDialog, PreferencesDialog, UpdateDialog
+from .dialogs import MapSettingsDialog, NewMapDialog, ExportDialog, AnimatedExportDialog, TmxExportScopeDialog, ShortcutsDialog, PreferencesDialog, UpdateDialog
 from .dock_manager import DockManager
 from .drag_safety import DragSafetyManager
 from .dialogs.path_generator_dialog import PathGeneratorDialog
@@ -980,6 +980,8 @@ class MainWindow(QMainWindow):
         self.toolbar_manager.register_item("zoom_reset", tr("action.zoom_reset"), "view", action=self.act_zoom_reset, icon_name="zoom_reset")
         self.toolbar_manager.register_item("import_map", tr("action.import_map"), "import_export", action=self.act_import_map, icon_name="import")
         self.toolbar_manager.register_item("export_tmx", tr("action.export_tmx"), "import_export", action=self.act_export_tmx, icon_name="export-tmx")
+        self.toolbar_manager.register_item("export_animated_gif", tr("action.export_animated_gif"), "import_export", action=self.act_export_animated_gif, icon_name="export-gif")
+        self.toolbar_manager.register_item("export_animated_apng", tr("action.export_animated_apng"), "import_export", action=self.act_export_animated_apng, icon_name="export-apng")
         self.toolbar_manager.register_item("export_bundle", tr("action.export_bundle"), "import_export", action=self.act_export_bundle, icon_name="file-zip")
         self.toolbar_manager.register_item("customize_toolbar", tr("action.customize_toolbar"), "workspace", action=self.act_customize_toolbar, icon_name="toolbar-customize")
         self.toolbar_manager.register_item("preferences", tr("action.preferences"), "system", action=self.act_prefs, icon_name="settings")
@@ -1007,6 +1009,22 @@ class MainWindow(QMainWindow):
         menu_file.addAction(self.act_save_as)
         menu_file.addSeparator()
         menu_file.addAction(self.act_export)
+        self.act_export_animated_gif = QAction(
+            IconFactory.get_icon("export-gif", 16), tr("action.export_animated_gif"), self
+        )
+        self.act_export_animated_gif.setToolTip(tr("tooltip.export_animated_gif"))
+        self.act_export_animated_gif.triggered.connect(
+            lambda: self.export_animated_dialog("gif")
+        )
+        menu_file.addAction(self.act_export_animated_gif)
+        self.act_export_animated_apng = QAction(
+            IconFactory.get_icon("export-apng", 16), tr("action.export_animated_apng"), self
+        )
+        self.act_export_animated_apng.setToolTip(tr("tooltip.export_animated_apng"))
+        self.act_export_animated_apng.triggered.connect(
+            lambda: self.export_animated_dialog("apng")
+        )
+        menu_file.addAction(self.act_export_animated_apng)
         self.act_export_tmx = QAction(
             IconFactory.get_icon("export-tmx", 16), tr("action.export_tmx"), self
         )
@@ -1869,6 +1887,8 @@ class MainWindow(QMainWindow):
             ("act_import_map", "action.import_map"), ("act_open_last", "action.open_last_session"),
             ("act_save", "action.save"), ("act_save_as", "action.save_as"),
             ("act_export", "action.export_png"), ("act_export_tmx", "action.export_tmx"),
+            ("act_export_animated_gif", "action.export_animated_gif"),
+            ("act_export_animated_apng", "action.export_animated_apng"),
             ("act_export_bundle", "action.export_bundle"), ("act_exit", "action.exit"),
             ("act_undo", "action.undo"), ("act_redo", "action.redo"),
             ("act_copy", "selection.copy"), ("act_cut", "selection.cut"),
@@ -1935,6 +1955,8 @@ class MainWindow(QMainWindow):
         tooltip_keys = [
             ("act_new", "tooltip.new_project"), ("act_open", "tooltip.open_project"),
             ("act_save", "tooltip.save_project"), ("act_export", "tooltip.export_png"),
+            ("act_export_animated_gif", "tooltip.export_animated_gif"),
+            ("act_export_animated_apng", "tooltip.export_animated_apng"),
             ("act_undo", "tooltip.undo"), ("act_redo", "tooltip.redo"),
             ("act_grid", "tooltip.grid"), ("act_grid_menu", "tooltip.grid"), ("act_fit", "tooltip.fit"),
             ("act_palette", "tooltip.palette"), ("act_save_stamp", "tooltip.save_stamp"),
@@ -3170,6 +3192,12 @@ class MainWindow(QMainWindow):
 
     def export_png_dialog(self) -> None:
         dlg = ExportDialog(self.project, self.render_engine, self)
+        dlg.exec()
+
+    def export_animated_dialog(self, export_format: str = "gif") -> None:
+        dlg = AnimatedExportDialog(
+            self.project, self.render_engine, export_format=export_format, parent=self
+        )
         dlg.exec()
 
     def export_tmx_dialog(self) -> None:

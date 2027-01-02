@@ -11,8 +11,9 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from typing import Optional, List, Dict, Any
-from PyQt6.QtGui import QColor, QImageWriter
+from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtCore import Qt
+from PIL import Image
 
 from ..models.project import Project
 from .asset_manager import (
@@ -31,6 +32,7 @@ from .external_formats import (
     safe_relative_asset_path,
 )
 from .schema import PROJECT_JSON_SCHEMA, schema_errors
+from .localization import tr
 from ..version import PROJECT_SCHEMA_VERSION
 
 MANIFEST_MEMBER = "manifest.json"
@@ -427,6 +429,132 @@ class ProjectIO:
             logging.getLogger("tileset_map_maker.project_io").error("PNG export error: %s", e)
             return False
 
+    @staticmethod
+    def _animation_frame_dicts(animation: Any) -> List[Dict[str, Any]]:
+        """Returns enabled animation frames as plain dictionaries (dict or dataclass input)."""
+        if isinstance(animation, dict):
+            raw_frames = animation.get("frames") or []
+            enabled = animation.get("enabled", bool(raw_frames))
+            if not enabled:
+                return []
+            return [frame for frame in raw_frames if isinstance(frame, dict)]
+        raw_frames = getattr(animation, "frames", None) or []
+        if not getattr(animation, "enabled", False):
+            return []
+        frames: List[Dict[str, Any]] = []
+        for frame in raw_frames:
+            if hasattr(frame, "to_dict"):
+                frames.append(frame.to_dict())
+            elif isinstance(frame, dict):
+                frames.append(frame)
+        return frames
+
+    @classmethod
+    def _iter_animated_items(cls, project: Project):
+        """Yields (item, frames) for visible animated items on the active map."""
+        map_model = project.get_active_map()
+        for layer in map_model.layers:
+            if getattr(layer, "is_group", False):
+                continue
+            if not project.get_effective_visible(layer):
+                continue
+            for item in list(layer.tiles.values()) + list(layer.objects):
+                frames = cls._animation_frame_dicts(getattr(item, "animation", None))
+                if frames:
+                    yield item, frames
+
+    @classmethod
+    def animated_map_info(cls, project: Project) -> tuple:
+        """Returns (animated_item_count, max_frame_count) for the active map."""
+        count = 0
+        max_frames = 0
+        for _item, frames in cls._iter_animated_items(project):
+            count += 1
+            max_frames = max(max_frames, len(frames))
+        return count, max_frames
+
+    @staticmethod
+    def _set_manual_animation_frame(animation: Any, frame_index: int) -> None:
+        if isinstance(animation, dict):
+            animation["manual_frame"] = frame_index
+        else:
+            try:
+                animation.manual_frame = frame_index
+            except Exception:
+                pass
+
+    @staticmethod
+    def _qimage_to_pil(qimg: QImage) -> Image.Image:
+        """Converts a QImage to an RGBA Pillow image with straight alpha."""
+        converted = qimg.convertToFormat(QImage.Format.Format_RGBA8888)
+        width, height = converted.width(), converted.height()
+        ptr = converted.constBits()
+        ptr.setsize(converted.sizeInBytes())
+        data = bytes(ptr)
+        stride = converted.bytesPerLine()
+        if stride != width * 4:
+            data = b"".join(
+                data[row * stride:row * stride + width * 4] for row in range(height)
+            )
+        return Image.frombuffer(
+            "RGBA", (width, height), data, "raw", "RGBA", 0, 1
+        ).copy()
+
+    @staticmethod
+    def _write_gif_frames(
+        images: List[Image.Image],
+        durations: List[int],
+        file_path: str,
+        transparent_bg: bool,
+    ) -> None:
+        frames: List[Image.Image] = []
+        for image in images:
+            rgba = image.convert("RGBA")
+            if transparent_bg:
+                # Reserve palette index 255 for transparent pixels.
+                palette_image = rgba.convert("RGB").quantize(
+                    colors=255, method=Image.Quantize.MEDIANCUT
+                )
+                alpha = rgba.getchannel("A")
+                mask = alpha.point(lambda value: 255 if value < 128 else 0)
+                palette_image.paste(255, mask)
+                palette_image.info["transparency"] = 255
+                frames.append(palette_image)
+            else:
+                frames.append(
+                    rgba.convert("RGB").quantize(
+                        colors=256, method=Image.Quantize.MEDIANCUT
+                    )
+                )
+        save_kwargs: Dict[str, Any] = {
+            "format": "GIF",
+            "save_all": True,
+            "append_images": frames[1:],
+            "duration": durations,
+            "loop": 0,
+            "disposal": 1,
+            "optimize": False,
+        }
+        if transparent_bg:
+            save_kwargs["transparency"] = 255
+        frames[0].save(file_path, **save_kwargs)
+
+    @staticmethod
+    def _write_apng_frames(
+        images: List[Image.Image], durations: List[int], file_path: str
+    ) -> None:
+        frames = [image.convert("RGBA") for image in images]
+        frames[0].save(
+            file_path,
+            format="PNG",
+            save_all=True,
+            append_images=frames[1:],
+            duration=durations,
+            loop=0,
+            disposal=0,
+            blend=0,
+        )
+
     @classmethod
     def export_animated_map(
         cls,
@@ -437,49 +565,52 @@ class ProjectIO:
         transparent_bg: bool = True,
         crop_to_content: bool = False,
         scale: float = 1.0,
+        speed: float = 1.0,
     ) -> bool:
-        """Exports an animated map as GIF or APNG, using the MapItem animation definitions."""
+        """Exports the active map as a multi-frame GIF or APNG using MapItem animations."""
         try:
-            import copy
             extension = os.path.splitext(file_path)[1].lower()
             if extension not in (".gif", ".apng"):
-                cls._set_error("Eksport animacji obsługuje tylko format GIF i APNG.")
+                cls._set_error(tr("error.animated.unsupported_format"))
                 return False
 
-            animated_items = []
-            frame_total = max(1, int(frame_count))
-            max_frames = frame_total
-            for map_model in project.maps.values():
-                for layer in map_model.layers:
-                    for item in list(layer.tiles.values()) + layer.objects:
-                        animation = getattr(item, "animation", None)
-                        if isinstance(animation, dict) and animation.get("enabled"):
-                            frames = animation.get("frames", [])
-                            if frames:
-                                animated_items.append(item)
-                                max_frames = max(max_frames, len(frames))
-            if frame_count <= 0:
-                frame_total = max_frames
-
             animated_project = copy.deepcopy(project)
+            animated_count, max_frames = cls.animated_map_info(animated_project)
+            if animated_count == 0 or max_frames <= 0:
+                cls._set_error(tr("error.animated.no_animation"))
+                return False
+
+            try:
+                requested_frames = int(frame_count)
+            except (TypeError, ValueError):
+                requested_frames = 0
+            frame_total = requested_frames if requested_frames > 0 else max_frames
+
+            try:
+                speed_factor = float(speed)
+            except (TypeError, ValueError):
+                speed_factor = 1.0
+            if speed_factor <= 0:
+                speed_factor = 1.0
+
             render_engine.animation_scheduler.pause()
-            images = []
-            delays = []
-            first_delay = 250
+            images: List[Image.Image] = []
+            durations: List[int] = []
 
             for frame_index in range(frame_total):
-                for map_model in animated_project.maps.values():
-                    for layer in map_model.layers:
-                        for item in list(layer.tiles.values()) + layer.objects:
-                            animation = getattr(item, "animation", None)
-                            if not isinstance(animation, dict):
-                                continue
-                            frames = animation.get("frames", [])
-                            if not frames:
-                                continue
-                            animation["manual_frame"] = frame_index % len(frames)
-                            frame = frames[animation["manual_frame"]]
-                            delays.append(max(1, int(frame.get("duration_ms", 250))))
+                frame_delay = 0
+                for item, frames in cls._iter_animated_items(animated_project):
+                    local_index = frame_index % len(frames)
+                    cls._set_manual_animation_frame(
+                        getattr(item, "animation", None), local_index
+                    )
+                    raw_delay = frames[local_index].get("duration_ms", 250)
+                    try:
+                        raw_delay = int(raw_delay)
+                    except (TypeError, ValueError):
+                        raw_delay = 250
+                    frame_delay = max(frame_delay, max(1, raw_delay))
+
                 options = RenderOptions(
                     show_grid=False,
                     show_selection=False,
@@ -493,50 +624,53 @@ class ProjectIO:
                     options=options,
                     crop_to_content=crop_to_content,
                 )
+                pil_image = cls._qimage_to_pil(qimg)
                 if scale != 1.0 and scale > 0.1:
-                    qimg = qimg.scaled(
-                        int(qimg.width() * scale),
-                        int(qimg.height() * scale),
-                        Qt.AspectRatioMode.IgnoreAspectRatio,
-                        Qt.TransformationMode.FastTransformation,
-                    )
-                images.append(qimg)
-                if frame_index == 0:
-                    first_delay = delays[-1] if delays else 250
+                    target_w = max(1, int(qimg.width() * scale))
+                    target_h = max(1, int(qimg.height() * scale))
+                    if (target_w, target_h) != pil_image.size:
+                        pil_image = pil_image.resize(
+                            (target_w, target_h), Image.Resampling.NEAREST
+                        )
+                images.append(pil_image)
+                if frame_delay <= 0:
+                    frame_delay = 250
+                durations.append(max(1, int(round(frame_delay / speed_factor))))
 
             if not images:
-                cls._set_error("Mapa nie zawiera animowanych kafelków.")
+                cls._set_error(tr("error.animated.no_animation"))
                 return False
 
-            os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
-            if extension == ".gif":
-                # QImageWriter provides a portable GIF/APNG fallback without duplicating tilesets.
-                writer = QImageWriter(file_path, b"gif")
-                writer.setQuality(100)
-                success = writer.write(images[0])
-                if success:
-                    for qimg in images[1:]:
-                        success = writer.write(qimg)
-                        if not success:
-                            break
-                if not success:
-                    cls._set_error(f"Błąd zapisu GIF: {writer.errorString()}")
-                    return False
-            else:
-                writer = QImageWriter(file_path, b"apng")
-                success = writer.write(images[0])
-                if success:
-                    for qimg in images[1:]:
-                        success = writer.write(qimg)
-                        if not success:
-                            break
-                if not success:
-                    cls._set_error(f"Błąd zapisu APNG: {writer.errorString()}")
-                    return False
+            dir_path = os.path.dirname(os.path.abspath(file_path))
+            os.makedirs(dir_path, exist_ok=True)
+            fd, temp_path = tempfile.mkstemp(
+                prefix=".animated_export_", suffix=extension, dir=dir_path
+            )
+            os.close(fd)
+            try:
+                if extension == ".gif":
+                    cls._write_gif_frames(
+                        images, durations, temp_path, transparent_bg=transparent_bg
+                    )
+                else:
+                    cls._write_apng_frames(images, durations, temp_path)
+                os.replace(temp_path, file_path)
+            except Exception as exc:
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
+                cls._set_error(
+                    tr("error.animated.write_failed", path=file_path, error=exc)
+                )
+                return False
+
             cls._last_error = None
             return True
         except Exception as exc:
-            cls._set_error(f"Błąd eksportu animacji '{file_path}': {exc}")
+            cls._set_error(
+                tr("error.animated.write_failed", path=file_path, error=exc)
+            )
             return False
 
     @classmethod

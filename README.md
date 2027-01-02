@@ -88,6 +88,7 @@ Select a tile or a region in **Paths Generator**. **Automatic** uses recognized 
 ### Import & Export
 - Portable self-contained `.tmmap` v2 project container (embeds deduplicated tilesets, Paths, animated sprites, stamps, and `pixel_edits` for seamless Windows ↔ Linux sharing, with full backward compatibility for legacy `.tmmap` v1 JSON files and a built-in Missing Resources recovery dialog).
 - High-resolution PNG export.
+- Animated **GIF / APNG** export of the active map using tile and object animations (`File → Export Animated GIF...` / `Export Animated APNG...`) with frame count, playback speed, nearest-neighbor scale, transparent background and crop-to-content options; a clear error is shown when the active map has no visible animated tiles.
 - Tiled **TMX / TSX** import and export.
 - Game-ready bundle export.
 

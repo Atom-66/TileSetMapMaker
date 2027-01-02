@@ -88,6 +88,7 @@ Zaznacz kafelek lub obszar w **Generatorze ścieżek**. Tryb **Automatyczny** na
 ### Import i eksport
 - Przenośny, samowystarczalny format projektu `.tmmap` v2 (osadza zdeduplikowane tilesety, Ścieżki, animowane sprite'y, stemple oraz `pixel_edits` dla bezproblemowego przenoszenia Windows ↔ Linux, z pełną kompatybilnością wsteczną wobec starszych plików `.tmmap` v1 JSON oraz wbudowanym oknem odzyskiwania brakujących zasobów).
 - Eksport mapy do obrazu PNG w wysokiej rozdzielczości.
+- Eksport animowanej mapy do **GIF / APNG** na podstawie animacji kafelków i obiektów (`Plik → Eksport animowanego GIF...` / `Eksport animowanego APNG...`) z liczbą klatek, prędkością odtwarzania, skalą (nearest-neighbor), przezroczystym tłem i przycięciem do zawartości; czytelny błąd, gdy aktywna mapa nie ma widocznych animowanych kafelków.
 - Import i eksport formatu **TMX / TSX** (Tiled).
 - Eksport gotowego pakietu zasobów (bundle).
 

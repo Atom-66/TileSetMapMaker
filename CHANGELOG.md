@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.19.0] - 2027-01-02
+
+### Added — Working animated GIF/APNG map export with UI access
+
+- **Pillow animation backend (`core/project_io.py`):** `ProjectIO.export_animated_map()` no longer relies on `QImageWriter` (which failed with `Unsupported image format` and could not write multi-frame animations). Frames are rendered from the active map's `MapItem` animations via `manual_frame` into RGBA images and written with Pillow: multi-frame GIF (`save_all`, palette + reserved transparency index, per-frame durations, `loop=0`, `disposal=1`) and APNG (`format="PNG"`, `save_all`, per-frame durations, `loop=0`). `scale` uses nearest-neighbor (`Image.Resampling.NEAREST`), `transparent_bg` preserves alpha, `crop_to_content` and `frame_count` work as before, and the new `speed` option scales frame durations. `export_gif()` / `export_apng()` keep their signatures.
+- **Safe errors and atomic writes:** `export_animated_map()` reports a localized EN/PL error (`error.animated.no_animation`, `error.animated.unsupported_format`, `error.animated.write_failed`) when the active map has no visible animated tiles or writing fails; files are written to a temporary file in the destination directory and moved with `os.replace`, so a failed export never leaves a partial file or overwrites an existing one.
+- **UI integration (`ui/dialogs/animated_export_dialog.py`, `ui/main_window.py`):** new File menu actions **Export Animated GIF...** and **Export Animated APNG...** (also registered in the `import_export` toolbar category) open `AnimatedExportDialog` with file path, scale (1×/2×/4×/8×), frame count (Auto or fixed), playback speed (0.25×–4×), export area (full map / crop to content) and transparent background, plus a summary of animated tiles/frames/map size. The dialog calls `ProjectIO.export_gif()` / `export_apng()` and shows the concrete error on failure. All new interface texts have EN/PL translations and are refreshed on language change.
+- **Docs:** README.md and README.pl.md describe the actual animated GIF/APNG export workflow.
+- **Regression tests (`tests/test_animated_export.py`):** multi-frame GIF and APNG export (PIL and Qt read the files, `n_frames == 3`, expected dimensions, pixel colors per frame, transparent corners, per-frame durations), no-animation error leaves no partial file and does not overwrite an existing file, EN/PL error messages, nearest-neighbor scaling with opaque background, frame count/speed/crop options, dialog export flow for GIF and APNG and localized dialog titles, plus MainWindow actions/menu/toolbar entries and language switching.
+
 ## [9.18.1] - 2027-01-02
 
 ### Fixed — TMX import preserves non-square tiles (tilewidth != tileheight)
