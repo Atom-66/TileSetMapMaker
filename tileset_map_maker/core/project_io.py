@@ -184,10 +184,15 @@ class ProjectIO:
         file_path: str,
         autotile_engine: Optional[Any] = None,
         stamp_manager: Optional[Any] = None,
+        bind_live_state: bool = True,
     ) -> bool:
         """
         Saves project, asset library metadata, autotile rules, optional project stamps,
         and deduplicated binary image resources into a portable self-contained .tmmap v2 ZIP container.
+
+        When ``bind_live_state`` is False the container is written as a detached snapshot:
+        the live AssetManager embedded provider, project.file_path/is_modified and
+        embedded_resource metadata are left untouched (used by autosave/backup copies).
         """
         try:
             asset_data = copy.deepcopy(asset_manager.to_dict())
@@ -252,16 +257,17 @@ class ProjectIO:
 
             ProjectIO._atomic_write_zip(file_path, data, embedded_blobs)
 
-            # Bind live asset_manager to the newly written container so subsequent saves
-            # keep all embedded resources even if original external files are later removed.
-            asset_manager.set_embedded_provider(EmbeddedResourceProvider(file_path))
-            for aid, member_name in live_embedded_map.items():
-                live_asset = asset_manager.get_asset(aid)
-                if live_asset is not None:
-                    live_asset.embedded_resource = member_name
+            if bind_live_state:
+                # Bind live asset_manager to the newly written container so subsequent saves
+                # keep all embedded resources even if original external files are later removed.
+                asset_manager.set_embedded_provider(EmbeddedResourceProvider(file_path))
+                for aid, member_name in live_embedded_map.items():
+                    live_asset = asset_manager.get_asset(aid)
+                    if live_asset is not None:
+                        live_asset.embedded_resource = member_name
 
-            project.file_path = file_path
-            project.is_modified = False
+                project.file_path = file_path
+                project.is_modified = False
             ProjectIO._last_error = None
             return True
         except Exception as e:

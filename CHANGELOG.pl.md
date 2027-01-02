@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.17.2] - 2027-01-02
+
+### Naprawiono — Autozapis nie zmienia już otwartego projektu ani nie psuje osadzonych zasobów
+- **Zapis snapshotu bez wiązania stanu (`core/project_io.py`):** `ProjectIO.save_project()` ma nowy parametr `bind_live_state: bool = True`. Przy `bind_live_state=False` kontener przenośny jest zapisywany atomowo jako snapshot bez zmiany aktywnego providera zasobów `AssetManager`, `project.file_path`, `project.is_modified` ani metadanych `embedded_resource` poszczególnych zasobów.
+- **Izolacja autozapisu (`core/autosave_manager.py`):** `AutosaveManager.perform_autosave()` zapisuje przez `bind_live_state=False`, zamiast przełączać aktywny provider zasobów na plik `<projekt>.autosave`. Po późniejszym normalnym zapisie `cleanup_autosave()` usuwa plik snapshotu, a osadzone tilesety pozostają czytelne z właściwego kontenera projektu (`read_asset_bytes()`/`get_pixmap()` nadal działają). Throttling, atomowość zapisu i sygnał `autosaved(path)` są zachowane.
+- **Unikalne ścieżki autozapisu per projekt (`core/autosave_manager.py`):** Zapisane projekty nadal używają `<plik>.tmmap.autosave`; niezapisane projekty używają teraz `<katalog_konfiguracji>/autosaves/<project.id>.tmmap.autosave` zamiast jednego wspólnego pliku `tileset_map_maker_backup.tmmap.autosave` w katalogu tymczasowym systemu, więc wiele niezapisanych projektów/okien nie nadpisuje się nawzajem. `cleanup_autosave()` usuwa również pozostały snapshot niezapisanego projektu po pierwszym normalnym zapisie (Save As).
+- **Testy regresyjne (`tests/test_autosave_isolation.py`):** Obejmują czytelność osadzonych zasobów po autozapisie i cleanupie, niezmieniony provider/`file_path`/`is_modified`/bajty pliku projektu, różne ścieżki autozapisu dwóch niezapisanych projektów, zawartość snapshotu oraz czyszczenie snapshotu sprzed pierwszego zapisu.
+
 ## [9.17.1] - 2027-01-02
 
 ### Naprawiono — Usuwanie grup warstw i Undo/Redo nie gubi już potomnych warstw

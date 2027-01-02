@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.2] - 2027-01-02
+
+### Fixed — Autosave no longer mutates the open project or corrupts embedded resources
+- **Detached snapshot save (`core/project_io.py`):** `ProjectIO.save_project()` gains `bind_live_state: bool = True`. With `bind_live_state=False` the portable container is written atomically as a snapshot without touching the live `AssetManager` embedded provider, `project.file_path`, `project.is_modified` or per-asset `embedded_resource` metadata.
+- **Autosave isolation (`core/autosave_manager.py`):** `AutosaveManager.perform_autosave()` saves through `bind_live_state=False` instead of rebinding the live asset provider to `<project>.autosave`. After a later normal save, `cleanup_autosave()` removes the snapshot file while embedded tilesets stay readable from the real project container (`read_asset_bytes()`/`get_pixmap()` keep working). Throttling, atomic writes and the `autosaved(path)` signal are preserved.
+- **Unique per-project autosave paths (`core/autosave_manager.py`):** Saved projects still use `<file>.tmmap.autosave`; unsaved projects now use `<config_dir>/autosaves/<project.id>.tmmap.autosave` instead of one shared `tileset_map_maker_backup.tmmap.autosave` in the system temp directory, so multiple unsaved projects/windows never overwrite each other. `cleanup_autosave()` also removes a leftover unsaved-project snapshot after the first normal Save As.
+- **Regression tests (`tests/test_autosave_isolation.py`):** Covers embedded-resource readability after autosave and cleanup, unchanged provider/`file_path`/`is_modified`/project file bytes, distinct unsaved-project autosave paths, snapshot contents, and cleanup of pre-save snapshots.
+
 ## [9.17.1] - 2027-01-02
 
 ### Fixed — Group layer deletion and Undo/Redo no longer lose descendant layers

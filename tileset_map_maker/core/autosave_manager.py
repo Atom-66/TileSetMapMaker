@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
 import os
-import tempfile
 import time
 from typing import Optional
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from ..models.project import Project
 from .asset_manager import AssetManager
+from .config_manager import get_config_dir
 from .project_io import ProjectIO
 
 
@@ -51,11 +51,22 @@ class AutosaveManager(QObject):
             self.interval_ms = minutes * 60 * 1000
             self.timer.start(self.interval_ms)
 
+    def get_autosaves_dir(self) -> str:
+        """Directory holding autosave snapshots for projects without a file on disk."""
+        return os.path.join(get_config_dir(), "autosaves")
+
+    def _unsaved_autosave_path(self) -> str:
+        return os.path.join(
+            self.get_autosaves_dir(), f"{self.project.id}.tmmap.autosave"
+        )
+
     def get_autosave_path(self, target_path: Optional[str] = None) -> str:
         path = target_path or self.project.file_path
         if path:
             return f"{path}.autosave"
-        return os.path.join(tempfile.gettempdir(), "tileset_map_maker_backup.tmmap.autosave")
+        # Unsaved projects get a unique per-project snapshot path (project.id),
+        # never a shared file in the system temp directory.
+        return self._unsaved_autosave_path()
 
     def perform_autosave(self) -> Optional[str]:
         if not self.enabled or not self.project.is_modified:
@@ -67,14 +78,14 @@ class AutosaveManager(QObject):
             return None
 
         save_path = self.get_autosave_path()
-        # Preserve existing modified flag so user still knows project has unsaved edits
-        was_modified = self.project.is_modified
-        orig_file_path = self.project.file_path
-
-        success = ProjectIO.save_project(self.project, self.asset_manager, save_path)
-        # Restore project flags
-        self.project.file_path = orig_file_path
-        self.project.is_modified = was_modified
+        # Detached snapshot: autosave must not rebind the live AssetManager embedded
+        # provider, project.file_path or is_modified.
+        success = ProjectIO.save_project(
+            self.project,
+            self.asset_manager,
+            save_path,
+            bind_live_state=False,
+        )
 
         if success:
             self._last_autosave_at = now
@@ -97,9 +108,14 @@ class AutosaveManager(QObject):
 
     def cleanup_autosave(self, target_path: Optional[str] = None) -> None:
         """Removes the autosave file upon normal save or discard."""
-        auto_path = self.get_autosave_path(target_path)
-        if os.path.exists(auto_path):
-            try:
-                os.remove(auto_path)
-            except OSError:
-                pass
+        candidates = [self.get_autosave_path(target_path)]
+        # Also drop a leftover snapshot from before an unsaved project was first saved.
+        unsaved_path = self._unsaved_autosave_path()
+        if unsaved_path not in candidates:
+            candidates.append(unsaved_path)
+        for auto_path in candidates:
+            if os.path.exists(auto_path):
+                try:
+                    os.remove(auto_path)
+                except OSError:
+                    pass
