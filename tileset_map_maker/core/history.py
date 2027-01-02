@@ -179,23 +179,47 @@ class ObjectRemoveCommand(Command):
 class LayerAddCommand(Command):
     """Command to add a layer."""
 
-    def __init__(self, project: Project, layer: Layer, index: Optional[int] = None):
+    def __init__(
+        self,
+        project: Project,
+        layer: Layer,
+        index: Optional[int] = None,
+        *,
+        on_change: Optional[Any] = None,
+    ):
         super().__init__(f"Dodaj warstwę '{layer.name}'")
         self.project = project
         self.layer = layer
         self.index = index if index is not None else len(project.layers)
+        self._on_change = on_change
 
     def execute(self) -> None:
         if self.index <= len(self.project.layers):
             self.project.layers.insert(self.index, self.layer)
         else:
             self.project.layers.append(self.layer)
-        self.project.active_layer_id = self.layer.id
+        if not self.layer.is_group:
+            self.project.active_layer_id = self.layer.id
+        active_map = self.project.get_active_map()
+        if active_map is not None:
+            active_map.is_modified = True
         self.project.is_modified = True
+        self._notify()
 
     def undo(self) -> None:
         self.project.remove_layer(self.layer.id)
+        active_map = self.project.get_active_map()
+        if active_map is not None:
+            active_map.is_modified = True
         self.project.is_modified = True
+        self._notify()
+
+    def _notify(self) -> None:
+        if callable(self._on_change):
+            try:
+                self._on_change()
+            except Exception:
+                pass
 
 
 class LayerRemoveCommand(Command):
@@ -376,17 +400,42 @@ class LayerSubtreeAddCommand(Command):
 class LayerMoveCommand(Command):
     """Command to move layer position."""
 
-    def __init__(self, project: Project, from_index: int, to_index: int):
+    def __init__(
+        self,
+        project: Project,
+        from_index: int,
+        to_index: int,
+        *,
+        on_change: Optional[Any] = None,
+    ):
         super().__init__("Zmień kolejność warstw")
         self.project = project
         self.from_index = from_index
         self.to_index = to_index
+        self._on_change = on_change
+
+    def _mark_dirty(self) -> None:
+        active_map = self.project.get_active_map()
+        if active_map is not None:
+            active_map.is_modified = True
+        self.project.is_modified = True
 
     def execute(self) -> None:
-        self.project.move_layer(self.from_index, self.to_index)
+        if self.project.move_layer(self.from_index, self.to_index):
+            self._mark_dirty()
+            self._notify()
 
     def undo(self) -> None:
-        self.project.move_layer(self.to_index, self.from_index)
+        if self.project.move_layer(self.to_index, self.from_index):
+            self._mark_dirty()
+            self._notify()
+
+    def _notify(self) -> None:
+        if callable(self._on_change):
+            try:
+                self._on_change()
+            except Exception:
+                pass
 
 
 class LayerClearCommand(Command):

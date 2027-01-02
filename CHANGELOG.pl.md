@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.17.8] - 2027-01-02
+
+### Naprawiono — Edycje warstw oznaczają projekt jako zmodyfikowany i odświeżają tytuł okna
+
+- **Śledzenie zmian w panelu warstw (`ui/layer_panel.py`, `models/project.py`):** przełączanie widoczności, blokady i auto-tilingu, zmiana nazwy warstwy, opacity lub trybu mieszania, przenoszenie warstwy w górę/w dół, zmiana grupy warstwy oraz zmiana kolejności przez drag&drop oznaczają teraz aktywną mapę i projekt jako zmodyfikowane przez wspólny helper `_mark_dirty()`, dzięki czemu tytuł okna pokazuje `*`, karta mapy pokazuje wskaźnik niezapisanych zmian, a zamknięcie okna pyta o zapis. Mutatory warstw w `Project` (`add_layer`, `add_group`, `remove_layer`, `duplicate_layer`, `duplicate_group`, `move_layer`) również oznaczają projekt jako zmodyfikowany.
+- **Komendy historii (`core/history.py`, `ui/layer_panel.py`):** `LayerMoveCommand.execute()/undo()` oznaczają mapę/projekt jako zmodyfikowane (gdy przeniesienie się powiedzie) i przyjmują callback `on_change`, więc drzewo warstw odświeża się po Cofnij/Ponów; `LayerAddCommand` oznacza mapę/projekt jako zmodyfikowane, przy dodawaniu grupy nie wskazuje na nią aktywnej warstwy i obsługuje `on_change`. Dodawanie grupy w panelu warstw przechodzi teraz przez `LayerAddCommand`, więc jest odwracalne i odświeża panel.
+- **Testy regresyjne (`tests/test_layer_property_dirty_state.py`):** obejmują widoczność, blokadę, auto-tiling, zmianę nazwy, opacity, blend, przenoszenie w górę/w dół wraz z Cofnij/Ponów, dodawanie grupy z Cofnij/Ponów, zapis→wczytanie `.tmmap`, gwiazdkę `*` w tytule po każdej edycji oraz dialog niezapisanych zmian przy zamykaniu okna.
+
 ## [9.17.7] - 2027-01-02
 
 ### Naprawiono — Odwracalne zamykanie mapy i wskaźnik niezapisanych zmian per mapa

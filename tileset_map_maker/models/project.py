@@ -361,22 +361,38 @@ class Project:
         return self.get_active_map().set_active_layer(layer_id)
 
     def add_layer(self, *args, **kwargs) -> Layer:
-        return self.get_active_map().add_layer(*args, **kwargs)
+        layer = self.get_active_map().add_layer(*args, **kwargs)
+        self.is_modified = True
+        return layer
 
     def add_group(self, *args, **kwargs) -> Layer:
-        return self.get_active_map().add_group(*args, **kwargs)
+        group = self.get_active_map().add_group(*args, **kwargs)
+        self.is_modified = True
+        return group
 
     def remove_layer(self, layer_id: str) -> bool:
-        return self.get_active_map().remove_layer(layer_id)
+        removed = self.get_active_map().remove_layer(layer_id)
+        if removed:
+            self.is_modified = True
+        return removed
 
     def duplicate_layer(self, layer_id: str) -> Optional[Layer]:
-        return self.get_active_map().duplicate_layer(layer_id)
+        clone = self.get_active_map().duplicate_layer(layer_id)
+        if clone is not None:
+            self.is_modified = True
+        return clone
 
     def duplicate_group(self, group_id: str, suffix: str = " (Copy)") -> Optional[List[Layer]]:
-        return self.get_active_map().duplicate_group(group_id, suffix=suffix)
+        clones = self.get_active_map().duplicate_group(group_id, suffix=suffix)
+        if clones:
+            self.is_modified = True
+        return clones
 
     def move_layer(self, from_index: int, to_index: int) -> bool:
-        return self.get_active_map().move_layer(from_index, to_index)
+        moved = self.get_active_map().move_layer(from_index, to_index)
+        if moved:
+            self.is_modified = True
+        return moved
 
     def get_layer(self, layer_id: Optional[str]) -> Optional[Layer]:
         return self.get_active_map().get_layer(layer_id)

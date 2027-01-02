@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.8] - 2027-01-02
+
+### Fixed — Layer edits mark the project as modified and refresh the window title
+
+- **Layer panel dirty tracking (`ui/layer_panel.py`, `models/project.py`):** toggling visibility, lock or auto-tiling, renaming a layer, changing opacity or blend mode, moving a layer up/down, changing a layer's group and drag-reordering the tree now mark both the active map and the project as modified through a shared `_mark_dirty()` helper, so the window title shows `*`, the map tab shows its dirty indicator and closing the window asks to save unsaved changes. `Project` layer mutators (`add_layer`, `add_group`, `remove_layer`, `duplicate_layer`, `duplicate_group`, `move_layer`) also mark the project modified.
+- **History commands (`core/history.py`, `ui/layer_panel.py`):** `LayerMoveCommand.execute()/undo()` mark map/project dirty (when the move succeeds) and accept an `on_change` callback so the layer tree refreshes after Undo/Redo; `LayerAddCommand` marks map/project dirty, keeps the active layer unchanged when adding a group instead of pointing it at a group, and supports `on_change`. Adding a group in the layer panel now goes through `LayerAddCommand` so it is undoable/redoable and refreshes the panel.
+- **Regression tests (`tests/test_layer_property_dirty_state.py`):** cover visibility, lock, auto-tile toggle, rename, opacity, blend, move up/down with Undo/Redo dirty state, add group with Undo/Redo, `.tmmap` save→reload persistence, `*` in the window title after every edit and the unsaved-changes close prompt.
+
 ## [9.17.7] - 2027-01-02
 
 ### Fixed — Undoable map closing and per-map unsaved-changes indicator

@@ -373,6 +373,13 @@ class LayerPanel(QWidget):
         self.tree_widget.expandAll()
         self.tree_widget.blockSignals(False)
 
+    def _mark_dirty(self) -> None:
+        """Marks the active map and project as modified after a layer-panel edit."""
+        active_map = self.project.get_active_map()
+        if active_map is not None:
+            active_map.is_modified = True
+        self.project.is_modified = True
+
     def _on_item_clicked(self, item: QTreeWidgetItem, column: int) -> None:
         layer_id = item.data(0, Qt.ItemDataRole.UserRole)
         layer = self.project.get_layer(layer_id)
@@ -382,18 +389,21 @@ class LayerPanel(QWidget):
         if column == 1:
             # Toggle visibility
             layer.visible = not layer.visible
+            self._mark_dirty()
             self.refresh_layers()
             self.layer_changed.emit()
             return
         elif column == 2:
             # Toggle lock
             layer.locked = not layer.locked
+            self._mark_dirty()
             self.refresh_layers()
             self.layer_changed.emit()
             return
         elif column == 3 and not layer.is_group:
             # Toggle auto-tiling
             layer.auto_tiling_enabled = not layer.auto_tiling_enabled
+            self._mark_dirty()
             self.refresh_layers()
             self.layer_changed.emit()
             return
@@ -420,6 +430,7 @@ class LayerPanel(QWidget):
         )
         if ok and new_name.strip():
             layer.name = new_name.strip()
+            self._mark_dirty()
             self.refresh_layers()
             self.layer_changed.emit()
 
@@ -428,7 +439,12 @@ class LayerPanel(QWidget):
         layer_id = item.data(0, Qt.ItemDataRole.UserRole) if item else self.project.active_layer_id
         layer = self.project.get_layer(layer_id)
         if layer:
-            layer.opacity = val / 100.0
+            new_opacity = val / 100.0
+            if abs(layer.opacity - new_opacity) < 1e-9:
+                self.lbl_op_val.setText(f"{val}%")
+                return
+            layer.opacity = new_opacity
+            self._mark_dirty()
             self.lbl_op_val.setText(f"{val}%")
             self.layer_changed.emit()
 
@@ -438,8 +454,9 @@ class LayerPanel(QWidget):
         layer = self.project.get_layer(layer_id)
         if layer:
             mode = self.combo_blend.currentData()
-            if mode:
+            if mode and layer.blend_mode != mode:
                 layer.blend_mode = mode
+                self._mark_dirty()
                 self.layer_changed.emit()
 
     def _add_layer(self) -> None:
@@ -461,12 +478,12 @@ class LayerPanel(QWidget):
         )
         if ok and name.strip():
             new_layer = Layer(name=name.strip(), group_id=parent_group_id)
-            cmd = LayerAddCommand(self.project, new_layer)
+            cmd = LayerAddCommand(
+                self.project, new_layer, on_change=self._after_history_change
+            )
             cmd.execute()
             self.history_manager.push(cmd)
             self.project.set_active_layer(new_layer.id)
-            self.refresh_layers()
-            self.layer_changed.emit()
 
     def _add_group(self) -> None:
         name, ok = QInputDialog.getText(
@@ -476,9 +493,12 @@ class LayerPanel(QWidget):
             text=tr("layer.default_group_name"),
         )
         if ok and name.strip():
-            grp = self.project.add_group(name=name.strip())
-            self.refresh_layers()
-            self.layer_changed.emit()
+            new_group = Layer(name=name.strip(), is_group=True)
+            cmd = LayerAddCommand(
+                self.project, new_group, on_change=self._after_history_change
+            )
+            cmd.execute()
+            self.history_manager.push(cmd)
 
     def _duplicate_layer(self) -> None:
         self._duplicate_selected_group_or_layer()
@@ -737,11 +757,11 @@ class LayerPanel(QWidget):
             return
         idx = self.project.get_layer_index(lid)
         if idx is not None and idx < len(self.project.layers) - 1:
-            cmd = LayerMoveCommand(self.project, idx, idx + 1)
+            cmd = LayerMoveCommand(
+                self.project, idx, idx + 1, on_change=self._after_history_change
+            )
             cmd.execute()
             self.history_manager.push(cmd)
-            self.refresh_layers()
-            self.layer_changed.emit()
 
     def _move_down(self) -> None:
         item = self.tree_widget.currentItem()
@@ -750,11 +770,11 @@ class LayerPanel(QWidget):
             return
         idx = self.project.get_layer_index(lid)
         if idx is not None and idx > 0:
-            cmd = LayerMoveCommand(self.project, idx, idx - 1)
+            cmd = LayerMoveCommand(
+                self.project, idx, idx - 1, on_change=self._after_history_change
+            )
             cmd.execute()
             self.history_manager.push(cmd)
-            self.refresh_layers()
-            self.layer_changed.emit()
 
     def _build_context_menu(self, item: QTreeWidgetItem) -> QMenu:
         lid = item.data(0, Qt.ItemDataRole.UserRole)
@@ -834,6 +854,7 @@ class LayerPanel(QWidget):
 
     def _set_parent_group(self, layer: Layer, parent_id: Optional[str]) -> None:
         layer.group_id = parent_id
+        self._mark_dirty()
         self.refresh_layers()
         self.layer_changed.emit()
 
@@ -873,6 +894,6 @@ class LayerPanel(QWidget):
                 new_layers.insert(0, l)
 
         self.project.layers = new_layers
-        self.project.is_modified = True
+        self._mark_dirty()
         self.refresh_layers()
         self.layer_changed.emit()
