@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.3] - 2027-01-02
+
+### Fixed — Crash recovery now actually prompts and restores unsaved autosaves
+- **Startup & open recovery (`ui/main_window.py`):** `MainWindow` now checks `AutosaveManager.check_recovery_available()` at application start (after UI setup, skipped for `--smoke-test`/unittest) and inside `open_project(path)`. When a newer `.autosave` exists, a localized dialog shows the snapshot timestamp and offers **Open Recovered Project** / **Discard** / **Keep File**.
+- **Recovery restores full state:** Choosing recovery loads the snapshot through `ProjectIO.load_project(...)`, keeps embedded resources readable, sets `is_modified=True`, targets the original `.tmmap` path so the next Save overwrites the proper project file, and refreshes maps, layers, tabs, properties, minimap, tilesets and the canvas through a shared `_apply_opened_project()` helper.
+- **Discard / keep / stale handling:** Discard removes the autosave without touching the project file, Keep leaves the snapshot on disk and opens the original project, and no dialog appears when the autosave is missing, older than or equal to the project file. Startup also finds orphan snapshots for unsaved projects in `<config_dir>/autosaves`.
+- **i18n:** New `dialog.autosave_recovery.*` and `notify.autosave_recovered` keys in EN and PL.
+- **Regression tests (`tests/test_crash_recovery.py`):** Covers startup and `open_project` recovery of maps, layers, embedded resources and `is_modified`, overwriting the original project on save plus autosave cleanup, discard/keep paths, no prompt for missing/older/equal snapshots, unsaved-project snapshots, and EN/PL dialog texts.
+
 ## [9.17.2] - 2027-01-02
 
 ### Fixed — Autosave no longer mutates the open project or corrupts embedded resources

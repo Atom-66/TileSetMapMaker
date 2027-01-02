@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.17.3] - 2027-01-02
+
+### Naprawiono — Odtwarzanie po awarii faktycznie proponuje i przywraca niezapisany autozapis
+- **Odczyt przy starcie i otwarciu projektu (`ui/main_window.py`):** `MainWindow` sprawdza teraz `AutosaveManager.check_recovery_available()` przy starcie aplikacji (po budowie UI, z pominięciem `--smoke-test`/unittest) oraz w `open_project(path)`. Gdy istnieje nowszy plik `.autosave`, zlokalizowany dialog pokazuje czas snapshotu i oferuje **Otwórz odzyskany projekt** / **Odrzuć** / **Zachowaj plik**.
+- **Odzyskanie przywraca pełny stan:** Wybór odzyskania wczytuje snapshot przez `ProjectIO.load_project(...)`, utrzymuje czytelność osadzonych zasobów, ustawia `is_modified=True`, celuje w oryginalny plik `.tmmap` (kolejny zapis nadpisuje właściwy plik projektu) i odświeża mapy, warstwy, zakładki, właściwości, minimapę, tilesety oraz kanwę przez wspólny helper `_apply_opened_project()`.
+- **Odrzucenie / zachowanie / nieaktualny autozapis:** Odrzucenie usuwa autozapis bez ruszania pliku projektu, Zachowanie zostawia snapshot na dysku i otwiera oryginalny projekt, a dialog nie pokazuje się, gdy autozapis brakuje lub jest starszy/równy plikowi projektu. Startup odnajduje także osierocone snapshoty niezapisanych projektów w `<config_dir>/autosaves`.
+- **i18n:** Nowe klucze `dialog.autosave_recovery.*` oraz `notify.autosave_recovered` w EN i PL.
+- **Testy regresyjne (`tests/test_crash_recovery.py`):** Obejmują odzyskanie map, warstw, osadzonych zasobów i `is_modified` przy starcie oraz w `open_project`, nadpisanie oryginalnego projektu przy zapisie z czyszczeniem autozapisu, ścieżki odrzucenia/zachowania, brak dialogu dla brakującego/starszego/równego snapshotu, snapshoty niezapisanych projektów oraz teksty dialogu EN/PL.
+
 ## [9.17.2] - 2027-01-02
 
 ### Naprawiono — Autozapis nie zmienia już otwartego projektu ani nie psuje osadzonych zasobów

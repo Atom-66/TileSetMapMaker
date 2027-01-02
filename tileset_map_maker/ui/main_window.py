@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Atom-66
 import os
 import sys
-from typing import Any, Optional, List, Dict
+from datetime import datetime
+from typing import Any, Optional, List, Dict, Tuple
 from PyQt6.QtCore import Qt, QSize, QSettings, QTimer
 from PyQt6.QtWidgets import (
     QMainWindow,
@@ -128,6 +129,7 @@ class MainWindow(QMainWindow):
         self.profile_service = InterfaceProfileService(shortcut_settings)
         self.autosave_manager = AutosaveManager(self.project, self.asset_manager, parent=self)
         self.autosave_manager.autosaved.connect(self._on_autosaved)
+        self._autosave_prompt_skip: set = set()
 
         self.render_engine = RenderEngine(self.asset_manager, autotile_engine=self.autotile_engine)
 
@@ -143,7 +145,11 @@ class MainWindow(QMainWindow):
             "unittest" not in sys.modules
             and "--smoke-test" not in sys.argv
         ):
-            if self.config_manager.get_app_setting("startup_behavior", "new_map") == "restore_last":
+            startup_recovered = self._check_startup_autosave_recovery()
+            if (
+                not startup_recovered
+                and self.config_manager.get_app_setting("startup_behavior", "new_map") == "restore_last"
+            ):
                 last_path = self.config_manager.get_last_project_path()
                 if last_path and os.path.isfile(last_path):
                     QTimer.singleShot(150, lambda p=last_path: self.open_project(p))
@@ -2517,6 +2523,10 @@ class MainWindow(QMainWindow):
             self.import_map_dialog(path)
             return
         else:
+            if path in self._autosave_prompt_skip:
+                self._autosave_prompt_skip.discard(path)
+            elif self._handle_autosave_for_path(path):
+                return
             proj = ProjectIO.load_project(
                 path,
                 self.asset_manager,
@@ -2531,29 +2541,184 @@ class MainWindow(QMainWindow):
                 )
                 return
         if proj:
-            self.render_engine.clear_caches()
-            self.project = proj
-            self.map_histories.clear()
-            self._set_active_history_manager(
-                self.get_map_history(self.project.active_map_id)
-            )
-            self.autosave_manager.set_project(self.project)
-            self.canvas.set_project(self.project)
-            self.stamp_manager.bind_project(self.project)
-            self.layer_panel.set_project(self.project)
-            self.map_tab_bar.set_project(self.project)
-            self.properties_panel.set_project(self.project)
-            if hasattr(self, "minimap_widget") and self.minimap_widget:
-                self.minimap_widget.set_project(self.project)
-            self._refresh_all_asset_views()
+            self._apply_opened_project(proj)
             self.config_manager.set_last_project_path(path)
-            self._update_title()
-            self._update_status_bar()
             self.notification_banner.show_message(
                 tr("notify.project_opened", name=proj.name), "success"
             )
             if self.asset_manager.get_missing_assets():
                 self.open_missing_resources_dialog()
+
+    def _apply_opened_project(self, proj: Project) -> None:
+        """Applies a freshly loaded project to the window and refreshes every panel."""
+        self.render_engine.clear_caches()
+        self.project = proj
+        self.map_histories.clear()
+        self._set_active_history_manager(
+            self.get_map_history(self.project.active_map_id)
+        )
+        self.autosave_manager.set_project(self.project)
+        self.canvas.set_project(self.project)
+        self.stamp_manager.bind_project(self.project)
+        self.layer_panel.set_project(self.project)
+        self.map_tab_bar.set_project(self.project)
+        self.properties_panel.set_project(self.project)
+        if hasattr(self, "objects_panel") and self.objects_panel:
+            self.objects_panel.set_project(self.project)
+        if hasattr(self, "minimap_widget") and self.minimap_widget:
+            self.minimap_widget.set_project(self.project)
+        self._refresh_all_asset_views()
+        self._update_title()
+        self._update_status_bar()
+
+    # ------------------------------------------------------------------
+    # Crash recovery (autosave snapshots)
+    # ------------------------------------------------------------------
+    def _find_startup_autosave(
+        self, last_path: Optional[str]
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Returns (target_project_path, autosave_path) offered at startup."""
+        if last_path:
+            auto_path = self.autosave_manager.check_recovery_available(last_path)
+            if auto_path:
+                return last_path, auto_path
+        autosaves_dir = self.autosave_manager.get_autosaves_dir()
+        newest: Optional[str] = None
+        newest_mtime = -1.0
+        if os.path.isdir(autosaves_dir):
+            for name in os.listdir(autosaves_dir):
+                if not name.endswith(".tmmap.autosave"):
+                    continue
+                candidate = os.path.join(autosaves_dir, name)
+                try:
+                    mtime = os.path.getmtime(candidate)
+                except OSError:
+                    continue
+                if mtime > newest_mtime:
+                    newest, newest_mtime = candidate, mtime
+        if newest:
+            # Unsaved project snapshot: there is no original file to overwrite.
+            return None, newest
+        return None, None
+
+    def _check_startup_autosave_recovery(self) -> bool:
+        """Offers crash recovery at application start; True if a project was recovered."""
+        last_path = self.config_manager.get_last_project_path()
+        target_path, auto_path = self._find_startup_autosave(
+            last_path if last_path and os.path.isfile(last_path) else None
+        )
+        if not auto_path:
+            return False
+        choice = self._handle_autosave_recovery(target_path, auto_path)
+        if choice == "recover":
+            return True
+        if choice == "keep" and target_path:
+            # Startup restore reopens the same file; do not prompt a second time.
+            self._autosave_prompt_skip.add(target_path)
+        return False
+
+    def _handle_autosave_for_path(self, path: str) -> bool:
+        """Checks autosave for an explicit project path; True if it was recovered."""
+        auto_path = self.autosave_manager.check_recovery_available(path)
+        if not auto_path:
+            return False
+        return self._handle_autosave_recovery(path, auto_path) == "recover"
+
+    def _handle_autosave_recovery(
+        self, target_path: Optional[str], autosave_path: str
+    ) -> str:
+        """Prompts about a newer autosave and returns 'recover', 'discard' or 'keep'."""
+        choice = self._ask_autosave_recovery(autosave_path, target_path)
+        if choice == "recover":
+            if self._recover_from_autosave(autosave_path, target_path):
+                return "recover"
+            return "keep"
+        if choice == "discard":
+            self._discard_autosave(autosave_path, target_path)
+            return "discard"
+        return "keep"
+
+    def _ask_autosave_recovery(
+        self, autosave_path: str, target_path: Optional[str]
+    ) -> str:
+        """Shows the localized crash-recovery prompt. Returns 'recover' | 'discard' | 'keep'."""
+        try:
+            stamp = datetime.fromtimestamp(
+                os.path.getmtime(autosave_path)
+            ).strftime("%Y-%m-%d %H:%M")
+        except (OSError, ValueError, OverflowError):
+            stamp = ""
+        msg = QMessageBox(self)
+        msg.setIcon(QMessageBox.Icon.Question)
+        msg.setWindowTitle(tr("dialog.autosave_recovery.title"))
+        msg.setText(tr("dialog.autosave_recovery.body", time=stamp))
+        if target_path:
+            msg.setInformativeText(
+                tr("dialog.autosave_recovery.target", path=target_path)
+            )
+        btn_recover = msg.addButton(
+            tr("dialog.autosave_recovery.btn_recover"),
+            QMessageBox.ButtonRole.AcceptRole,
+        )
+        btn_discard = msg.addButton(
+            tr("dialog.autosave_recovery.btn_discard"),
+            QMessageBox.ButtonRole.DestructiveRole,
+        )
+        btn_keep = msg.addButton(
+            tr("dialog.autosave_recovery.btn_keep"),
+            QMessageBox.ButtonRole.RejectRole,
+        )
+        msg.setDefaultButton(btn_recover)
+        msg.setEscapeButton(btn_keep)
+        msg.exec()
+        clicked = msg.clickedButton()
+        if clicked == btn_recover:
+            return "recover"
+        if clicked == btn_discard:
+            return "discard"
+        return "keep"
+
+    def _recover_from_autosave(
+        self, autosave_path: str, target_path: Optional[str]
+    ) -> bool:
+        """Loads an autosave snapshot into the app, targeting the original project file."""
+        proj = ProjectIO.load_project(
+            autosave_path,
+            self.asset_manager,
+            autotile_engine=self.autotile_engine,
+            stamp_manager=self.stamp_manager,
+        )
+        if proj is None:
+            QMessageBox.critical(
+                self,
+                tr("dialog.project.error_title"),
+                ProjectIO.get_last_error()
+                or tr("dialog.autosave_recovery.error_body"),
+            )
+            return False
+        # Keep the autosave embedded-resource provider until the next real save, but
+        # remember the original project path so Save overwrites the proper .tmmap.
+        proj.file_path = target_path
+        proj.is_modified = True
+        self._apply_opened_project(proj)
+        if target_path:
+            self.config_manager.set_last_project_path(target_path)
+        self._autosave_prompt_skip.discard(target_path)
+        self.notification_banner.show_message(
+            tr("notify.autosave_recovered"), "success"
+        )
+        return True
+
+    def _discard_autosave(
+        self, autosave_path: str, target_path: Optional[str]
+    ) -> None:
+        """Removes the offered autosave snapshot without touching the project file."""
+        self.autosave_manager.cleanup_autosave(target_path)
+        if autosave_path and os.path.exists(autosave_path):
+            try:
+                os.remove(autosave_path)
+            except OSError:
+                pass
 
     def _refresh_all_asset_views(self) -> None:
         """Refreshes all UI panels, caches, minimap, and canvas after project open or asset relink."""
