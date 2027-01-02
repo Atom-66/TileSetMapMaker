@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.17.7] - 2027-01-02
+
+### Naprawiono — Odwracalne zamykanie mapy i wskaźnik niezapisanych zmian per mapa
+
+- **Śledzenie „brudności” per mapa (`ui/main_window.py`, `ui/map_tab_bar.py`, `models/map_model.py`):** `MainWindow` śledzi teraz niezapisaną pracę każdej mapy (zmodyfikowany `MapModel` lub historia cofania tej mapy poza punktem ostatniego zapisu) i przekazuje ją do `MapTabBar.set_dirty_maps()`/`set_map_dirty()`. Nieaktywne (i aktywne) brudne mapy pokazują kropkę `●` w etykiecie karty oraz podpowiedź „niezapisane zmiany”, aktualizowaną na żywo przy edycjach, cofaniu/ponowieniu, przełączaniu map, zmianie nazwy i zapisie; czyste mapy nie mają kropki. Świeże mapy (utworzone domyślnie lub przez `MapModel.from_dict()`) zaczynają jako czyste, bo domyślna warstwa nie jest edycją użytkownika.
+- **Odwracalne usuwanie mapy (`core/history.py`, `ui/main_window.py`, `ui/map_tab_bar.py`):** zamknięcie mapy przechodzi teraz przez nową komendę `RemoveMapCommand`, która zapisuje całą `MapModel` (warstwy, kafelki, obiekty, właściwości, identyfikatory), jej pozycję w `project.maps` oraz identyfikator aktywnej mapy. Cofnij przywraca dokładnie tę mapę (kartę, warstwy i kafelki), a Ponów usuwa ją ponownie. Komenda trafia do historii pozostającej aktywnej mapy, więc Ctrl+Z/Ctrl+Y działają naprzemiennie; stara historia mapy jest usuwana przy zamknięciu, a po cofnięciu tworzona jest nowa, izolowana historia, bez wycieków historii per mapa. Limit „min. 1 mapa” jest wymuszany w UI, w komendzie i w `Project.remove_map()`.
+- **Potwierdzenie zamknięcia brudnej mapy (`ui/map_tab_bar.py`, `core/localization.py`):** zamknięcie mapy z niezapisanymi zmianami pokazuje osobne ostrzeżenie, że warstwy i kafelki zostaną usunięte z projektu i można je odzyskać tylko przez Cofnij (Ctrl+Z), z domyślnym przyciskiem Nie; czyste mapy zachowują zwykłe potwierdzenie. Po zamknięciu pasek stanu przypomina o Ctrl+Z. Nowe klucze EN/PL: `map.delete_dirty_confirm`, `map.close_dirty_title`, `map.delete_command`, `map.closed_undo_hint`, `map.tab_unsaved`.
+- **Testy regresyjne (`tests/test_map_close_dirty_undo.py`):** dynamiczne kropki dirty (edycja, przełączenie, zapis, cofnięcie do punktu zapisu, podpowiedź), dialogi brudny/czysty/polski, undo przywracające warstwy i kafelki na pierwotnej pozycji, redo ponownie usuwające mapę, blokada zamknięcia ostatniej mapy, awaryjna ścieżka samodzielnego `MapTabBar` oraz brak wycieków historii map.
+
 ## [9.17.6] - 2027-01-02
 
 ### Naprawiono — Uszkodzone obrazy są odrzucane przy imporcie, a zasoby ładują się bez `embedded_resource`

@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.7] - 2027-01-02
+
+### Fixed — Undoable map closing and per-map unsaved-changes indicator
+
+- **Per-map dirty tracking (`ui/main_window.py`, `ui/map_tab_bar.py`, `models/map_model.py`):** `MainWindow` now tracks unsaved work for every map (modified `MapModel` or per-map undo history ahead of its last-save marker) and feeds it to `MapTabBar.set_dirty_maps()`/`set_map_dirty()`. Inactive (and active) dirty maps show a `●` dot in the tab label plus an “unsaved changes” tooltip, updated live on edits, undo/redo, map switches, renames and saves; clean maps have no dot. Fresh maps created implicitly or via `MapModel.from_dict()` start clean because the implicit default layer is not a user edit.
+- **Undoable map removal (`core/history.py`, `ui/main_window.py`, `ui/map_tab_bar.py`):** closing a map now runs through the new `RemoveMapCommand`, which snapshots the whole `MapModel` (layers, tiles, objects, properties, ids), its position in `project.maps` and the active map id; Undo restores the exact map (tab, layers and tiles) while Redo removes it again. The command lives in the remaining active map's history so Ctrl+Z/Ctrl+Y keep toggling; the map's old history is dropped on close and a fresh isolated history is created after undo, so no per-map history leaks. The minimum-one-map rule is enforced in the UI, the command and `Project.remove_map()`.
+- **Dirty close confirmation (`ui/map_tab_bar.py`, `core/localization.py`):** closing a map with unsaved changes asks with a dedicated warning explaining that the map's layers and tiles are removed from the project and can only be restored via Undo (Ctrl+Z), defaulting to No; clean maps keep the regular confirmation. A status-bar hint after closing reminds the user about Ctrl+Z. New EN/PL keys: `map.delete_dirty_confirm`, `map.close_dirty_title`, `map.delete_command`, `map.closed_undo_hint`, `map.tab_unsaved`.
+- **Regression tests (`tests/test_map_close_dirty_undo.py`):** cover dynamic dirty dots (edit, switch, save, undo back to save point, tooltip), dirty/clean/Polish prompts, undo restoring layers/tiles at the original position, redo removing the map again, blocked close of the last map, standalone `MapTabBar` fallback and no leaked map histories.
+
 ## [9.17.6] - 2027-01-02
 
 ### Fixed — Corrupt images are rejected on import and resources load without `embedded_resource`

@@ -31,7 +31,7 @@ from ..models.layer import ItemType, MapItem
 from ..core.asset_manager import AssetManager, INVALID_IMAGE_ERROR_PREFIX
 from ..core.config_manager import ConfigManager
 from ..core.render_engine import RenderEngine
-from ..core.history import HistoryManager
+from ..core.history import HistoryManager, RemoveMapCommand
 from ..core.project_io import ProjectIO
 from ..core.autosave_manager import AutosaveManager
 from ..core.autotile_engine import AutoTileEngine
@@ -120,6 +120,11 @@ class MainWindow(QMainWindow):
         self.project = self._build_default_project()
         self.map_histories: Dict[str, HistoryManager] = {}
         self.history_manager = self.get_map_history(self.project.active_map_id)
+        # Per-map dirty tracking: history depth/top command at the last save or load
+        # per map id. A map is dirty when its MapModel was modified or its history
+        # moved away from that saved marker (see _is_map_dirty).
+        self._map_save_markers: Dict[str, Tuple[int, Optional[object]]] = {}
+        self._last_closed_map_name: Optional[str] = None
         self.set_manager = SetManager()
         self.stamp_manager = StampManager()
         self.autotile_engine = AutoTileEngine(asset_manager=self.asset_manager)
@@ -1454,8 +1459,9 @@ class MainWindow(QMainWindow):
         self.map_tab_bar.map_selected.connect(self._on_map_switched)
         self.map_tab_bar.new_map_requested.connect(self._on_new_map_requested)
         self.map_tab_bar.map_closed.connect(self._on_map_closed)
-        self.map_tab_bar.map_renamed.connect(lambda mid, name: self._on_map_renamed())
+        self.map_tab_bar.map_renamed.connect(lambda mid, name: self._on_map_renamed(mid))
         self.map_tab_bar.map_duplicated.connect(self._on_map_duplicated)
+        self.map_tab_bar.close_handler = self._close_map_with_undo
 
     def _on_tool_changed(self, tool: BaseTool) -> None:
         self.canvas.set_tool(tool)
@@ -1570,6 +1576,99 @@ class MainWindow(QMainWindow):
             limit = int(self.config_manager.get_app_setting("undo_history_limit", 100))
             self.map_histories[map_id] = HistoryManager(max_history=limit)
         return self.map_histories[map_id]
+
+    # ------------------------------------------------------------------
+    # Per-map unsaved-changes tracking and undoable map removal
+    # ------------------------------------------------------------------
+
+    def _map_history_state(self, map_id: str) -> Tuple[int, Optional[object]]:
+        """Returns (undo depth, top command) for a map; stable identity for save markers."""
+        hist = self.map_histories.get(map_id)
+        if hist is None:
+            return (0, None)
+        return (len(hist.undo_stack), hist.undo_stack[-1] if hist.undo_stack else None)
+
+    def _is_map_dirty(self, map_id: str) -> bool:
+        """True when the map has unsaved edits (modified model or history past its save marker)."""
+        m = self.project.maps.get(map_id)
+        if m is None:
+            return False
+        if bool(getattr(m, "is_modified", False)):
+            return True
+        if map_id not in self.map_histories:
+            return False
+        marker = self._map_save_markers.get(map_id, (0, None))
+        return self._map_history_state(map_id) != marker
+
+    def _dirty_map_ids(self) -> set:
+        return {mid for mid in self.project.maps if self._is_map_dirty(mid)}
+
+    def _refresh_map_dirty_indicators(self) -> None:
+        tab_bar = getattr(self, "map_tab_bar", None)
+        if tab_bar is None:
+            return
+        try:
+            tab_bar.set_dirty_maps(self._dirty_map_ids())
+        except RuntimeError:
+            pass
+
+    def _reset_map_dirty_state(self) -> None:
+        """Marks every open map as saved (after save/load/new project) and refreshes indicators."""
+        for m in self.project.maps.values():
+            m.is_modified = False
+        self._map_save_markers = {
+            mid: self._map_history_state(mid) for mid in self.project.maps
+        }
+        self._refresh_map_dirty_indicators()
+
+    def _mark_project_saved(self) -> None:
+        self._reset_map_dirty_state()
+
+    def _sync_map_tabs_with_project(self) -> None:
+        """Keeps tabs, per-map histories and dirty markers consistent after undo/redo of map changes."""
+        tab_bar = getattr(self, "map_tab_bar", None)
+        if tab_bar is not None:
+            tab_ids = [
+                tab_bar.tab_bar.tabData(i) for i in range(tab_bar.tab_bar.count())
+            ]
+            if tab_ids != list(self.project.maps.keys()):
+                tab_bar.set_project(self.project)
+        for mid in list(self.map_histories.keys()):
+            if mid not in self.project.maps and mid != self.project.active_map_id:
+                self.map_histories.pop(mid, None)
+        for mid in list(self._map_save_markers.keys()):
+            if mid not in self.project.maps:
+                self._map_save_markers.pop(mid, None)
+        self._refresh_map_dirty_indicators()
+
+    def _close_map_with_undo(self, map_id: str) -> bool:
+        """Removes a map through RemoveMapCommand so Ctrl+Z restores it with all layers/tiles."""
+        if len(self.project.maps) <= 1 or map_id not in self.project.maps:
+            return False
+        was_dirty = self._is_map_dirty(map_id)
+        remaining = [mid for mid in self.project.maps if mid != map_id]
+        target_active = (
+            self.project.active_map_id
+            if self.project.active_map_id in remaining
+            else remaining[0]
+        )
+        name = self.project.maps[map_id].name
+        command = RemoveMapCommand(
+            self.project,
+            map_id,
+            description=tr("map.delete_command", name=name),
+            was_dirty=was_dirty,
+        )
+        command.execute()
+        if map_id in self.project.maps:
+            return False
+        self._last_closed_map_name = name
+        self._map_save_markers.pop(map_id, None)
+        # The removal command lives in the history of the map that stays active, so
+        # Undo/Redo (and redo of the close) remain available from the tab bar/canvas.
+        self.get_map_history(target_active).push(command)
+        self._refresh_map_dirty_indicators()
+        return True
 
     def _build_default_project(self, name: Optional[str] = None) -> Project:
         """Creates a new Project initialized from all persisted map/project defaults."""
@@ -1734,6 +1833,7 @@ class MainWindow(QMainWindow):
         )
 
     def _update_title(self) -> None:
+        self._refresh_map_dirty_indicators()
         mod = "*" if self.project.is_modified else ""
         name = self.project.name
         map_name = self.project.get_active_map().name
@@ -1750,6 +1850,7 @@ class MainWindow(QMainWindow):
             self.objects_panel.set_project(self.project)
         if hasattr(self, "minimap_widget") and self.minimap_widget:
             self.minimap_widget.set_project(self.project)
+        self._refresh_map_dirty_indicators()
         self.map_tab_bar.refresh_tabs()
         self._update_title()
         self._update_status_bar()
@@ -1958,9 +2059,18 @@ class MainWindow(QMainWindow):
 
     def _on_map_closed(self, map_id: str) -> None:
         self.map_histories.pop(map_id, None)
+        self._map_save_markers.pop(map_id, None)
+        name = self._last_closed_map_name
+        self._last_closed_map_name = None
+        if name:
+            self.statusBar().showMessage(tr("map.closed_undo_hint", name=name), 6000)
         self._on_map_switched(self.project.active_map_id)
 
-    def _on_map_renamed(self) -> None:
+    def _on_map_renamed(self, map_id: Optional[str] = None) -> None:
+        if map_id:
+            m = self.project.maps.get(map_id)
+            if m is not None:
+                m.is_modified = True
         self._update_title()
 
     def _on_map_duplicated(self, map_id: str) -> None:
@@ -2025,6 +2135,9 @@ class MainWindow(QMainWindow):
                 self.minimap_widget.invalidate()
             else:
                 self.minimap_widget.request_incremental_refresh()
+        # Undo/Redo of map-level commands (e.g. RemoveMapCommand) can add/remove
+        # maps; keep tabs, histories and dirty dots consistent with the project.
+        self._sync_map_tabs_with_project()
         self._update_title()
         self.canvas.update()
 
@@ -2495,6 +2608,7 @@ class MainWindow(QMainWindow):
         self.stamp_manager.bind_project(self.project)
         self.layer_panel.set_project(self.project)
         self.map_tab_bar.set_project(self.project)
+        self._reset_map_dirty_state()
         self.properties_panel.set_project(self.project)
         if hasattr(self, "objects_panel") and self.objects_panel:
             self.objects_panel.set_project(self.project)
@@ -2581,6 +2695,7 @@ class MainWindow(QMainWindow):
         self.stamp_manager.bind_project(self.project)
         self.layer_panel.set_project(self.project)
         self.map_tab_bar.set_project(self.project)
+        self._reset_map_dirty_state()
         self.properties_panel.set_project(self.project)
         if hasattr(self, "objects_panel") and self.objects_panel:
             self.objects_panel.set_project(self.project)
@@ -2812,6 +2927,7 @@ class MainWindow(QMainWindow):
                 self.stamp_manager.bind_project(self.project)
                 self.layer_panel.set_project(self.project)
                 self.map_tab_bar.set_project(self.project)
+                self._reset_map_dirty_state()
                 self.properties_panel.set_project(self.project)
                 if hasattr(self, "minimap_widget") and self.minimap_widget:
                     self.minimap_widget.set_project(self.project)
@@ -2937,6 +3053,7 @@ class MainWindow(QMainWindow):
         if ok:
             self.autosave_manager.cleanup_autosave(self.project.file_path)
             self.config_manager.add_recent_project(self.project.file_path)
+            self._mark_project_saved()
             self._update_title()
             self.statusBar().showMessage(tr("dialog.project.saved"), 3000)
             self.notification_banner.show_message(

@@ -40,6 +40,9 @@ class MapModel:
         self.properties: Dict[str, Any] = {}
 
         self.ensure_default_layers()
+        # Creating the implicit default layer is not a user edit: a fresh map
+        # (and a map built by from_dict/clone) starts clean for dirty indicators.
+        self.is_modified = False
 
     @property
     def tile_size(self) -> int:
@@ -372,4 +375,5 @@ class MapModel:
         if not m.get_active_layer() and m.layers:
             non_groups = [l for l in m.layers if not l.is_group]
             m.active_layer_id = non_groups[0].id if non_groups else m.layers[0].id
+        m.is_modified = False
         return m

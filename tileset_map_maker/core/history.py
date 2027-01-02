@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Atom-66
+import copy
 from abc import ABC, abstractmethod
 from typing import Any, List, Dict, Tuple, Optional
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ..models.layer import Layer, MapItem
+from ..models.map_model import MapModel
 from ..models.project import Project
 
 
@@ -473,6 +475,104 @@ class StampPlacementCommand(Command):
             if active_map.get_layer(layer.id) is not None and len(active_map.layers) > 1:
                 active_map.remove_layer(layer.id)
         self.project.is_modified = True
+
+
+class RemoveMapCommand(Command):
+    """
+    Undoable removal of a whole map from a project.
+
+    Stores a full serialized snapshot of the removed ``MapModel`` (layers, tiles,
+    objects, properties, ids), its position in ``project.maps`` and the active map
+    id, so Undo restores the exact map without sharing references with the removed
+    instance. Redo removes it again. The minimum-one-map rule is enforced here too.
+    """
+
+    def __init__(
+        self,
+        project: Project,
+        map_id: str,
+        description: str = "",
+        was_dirty: bool = False,
+    ):
+        super().__init__(description or "Usuń mapę")
+        self.project = project
+        self.map_id = map_id
+        source = project.maps.get(map_id)
+        self._map_snapshot: Optional[Dict[str, Any]] = (
+            copy.deepcopy(source.to_dict()) if source is not None else None
+        )
+        self._map_name = source.name if source is not None else ""
+        self._index = (
+            list(project.maps.keys()).index(map_id) if source is not None else -1
+        )
+        self._was_dirty = bool(was_dirty)
+        self._prev_active_map_id = project.active_map_id
+        self._removed = False
+
+    @property
+    def map_name(self) -> str:
+        return self._map_name
+
+    @property
+    def map_snapshot(self) -> Optional[Dict[str, Any]]:
+        if self._map_snapshot is None:
+            return None
+        return copy.deepcopy(self._map_snapshot)
+
+    @property
+    def was_dirty(self) -> bool:
+        return self._was_dirty
+
+    @property
+    def index(self) -> int:
+        return self._index
+
+    @property
+    def prev_active_map_id(self) -> str:
+        return self._prev_active_map_id
+
+    @property
+    def is_removed(self) -> bool:
+        return self._removed
+
+    def execute(self) -> None:
+        if self._map_snapshot is None:
+            return
+        if self.map_id not in self.project.maps:
+            return
+        remaining = [mid for mid in self.project.maps if mid != self.map_id]
+        if not remaining:
+            return  # Keep at least one map
+        self.project.maps.pop(self.map_id, None)
+        if (
+            self.project.active_map_id == self.map_id
+            or self.project.active_map_id not in self.project.maps
+        ):
+            self.project.active_map_id = remaining[0]
+        self.project.is_modified = True
+        self._removed = True
+
+    def undo(self) -> None:
+        if self._map_snapshot is None or self.map_id in self.project.maps:
+            return
+        restored = MapModel.from_dict(copy.deepcopy(self._map_snapshot))
+        restored.id = self.map_id
+        restored.is_modified = self._was_dirty
+        items = list(self.project.maps.items())
+        insert_at = max(0, min(self._index, len(items)))
+        items.insert(insert_at, (self.map_id, restored))
+        self.project.maps.clear()
+        self.project.maps.update(items)
+        # Keep the current active map when it still exists so the per-map
+        # Undo/Redo stack that holds this command stays active and coherent;
+        # only fall back to the restored map when the active id is invalid.
+        if self.project.active_map_id not in self.project.maps:
+            self.project.active_map_id = restored.id
+        self.project.is_modified = True
+        self._removed = False
+
+    def redo(self) -> None:
+        self.execute()
 
 
 class HistoryManager(QObject):
