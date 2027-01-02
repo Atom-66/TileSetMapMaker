@@ -735,7 +735,7 @@ class ExportSelectedTilesDialog(QDialog):
                 self,
                 tr("dialog.export_selected_tiles.choose_png"),
                 default_png,
-                "PNG (*.png)",
+                tr("dialog.export_selected_tiles.png_filter"),
             )
             if path:
                 if not path.lower().endswith(".png"):
@@ -752,7 +752,7 @@ class ExportSelectedTilesDialog(QDialog):
                 self,
                 tr("dialog.export_selected_tiles.choose_zip"),
                 default_zip,
-                "ZIP (*.zip)",
+                tr("dialog.export_selected_tiles.zip_filter"),
             )
             if path:
                 if not path.lower().endswith(".zip"):

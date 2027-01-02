@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.20.5] - 2027-01-02
+
+### Naprawiono — Kompletna lokalizacja UI (filtry plików, podpowiedzi, placeholdery) i retranslacja menu View/minimapy
+
+- **Przetłumaczone filtry dialogów i podpowiedzi akcji (`ui/dialogs/export_selected_tiles_dialog.py`, `ui/dialogs/missing_resources_dialog.py`, `ui/dialogs/pixel_editor_dialog.py`):** filtry plików PNG/ZIP/obrazów oraz podpowiedzi Cofnij/Ponów w edytorze pikselowym pochodzą teraz z kluczy EN/PL (`dialog.export_selected_tiles.png_filter` / `zip_filter`, `dialog.missing_resources.images_filter`, `pixel_editor.png_filter`, `tooltip.with_shortcut`), więc przełączanie języka aktualizuje wszystkie etykiety w obie strony.
+- **Przetłumaczone placeholdery i wartości domyślne (`ui/dialogs/preferences_dialog.py`, `ui/properties_panel.py`):** placeholder koloru akcentu jest budowany z `appearance.accent.placeholder` z nazwanymi parametrami, domyślny prefiks nazw eksportu korzysta z `settings.export_default_prefix_value` (`tile` / `kafelek`), a placeholder właściwości kolizji z `properties.collision_properties_placeholder`. Natywne nazwy języków (`English`, `Polski`) pozostają nieprzetłumaczone i są udokumentowanym wyjątkiem audytu w `core/localization_audit.py`.
+- **Retranslacja menu View i minimapy (`ui/main_window.py`):** przywrócono dedykowany przełącznik widoczności `Minimapa` / `Minimap` w menu Widok zsynchronizowany z widocznością docku minimapy; wszystkie pozycje menu View (Układ, Panele dokowalne, Minimapa, Pasek zakładek map, Przestrzeń robocza, Dostosuj paski narzędzi) oraz etykiety podmenu paneli poprawnie przełączają się między polskim a angielskim.
+- **Testy regresyjne (`tests/test_i18n_hardcoded_strings_regression.py`):** weryfikują nowe klucze EN/PL i formatowanie skrótów, natywne nazwy języków oraz placeholder akcentu w Preferencjach, a także dwukierunkową retranslację menu View/minimapy/paneli na prawdziwym MainWindow; audyt lokalizacji i `scripts/check_i18n.py` przechodzą z zerem twardych stringów UI.
+
 ## [9.20.4] - 2027-01-02
 
 ### Naprawiono — Równe ramiona ścieżek blue_water i przewidywalne anulowanie zaznaczania

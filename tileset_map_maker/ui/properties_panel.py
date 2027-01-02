@@ -276,7 +276,7 @@ class PropertiesPanel(QWidget):
         self.txt_collision_properties = QLineEdit()
         self.txt_collision_properties.setMinimumWidth(0)
         self.txt_collision_properties.setPlaceholderText(
-            "key=value, hp=100:integer"
+            tr("properties.collision_properties_placeholder")
         )
         for label_key, field in (
             ("properties.collision_blocking", self.chk_collision_blocking),

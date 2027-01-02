@@ -34,6 +34,8 @@ _ALLOWED_TECHNICAL_STRINGS: Set[str] = {
     "path", "organic", "auto", "ID", "JSON (*.json)",
     "hp=100:integer, name=Goblin:string",
     "TileSet Map Maker",
+    # Native language endonyms are intentionally never translated.
+    "English", "Polski",
 }
 
 _FORMATTER = string.Formatter()

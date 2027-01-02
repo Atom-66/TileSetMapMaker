@@ -849,13 +849,17 @@ class PixelEditorDialog(QDialog):
 
         self.btn_undo = QToolButton()
         self.btn_undo.setIcon(IconFactory.get_icon("undo", 16))
-        self.btn_undo.setToolTip(tr("action.undo") + " (Ctrl+Z)")
+        self.btn_undo.setToolTip(
+            tr("tooltip.with_shortcut", label=tr("action.undo"), shortcut="Ctrl+Z")
+        )
         self.btn_undo.clicked.connect(self._do_undo)
         top_bar.addWidget(self.btn_undo)
 
         self.btn_redo = QToolButton()
         self.btn_redo.setIcon(IconFactory.get_icon("redo", 16))
-        self.btn_redo.setToolTip(tr("action.redo") + " (Ctrl+Y)")
+        self.btn_redo.setToolTip(
+            tr("tooltip.with_shortcut", label=tr("action.redo"), shortcut="Ctrl+Y")
+        )
         self.btn_redo.clicked.connect(self._do_redo)
         top_bar.addWidget(self.btn_redo)
 
@@ -1353,7 +1357,7 @@ class PixelEditorDialog(QDialog):
             self,
             tr("pixel_editor.save_new_title"),
             os.path.join(default_dir, default_name),
-            "PNG (*.png)",
+            tr("pixel_editor.png_filter"),
         )
         if not out_path:
             return

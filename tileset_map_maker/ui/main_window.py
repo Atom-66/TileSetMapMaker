@@ -1224,6 +1224,10 @@ class MainWindow(QMainWindow):
         menu_view.addAction(self.act_show_diagnostics)
         self.act_map_tab_bar = self._make_widget_toggle_action(tr("action.map_tab_bar"), self.map_tab_bar)
         menu_view.addAction(self.act_map_tab_bar)
+        self.act_minimap = self._make_widget_toggle_action(tr("dock.minimap"), self.minimap_dock)
+        self.act_minimap.setChecked(not self.minimap_dock.isHidden())
+        self.minimap_dock.visibilityChanged.connect(self.act_minimap.setChecked)
+        menu_view.addAction(self.act_minimap)
         menu_view.addAction(self.toolbar.toggleViewAction())
         self.act_toolbar_edit = QAction(IconFactory.get_menu_icon("move", 16), tr("action.toolbar_edit"), self)
         self.act_toolbar_edit.setShortcut("Ctrl+Alt+T")
@@ -1978,6 +1982,7 @@ class MainWindow(QMainWindow):
             ("act_ws_save", "workspace.save_current"),
             ("act_ws_reset", "workspace.reset_default"),
             ("act_map_tab_bar", "action.map_tab_bar"),
+            ("act_minimap", "dock.minimap"),
             ("act_toolbar_edit", "action.toolbar_edit"),
             ("act_customize_toolbar", "action.customize_toolbar"),
             ("act_toolbar_visibility", "action.toolbar_visibility"),

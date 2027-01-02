@@ -534,7 +534,13 @@ class PreferencesDialog(QDialog):
         accent_hex = self.theme_manager.get_base_active_theme().token("accent")
         accent_rgb = parse_color(accent_hex)
         self.edit_accent_color.setPlaceholderText(
-            f"{accent_hex} / rgb({accent_rgb.red()}, {accent_rgb.green()}, {accent_rgb.blue()})"
+            tr(
+                "appearance.accent.placeholder",
+                hex=accent_hex,
+                r=accent_rgb.red(),
+                g=accent_rgb.green(),
+                b=accent_rgb.blue(),
+            )
         )
         self.edit_accent_color.setFixedWidth(165)
         self.edit_accent_color.editingFinished.connect(self._on_accent_text_edited)
@@ -895,7 +901,7 @@ class PreferencesDialog(QDialog):
         pe_layout.addRow(self.chk_export_skip_empty)
 
         self.edit_export_prefix = QLineEdit(pe_inner)
-        self.edit_export_prefix.setText("tile")
+        self.edit_export_prefix.setText(tr("settings.export_default_prefix_value"))
         pe_layout.addRow(tr("settings.export_default_prefix"), self.edit_export_prefix)
 
         self.tab_paths_export = self._wrap_scroll(pe_inner)

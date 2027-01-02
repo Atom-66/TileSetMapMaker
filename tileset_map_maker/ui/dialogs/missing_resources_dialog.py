@@ -286,7 +286,7 @@ class MissingResourcesDialog(QDialog):
             self,
             tr("dialog.missing_resources.locate_title", name=asset.name),
             "",
-            "Images (*.png *.jpg *.jpeg *.bmp *.webp *.gif);;All Files (*)",
+            tr("dialog.missing_resources.images_filter"),
         )
         if not file_path:
             return

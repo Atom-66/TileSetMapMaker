@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.20.5] - 2027-01-02
+
+### Fixed — Complete UI localization (file filters, tooltips, placeholders) and View/minimap retranslation
+
+- **Localized dialog filters and action tooltips (`ui/dialogs/export_selected_tiles_dialog.py`, `ui/dialogs/missing_resources_dialog.py`, `ui/dialogs/pixel_editor_dialog.py`):** PNG/ZIP/image file-dialog filters and the pixel editor undo/redo tooltips now come from EN/PL translation keys (`dialog.export_selected_tiles.png_filter` / `zip_filter`, `dialog.missing_resources.images_filter`, `pixel_editor.png_filter`, `tooltip.with_shortcut`), so language switching updates every label in both directions.
+- **Translated placeholders and defaults (`ui/dialogs/preferences_dialog.py`, `ui/properties_panel.py`):** the accent-color placeholder is built from `appearance.accent.placeholder` with named parameters, the default export filename prefix uses `settings.export_default_prefix_value` (`tile` / `kafelek`) and the collision properties placeholder uses `properties.collision_properties_placeholder`. Native language endonyms (`English`, `Polski`) remain untranslated and are documented as explicit audit exceptions in `core/localization_audit.py`.
+- **View menu and minimap retranslation (`ui/main_window.py`):** restored a dedicated `Minimap` / `Minimapa` visibility toggle in the View menu synced with the minimap dock visibility; all View menu items (Layout, Dockable Panels, Minimap, Map Tabs, Workspace, Customize Toolbars) and dock submenu labels now retranslate correctly between Polish and English.
+- **Regression tests (`tests/test_i18n_hardcoded_strings_regression.py`):** verify new EN/PL keys and shortcut formatting, native language names and accent placeholder in Preferences, and both-way View/minimap/dock menu retranslation on a real MainWindow; the localization audit and `scripts/check_i18n.py` pass with zero hardcoded UI strings.
+
 ## [9.20.4] - 2027-01-02
 
 ### Fixed — Unpinched blue_water path arms and predictable selection cancellation
