@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.20.4] - 2027-01-02
+
+### Naprawiono — Równe ramiona ścieżek blue_water i przewidywalne anulowanie zaznaczania
+
+- **Symetryczne ramiona ścieżek `blue_water` (`core/rpg_autotile.py`):** synteza bloków 3×3 wybiera teraz fazę pasm względem górnego kwartyla szerokości powierzchni zamiast mediany (która często trafiała szwem kafelków w zwężenia krzywizny brzegu), zakotwicza promienie wewnętrznych narożników w głębokości brzegu sąsiedniego szwu ramienia (z szerszą tolerancją odstających wartości) oraz uzupełnia erodowany klin brzegu wewnętrznych narożników w rysowanych 2×2 blokach towarzyszących z banku promieniowego bez zmiany rzędów/kolumn szwu. Efekt: skrzyżowanie niebieskiej wody zachowuje ≥18 px wody na każdym szwie ramienia, różnicę szerokości lewo/prawo w centrum ≤2 px, ciągłość szwu lewe ramię/centrum (≤2 px) oraz ≥10 pikseli brzegu w każdym z czterech wewnętrznych narożników 8×8.
+- **Anulowanie zaznaczania przez Escape/FocusOut (`ui/map_canvas.py`):** pojedynczy `Escape` (lub `FocusOut`) w trakcie przeciągania lub przesuwania zaznaczenia anuluje teraz wyłącznie bieżący gest, zachowując wcześniej zatwierdzone zaznaczenie; `Escape` bez aktywnego gestu nadal czyści zaznaczenie. Kolejne przeciągnięcie wewnątrz zachowanego zaznaczenia przewidywalnie przesuwa kafelki zamiast tworzyć nowe zaznaczenie.
+- **Testy regresyjne (`tests/test_blue_water_arms_and_selection_escape.py`):** utrwalają szerokości/symetrię ramion skrzyżowania blue_water i pokrycie brzegu w wewnętrznych narożnikach oraz anulowanie gestu przesuwania przez Escape/FocusOut, późniejsze przesunięcie zaznaczenia i finalne czyszczenie przez Escape.
+
 ## [9.20.3] - 2027-01-02
 
 ### Naprawiono — Odporność konfiguracji i biblioteki tilesetów na uszkodzone/brakujące pliki

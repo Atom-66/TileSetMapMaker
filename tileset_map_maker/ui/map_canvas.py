@@ -1233,24 +1233,36 @@ class MapCanvas(QWidget):
             | Qt.KeyboardModifier.MetaModifier
         )
         if event.key() == Qt.Key.Key_Escape:
+            selection_tool = (
+                self._selection_tool()
+                if isinstance(self.active_tool, (SelectTool, WandTool))
+                else None
+            )
+            selection_gesture_active = bool(
+                selection_tool and (selection_tool.is_active or selection_tool.pasting)
+            )
             if self._edit_stroke_active:
-                if self.active_tool and self.active_tool.is_active:
+                if (
+                    self.active_tool
+                    and self.active_tool.is_active
+                    and not selection_gesture_active
+                ):
                     self.active_tool.cancel(self.tool_context)
                 self._end_edit_stroke()
                 self.update()
-        if event.key() == Qt.Key.Key_Escape and isinstance(self.active_tool, (SelectTool, WandTool)):
-            tool = self._selection_tool()
-            if tool is None:
-                super().keyPressEvent(event)
-                return
-            if tool.is_active or tool.pasting:
-                tool.cancel(self.tool_context)
+            if selection_tool is not None:
+                if selection_gesture_active:
+                    # Abort only the in-progress drag/move/selection gesture; keep the
+                    # previously committed selection so the next drag stays predictable.
+                    selection_tool.cancel(self.tool_context)
+                else:
+                    selection_tool.clear_selection(self.tool_context)
+                    if isinstance(self.active_tool, WandTool):
+                        self.active_tool.clear_selection(self.tool_context)
+                self.update()
+                event.accept()
             else:
-                tool.clear_selection(self.tool_context)
-                if isinstance(self.active_tool, WandTool):
-                    self.active_tool.clear_selection(self.tool_context)
-            self.update()
-            event.accept()
+                super().keyPressEvent(event)
         elif event.key() == Qt.Key.Key_Space and not event.isAutoRepeat():
             self.space_pressed = True
             self.setCursor(Qt.CursorShape.OpenHandCursor)

@@ -1217,7 +1217,10 @@ def _choose_balanced_strip_phase(
             )
             prof.append((da, db, ts - da - db))
 
-    med_w = sorted(w for _, _, w in prof)[ts // 2]
+    # Prefer a wide, smooth navigable band (upper quartile) instead of the median:
+    # curved hand-drawn banks include narrow dip columns, and choosing the seam at the
+    # median consistently lands the arm junctions on those narrowed spots.
+    med_w = sorted(w for _, _, w in prof)[min(ts - 1, max(0, int(round(ts * 0.75))))]
     half0_avg = sum(w for _, _, w in prof[:ht]) / float(max(1, ht))
     half1_avg = sum(w for _, _, w in prof[ht:]) / float(max(1, ts - ht))
 
@@ -1811,8 +1814,11 @@ def synthesize_vx_ace_from_3x3(
         ry_med = _measure_bank_depth(h_quad, is_inner, "y", cut_top)
         rx_seam = _seam_depth_x(v_quad, v_row, cut_left)
         ry_seam = _seam_depth_y(h_quad, h_col, cut_top)
-        rx = max(0, min(ht - 2, rx_seam if abs(rx_seam - rx_med) <= 2 else rx_med))
-        ry = max(0, min(ht - 2, ry_seam if abs(ry_seam - ry_med) <= 2 else ry_med))
+        # Anchor inner corners to the adjacent arm seam bank depth so the center
+        # crossroads surface matches the incoming arm width with zero seam step/pinch;
+        # fall back to the median only when the seam profile deviates by 4px or more.
+        rx = max(0, min(ht - 2, rx_seam if abs(rx_seam - rx_med) <= 3 else rx_med))
+        ry = max(0, min(ht - 2, ry_seam if abs(ry_seam - ry_med) <= 3 else ry_med))
         return rx, ry
 
     def _build_radial_inner_quads() -> List[QImage]:
@@ -1978,7 +1984,30 @@ def synthesize_vx_ace_from_3x3(
             is_inner, ts,
         )
         if comp_eval["coherent"]:
-            chosen_quads = comp_quads
+            # Companion crops can erode the inner corner's bank wedge (leaking inner
+            # surface water right up to the outer tile corner) while keeping the seam
+            # edges intact. Refill those interior wedge cells from the radial bank
+            # without touching seam rows/columns so every corner keeps its shoreline.
+            repaired: List[QImage] = []
+            for (_, _, v_quad, v_row, h_quad, h_col, _, cut_left, cut_top), cq, rq in zip(
+                inner_specs, comp_quads, rad_quads
+            ):
+                rx, ry = _target_seam_radii(v_quad, v_row, h_quad, h_col, cut_left, cut_top)
+                rx_f = float(max(1, rx))
+                ry_f = float(max(1, ry))
+                q2 = cq.copy()
+                for y in range(ht):
+                    for x in range(ht):
+                        dx = x if cut_left else (ht - 1 - x)
+                        dy = y if cut_top else (ht - 1 - y)
+                        if dx < 1 or dy < 1:
+                            continue
+                        if (dx / rx_f) ** 2 + (dy / ry_f) ** 2 > 1.0:
+                            continue
+                        if is_inner(q2.pixel(x, y)) and not is_inner(rq.pixel(x, y)):
+                            q2.setPixel(x, y, rq.pixel(x, y))
+                repaired.append(q2)
+            chosen_quads = repaired
 
     p_inner = QPainter(res)
     for (dest_x, dest_y, *_), quad in zip(inner_specs, chosen_quads):

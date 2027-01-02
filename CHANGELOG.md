@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.20.4] - 2027-01-02
+
+### Fixed — Unpinched blue_water path arms and predictable selection cancellation
+
+- **Symmetric `blue_water` path arms (`core/rpg_autotile.py`):** 3×3 block synthesis now selects balanced strip phases against an upper-quartile navigable width instead of the median (which often landed tile seams on narrowed curved-bank dips), anchors inner-corner radii to the adjacent arm seam bank depth (with a wider outlier tolerance), and repairs eroded inner-corner bank wedges in artist-drawn 2×2 companion strips from the radial bank without moving seam rows/columns. Result: the blue water crossroad keeps ≥18 px water on every arm seam, center left/right water widths within 2 px, continuous left-arm/center seams (≤2 px step) and ≥10 shoreline bank pixels in all four 8×8 inner corners.
+- **Escape/FocusOut during selection (`ui/map_canvas.py`):** a single `Escape` (or `FocusOut`) while a selection drag or move gesture is in progress now cancels only that gesture and keeps the previously committed selection intact; `Escape` with no active gesture still clears the selection. The next drag inside the preserved selection therefore moves tiles predictably instead of starting a new selection.
+- **Regression tests (`tests/test_blue_water_arms_and_selection_escape.py`):** locks blue_water crossroad arm widths/symmetry and inner-corner shoreline coverage, plus Escape/FocusOut cancellation during move gestures followed by a predictable selection move and final Escape clear.
+
 ## [9.20.3] - 2027-01-02
 
 ### Fixed — Configuration and tileset library resilience to corrupt/missing files
