@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.20.1] - 2027-01-02
+
+### Naprawiono — Konflikty skrótów, aktualny dialog skrótów i ujednolicona rejestracja skrótów
+
+- **Rozstrzygnięty konflikt skrótu `V` (`ui/map_canvas.py`, `core/shortcuts.py`, `ui/main_window.py`):** `V` wybiera teraz wyłącznie narzędzie **Obiekt**. Odbicie pionowe jest dostępne pod **`Shift+V`**, a odbicie poziome pod **`H` / `Shift+H`** — spójnie dla pędzla, zaznaczenia, stempla i narzędzia obiektu (wcześniej `V` był przechwytywany przez akcję QAction narzędzia Obiekt i odbicie pionowe było nieosiągalne). Naprawiono ścieżki odbicia zaznaczenia odwołujące się do nieistniejącego atrybutu `has_selection`; stan zaznaczenia `SelectTool` jest teraz sprawdzany przez `_selected_cells()`, więc `R`, `H` i `Shift+V` działają na zaznaczeniu.
+- **Aktualny dialog skrótów (`ui/dialogs/shortcuts_dialog.py`):** dialog jest budowany z bieżącego `ShortcutManager` oraz współdzielonego opisu `CANVAS_SHORTCUTS` używanego przez `MapCanvas`, dzięki czemu pokazuje rzeczywiste, działające skróty (m.in. `Ctrl+Shift+S`, `Ctrl+K`, `Ctrl+,`, `Q`, `F11`, `Ctrl+X`, `Ctrl+A`, `Ctrl+C/V`, `Delete / Backspace`, `R / Shift+R`, `H / Shift+H`, `Shift+V`, `+ / -`, `Ctrl+D`) bez zduplikowanego wiersza `V` i bez nieaktualnych pozycji. Wiersze odświeżają się przy zmianie języka EN/PL.
+- **Ujednolicona rejestracja skrótów (`core/shortcuts.py`, `ui/main_window.py`, `ui/dialogs/preferences_dialog.py`):** każdy klucz z `DEFAULT_SHORTCUTS` jest rejestrowany na rzeczywistej akcji `QAction` przez `ShortcutManager`, w tym `copy`, `cut`, `paste`, `delete` (obsługa alternatywnych sekwencji rozdzielanych `;`, np. `Delete; Backspace`), `select_all`, `save_as`, `command_search`, `preferences`, `zoom_in/out/reset`, `exit` i `fullscreen`; usunięto martwe wpisy `radial`/`paste_stamp`. Usunięto sztywne wywołania `setShortcut()` na akcjach, menu Siatka pozostaje zsynchronizowane z akcją, a Preferencje korzystają z tej samej kolejności i znormalizowanego wykrywania konfliktów.
+- **Bezpieczeństwo pól tekstowych:** skróty narzędzi i edycji pozostają ograniczone do canvasu, `Q` ignoruje modyfikatory, a wpisywanie liter/Delete/Backspace w polach wyszukiwania nie zmienia aktywnego narzędzia ani zawartości mapy.
+- **Testy regresyjne (`tests/test_shortcut_conflicts.py`):** testy QTest na prawdziwym `MainWindow` weryfikują unikalne, zarejestrowane skróty bez martwych mapowań, `V` wybierające Obiekt bez odbicia, `Shift+V`/`H`/`Shift+H` odbijające pędzel, zaznaczenie, obiekt i stempel, wpisywanie w polu tekstowym bez zmiany narzędzia/mapy, zgodność wierszy dialogu skrótów z akcjami i tłumaczenia EN/PL, personalizację przez `ShortcutManager` z odrzucaniem konfliktów oraz kontekst akcji narzędzi ograniczony do canvasu.
+
 ## [9.20.0] - 2027-01-02
 
 ### Dodano — Zarządzanie warstwami kolizji i edycja kształtów kolizji w UI

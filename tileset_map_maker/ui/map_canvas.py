@@ -1188,7 +1188,50 @@ class MapCanvas(QWidget):
         self.update()
         super().leaveEvent(event)
 
+    def _flip_horizontal(self) -> None:
+        if isinstance(self.active_tool, ObjectTool):
+            self.active_tool.flip_selected(horizontal=True, context=self.tool_context)
+        elif isinstance(self.active_tool, SelectTool):
+            if self.active_tool._selected_cells():
+                self.active_tool.flip_selection_horizontal(self.tool_context)
+        elif isinstance(self.active_tool, StampTool):
+            self.active_tool.flip_h(self.tool_context)
+            win = self.window()
+            if hasattr(win, "_refresh_context_tool_bar"):
+                win._refresh_context_tool_bar("stamp")
+        elif not isinstance(self.active_tool, WandTool):
+            win = self.window()
+            if hasattr(win, "brush_options") and hasattr(win.brush_options, "chk_flip_h"):
+                win.brush_options.chk_flip_h.toggle()
+            else:
+                self.tool_context.brush_settings.toggle_flip_horizontal()
+        self.update()
+
+    def _flip_vertical(self) -> None:
+        if isinstance(self.active_tool, ObjectTool):
+            self.active_tool.flip_selected(horizontal=False, context=self.tool_context)
+        elif isinstance(self.active_tool, SelectTool):
+            if self.active_tool._selected_cells():
+                self.active_tool.flip_selection_vertical(self.tool_context)
+        elif isinstance(self.active_tool, StampTool):
+            self.active_tool.flip_v(self.tool_context)
+            win = self.window()
+            if hasattr(win, "_refresh_context_tool_bar"):
+                win._refresh_context_tool_bar("stamp")
+        elif not isinstance(self.active_tool, WandTool):
+            win = self.window()
+            if hasattr(win, "brush_options") and hasattr(win.brush_options, "chk_flip_v"):
+                win.brush_options.chk_flip_v.toggle()
+            else:
+                self.tool_context.brush_settings.toggle_flip_vertical()
+        self.update()
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        ctrl_alt_meta = (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.AltModifier
+            | Qt.KeyboardModifier.MetaModifier
+        )
         if event.key() == Qt.Key.Key_Escape:
             if self._edit_stroke_active:
                 if self.active_tool and self.active_tool.is_active:
@@ -1212,12 +1255,10 @@ class MapCanvas(QWidget):
             self.space_pressed = True
             self.setCursor(Qt.CursorShape.OpenHandCursor)
             event.accept()
-        elif event.key() == Qt.Key.Key_Q:
+        elif event.key() == Qt.Key.Key_Q and not (event.modifiers() & ctrl_alt_meta):
             self.show_quick_menu()
             event.accept()
-        elif event.key() == Qt.Key.Key_R and not (
-            event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
-        ):
+        elif event.key() == Qt.Key.Key_R and not (event.modifiers() & ctrl_alt_meta):
             if event.isAutoRepeat():
                 event.accept()
                 return
@@ -1225,7 +1266,7 @@ class MapCanvas(QWidget):
             if isinstance(self.active_tool, ObjectTool):
                 self.active_tool.rotate_selected(90.0 if clockwise else -90.0, self.tool_context)
                 self.update()
-            elif isinstance(self.active_tool, SelectTool) and self.active_tool.has_selection:
+            elif isinstance(self.active_tool, SelectTool) and self.active_tool._selected_cells():
                 steps = 1 if clockwise else 3
                 for _ in range(steps):
                     self.active_tool.rotate_selection_clockwise(self.tool_context)
@@ -1246,45 +1287,23 @@ class MapCanvas(QWidget):
                         self.tool_context.brush_settings.rotate_ccw()
                     self.update()
             event.accept()
-        elif event.key() == Qt.Key.Key_H and not (
-            event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
-        ):
+        elif event.key() == Qt.Key.Key_H and not (event.modifiers() & ctrl_alt_meta):
             if event.isAutoRepeat():
                 event.accept()
                 return
-            if isinstance(self.active_tool, ObjectTool):
-                self.active_tool.flip_selected(horizontal=True, context=self.tool_context)
-                self.update()
-            elif isinstance(self.active_tool, SelectTool) and self.active_tool.has_selection:
-                self.active_tool.flip_selection_horizontal(self.tool_context)
-                self.update()
-            else:
-                win = self.window()
-                if hasattr(win, "brush_options") and hasattr(win.brush_options, "chk_flip_h"):
-                    win.brush_options.chk_flip_h.toggle()
-                else:
-                    self.tool_context.brush_settings.toggle_flip_horizontal()
-                    self.update()
+            # H / Shift+H flip the active tool, selection, stamp or object horizontally.
+            self._flip_horizontal()
             event.accept()
-        elif event.key() == Qt.Key.Key_V and not (
-            event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+        elif (
+            event.key() == Qt.Key.Key_V
+            and bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            and not (event.modifiers() & ctrl_alt_meta)
         ):
             if event.isAutoRepeat():
                 event.accept()
                 return
-            if isinstance(self.active_tool, ObjectTool):
-                self.active_tool.flip_selected(horizontal=False, context=self.tool_context)
-                self.update()
-            elif isinstance(self.active_tool, SelectTool) and self.active_tool.has_selection:
-                self.active_tool.flip_selection_vertical(self.tool_context)
-                self.update()
-            else:
-                win = self.window()
-                if hasattr(win, "brush_options") and hasattr(win.brush_options, "chk_flip_v"):
-                    win.brush_options.chk_flip_v.toggle()
-                else:
-                    self.tool_context.brush_settings.toggle_flip_vertical()
-                    self.update()
+            # Plain V selects the Object tool; Shift+V flips vertically everywhere.
+            self._flip_vertical()
             event.accept()
         elif event.key() == Qt.Key.Key_Plus and isinstance(self.active_tool, ObjectTool):
             self.active_tool.scale_selected(1.2, self.tool_context)

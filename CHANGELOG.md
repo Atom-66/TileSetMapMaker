@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.20.1] - 2027-01-02
+
+### Fixed — Shortcut conflicts, live Shortcuts dialog and unified shortcut registration
+
+- **Shortcut `V` conflict resolved (`ui/map_canvas.py`, `core/shortcuts.py`, `ui/main_window.py`):** `V` now selects only the **Object** tool. Vertical flip is available on **`Shift+V`** and horizontal flip on **`H` / `Shift+H`**, consistently for the brush, selection, stamp and object tool (previously `V` was intercepted by the Object tool QAction and vertical flip was unreachable). Fixed the selection flip paths that referenced a non-existent `has_selection` attribute; `SelectTool` selection state is now checked through `_selected_cells()`, so `R`, `H` and `Shift+V` work on selections.
+- **Truthful Shortcuts dialog (`ui/dialogs/shortcuts_dialog.py`):** the dialog is now built from the live `ShortcutManager` plus the shared `CANVAS_SHORTCUTS` description used by `MapCanvas`, so it shows the real, working shortcuts (including `Ctrl+Shift+S`, `Ctrl+K`, `Ctrl+,`, `Q`, `F11`, `Ctrl+X`, `Ctrl+A`, `Ctrl+C/V`, `Delete / Backspace`, `R / Shift+R`, `H / Shift+H`, `Shift+V`, `+ / -`, `Ctrl+D`) with no duplicated `V` row and no stale entries. Rows rebuild on language change in EN/PL.
+- **Unified shortcut registration (`core/shortcuts.py`, `ui/main_window.py`, `ui/dialogs/preferences_dialog.py`):** every key in `DEFAULT_SHORTCUTS` is now registered on a real `QAction` through `ShortcutManager`, including `copy`, `cut`, `paste`, `delete` (supports alternative sequences separated by `;`, e.g. `Delete; Backspace`), `select_all`, `save_as`, `command_search`, `preferences`, `zoom_in/out/reset`, `exit` and `fullscreen`; dead `radial`/`paste_stamp` entries were removed. Hardcoded per-action `setShortcut()` calls were removed, the grid menu mirror stays in sync with the live action, and Preferences uses the same order and normalized conflict detection.
+- **Text input safety:** tool and editing shortcuts remain widget-scoped to the canvas, `Q` ignores modifier combinations, and typing letters/Delete/Backspace in search fields no longer changes the active tool or map contents.
+- **Regression tests (`tests/test_shortcut_conflicts.py`):** QTest on a real `MainWindow` verifies unique registered shortcuts with no dead mappings, plain `V` selecting Object without flipping, `Shift+V`/`H`/`Shift+H` flipping brush, selection, object and stamp, text field typing leaving tool and map untouched, Shortcuts dialog rows matching live actions and localizing in EN/PL, shortcut customization via `ShortcutManager` with conflict rejection, and canvas-scoped tool action contexts.
+
 ## [9.20.0] - 2027-01-02
 
 ### Added — Collision layer management and collision shape editing UI

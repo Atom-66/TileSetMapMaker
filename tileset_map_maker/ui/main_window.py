@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QApplication,
 )
-from PyQt6.QtGui import QAction, QIcon, QKeySequence, QKeyEvent, QColor
+from PyQt6.QtGui import QAction, QIcon, QKeyEvent, QColor
 
 from ..models.project import Project
 from ..models.asset import Asset, AssetType, SelectedSubTile
@@ -811,32 +811,27 @@ class MainWindow(QMainWindow):
 
         # 1. Project actions
         self.act_new = QAction(IconFactory.get_icon("new", 20), tr("action.new"), self)
-        self.act_new.setShortcut(QKeySequence.StandardKey.New)
         self.act_new.setToolTip(tr("tooltip.new_project"))
         self.act_new.triggered.connect(self.new_project)
         self.addAction(self.act_new)
 
         self.act_open = QAction(IconFactory.get_icon("open", 20), tr("action.open"), self)
-        self.act_open.setShortcut(QKeySequence.StandardKey.Open)
         self.act_open.setToolTip(tr("tooltip.open_project"))
         self.act_open.triggered.connect(self.open_project)
         self.addAction(self.act_open)
 
         self.act_save = QAction(IconFactory.get_icon("save", 20), tr("action.save"), self)
-        self.act_save.setShortcut(QKeySequence.StandardKey.Save)
         self.act_save.setToolTip(tr("tooltip.save_project"))
         self.act_save.triggered.connect(self.save_project)
         self.addAction(self.act_save)
 
         self.act_export = QAction(IconFactory.get_icon("export", 20), tr("action.export_png"), self)
-        self.act_export.setShortcut("Ctrl+E")
         self.act_export.setToolTip(tr("tooltip.export_png"))
         self.act_export.triggered.connect(self.export_png_dialog)
         self.addAction(self.act_export)
 
         # 2. History actions
         self.act_undo = QAction(IconFactory.get_icon("undo", 20), tr("action.undo"), self)
-        self.act_undo.setShortcut(QKeySequence.StandardKey.Undo)
         self.act_undo.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.act_undo.setToolTip(tr("tooltip.undo"))
         self.act_undo.setEnabled(False)
@@ -844,7 +839,6 @@ class MainWindow(QMainWindow):
         self.canvas.addAction(self.act_undo)
 
         self.act_redo = QAction(IconFactory.get_icon("redo", 20), tr("action.redo"), self)
-        self.act_redo.setShortcut(QKeySequence.StandardKey.Redo)
         self.act_redo.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.act_redo.setToolTip(tr("tooltip.redo"))
         self.act_redo.setEnabled(False)
@@ -855,7 +849,6 @@ class MainWindow(QMainWindow):
         self.act_grid = QAction(IconFactory.get_icon("grid", 20), tr("action.grid"), self)
         self.act_grid.setCheckable(True)
         self.act_grid.setChecked(True)
-        self.act_grid.setShortcut("Ctrl+G")
         self.act_grid.setToolTip(tr("tooltip.grid"))
         self.act_grid.triggered.connect(lambda: self.canvas.toggle_grid(self.act_grid.isChecked()))
         self.addAction(self.act_grid)
@@ -866,11 +859,11 @@ class MainWindow(QMainWindow):
         self.act_grid_menu = QAction(IconFactory.get_menu_icon("grid", 16), tr("action.grid"), self)
         self.act_grid_menu.setCheckable(True)
         self.act_grid_menu.setChecked(self.act_grid.isChecked())
-        self.act_grid_menu.setShortcut(self.act_grid.shortcut())
         self.act_grid_menu.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.act_grid_menu.setToolTip(tr("tooltip.grid"))
         self.act_grid_menu.triggered.connect(self.act_grid.trigger)
         self.act_grid.toggled.connect(self.act_grid_menu.setChecked)
+        self.act_grid.changed.connect(self._sync_grid_menu_shortcut)
 
         self.act_animation_preview = QAction(
             IconFactory.get_menu_icon("play", 16),
@@ -887,7 +880,6 @@ class MainWindow(QMainWindow):
         self.addAction(self.act_animation_preview)
 
         self.act_fit = QAction(IconFactory.get_icon("fit", 20), tr("action.fit"), self)
-        self.act_fit.setShortcut("Ctrl+F")
         self.act_fit.setToolTip(tr("tooltip.fit"))
         self.act_fit.triggered.connect(self.canvas.fit_to_view)
         self.addAction(self.act_fit)
@@ -895,7 +887,6 @@ class MainWindow(QMainWindow):
         self.act_command_search = QAction(
             IconFactory.get_icon("search", 20), tr("action.command_search"), self
         )
-        self.act_command_search.setShortcut("Ctrl+K")
         self.act_command_search.triggered.connect(self.open_command_search)
         self.addAction(self.act_command_search)
 
@@ -1053,7 +1044,6 @@ class MainWindow(QMainWindow):
         menu_file.addAction(self.act_open_last)
         menu_file.addAction(self.act_save)
         self.act_save_as = QAction(IconFactory.get_icon("save-as", 16), tr("action.save_as"), self)
-        self.act_save_as.setShortcut("Ctrl+Shift+S")
         self.act_save_as.triggered.connect(self._save_project_as)
         menu_file.addAction(self.act_save_as)
         menu_file.addSeparator()
@@ -1086,7 +1076,6 @@ class MainWindow(QMainWindow):
         menu_file.addAction(self.act_export_bundle)
         menu_file.addSeparator()
         self.act_exit = QAction(IconFactory.get_icon("exit", 16), tr("action.exit"), self)
-        self.act_exit.setShortcut("Ctrl+Q")
         self.act_exit.triggered.connect(self.close)
         menu_file.addAction(self.act_exit)
 
@@ -1096,38 +1085,32 @@ class MainWindow(QMainWindow):
         menu_edit.addAction(self.act_redo)
         menu_edit.addSeparator()
         self.act_copy = QAction(IconFactory.get_icon("copy", 16), tr("selection.copy"), self.canvas)
-        self.act_copy.setShortcut(QKeySequence.StandardKey.Copy)
         self.act_copy.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.act_copy.triggered.connect(self._copy_selection)
         self.canvas.addAction(self.act_copy)
         menu_edit.addAction(self.act_copy)
         self.act_cut = QAction(IconFactory.get_icon("cut", 16), tr("selection.cut"), self.canvas)
-        self.act_cut.setShortcut(QKeySequence.StandardKey.Cut)
         self.act_cut.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.act_cut.triggered.connect(self._cut_selection)
         self.canvas.addAction(self.act_cut)
         menu_edit.addAction(self.act_cut)
         self.act_paste = QAction(IconFactory.get_icon("paste", 16), tr("selection.paste"), self.canvas)
-        self.act_paste.setShortcut(QKeySequence.StandardKey.Paste)
         self.act_paste.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.act_paste.triggered.connect(self._paste_stamp)
         self.canvas.addAction(self.act_paste)
         menu_edit.addAction(self.act_paste)
         self.act_del = QAction(IconFactory.get_icon("trash", 16), tr("selection.delete"), self.canvas)
-        self.act_del.setShortcuts([QKeySequence(Qt.Key.Key_Delete), QKeySequence(Qt.Key.Key_Backspace)])
         self.act_del.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.act_del.triggered.connect(self._delete_selection)
         self.canvas.addAction(self.act_del)
         menu_edit.addAction(self.act_del)
         self.act_select_all = QAction(tr("selection.all"), self.canvas)
-        self.act_select_all.setShortcut(QKeySequence.StandardKey.SelectAll)
         self.act_select_all.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.act_select_all.triggered.connect(self._select_all_cells)
         self.canvas.addAction(self.act_select_all)
         menu_edit.addAction(self.act_select_all)
         menu_edit.addSeparator()
         self.act_prefs = QAction(IconFactory.get_icon("settings", 16), tr("action.preferences"), self)
-        self.act_prefs.setShortcut("Ctrl+,")
         self.act_prefs.triggered.connect(self.open_preferences_dialog)
         menu_edit.addAction(self.act_prefs)
 
@@ -1269,17 +1252,14 @@ class MainWindow(QMainWindow):
         menu_view.addAction(self.act_perf_hud)
         menu_view.addAction(self.act_fit)
         self.act_zoom_in = QAction(IconFactory.get_icon("zoom-in", 16), tr("action.zoom_in"), self)
-        self.act_zoom_in.setShortcut("Ctrl+=")
         self.act_zoom_in.triggered.connect(lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25))
         menu_view.addAction(self.act_zoom_in)
 
         self.act_zoom_out = QAction(IconFactory.get_icon("zoom-out", 16), tr("action.zoom_out"), self)
-        self.act_zoom_out.setShortcut("Ctrl+-")
         self.act_zoom_out.triggered.connect(lambda: self.canvas.set_zoom(self.canvas.zoom / 1.25))
         menu_view.addAction(self.act_zoom_out)
 
         self.act_zoom_reset = QAction(IconFactory.get_icon("zoom_reset", 16), tr("action.zoom_reset"), self)
-        self.act_zoom_reset.setShortcut("Ctrl+0")
         self.act_zoom_reset.triggered.connect(lambda: self.canvas.set_zoom(1.0))
         menu_view.addAction(self.act_zoom_reset)
 
@@ -1310,7 +1290,6 @@ class MainWindow(QMainWindow):
         menu_view.addSeparator()
         menu_view.addAction(self.act_reset_ui)
         self.act_full = QAction(IconFactory.get_icon("fullscreen", 16), tr("action.fullscreen"), self)
-        self.act_full.setShortcut("F11")
         self.act_full.triggered.connect(self._toggle_fullscreen_workspace)
         menu_view.addAction(self.act_full)
 
@@ -1443,6 +1422,10 @@ class MainWindow(QMainWindow):
         dlg = AboutDialog(self)
         dlg.exec()
 
+    def _sync_grid_menu_shortcut(self) -> None:
+        if hasattr(self, "act_grid_menu") and hasattr(self, "act_grid"):
+            self.act_grid_menu.setShortcut(self.act_grid.shortcut())
+
     def _init_shortcuts(self) -> None:
         tool_keys = {
             Qt.Key.Key_B: "brush",
@@ -1458,15 +1441,39 @@ class MainWindow(QMainWindow):
             Qt.Key.Key_T: "stamp",
         }
         self.tool_shortcut_actions = {}
-        for key, name in tool_keys.items():
+        for _key, name in tool_keys.items():
             act = QAction(self.canvas)
-            act.setShortcut(QKeySequence(key))
             act.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             act.triggered.connect(lambda checked, n=name: self.tool_panel.select_tool_by_key(n))
             self.canvas.addAction(act)
             self.tool_shortcut_actions[name] = act
 
         self._apply_shortcuts()
+
+    def _apply_shortcuts(self) -> None:
+        actions = {
+            "new_project": getattr(self, "act_new", None),
+            "open_project": getattr(self, "act_open", None),
+            "save_project": getattr(self, "act_save", None),
+            "save_as": getattr(self, "act_save_as", None),
+            "export": getattr(self, "act_export", None),
+            "exit": getattr(self, "act_exit", None),
+            "undo": getattr(self, "act_undo", None),
+            "redo": getattr(self, "act_redo", None),
+            "copy": getattr(self, "act_copy", None),
+            "cut": getattr(self, "act_cut", None),
+            "paste": getattr(self, "act_paste", None),
+            "delete": getattr(self, "act_del", None),
+            "select_all": getattr(self, "act_select_all", None),
+            "command_search": getattr(self, "act_command_search", None),
+            "fullscreen": getattr(self, "act_full", None),
+            "grid": getattr(self, "act_grid", None),
+            "fit": getattr(self, "act_fit", None),
+            "zoom_in": getattr(self, "act_zoom_in", None),
+            "zoom_out": getattr(self, "act_zoom_out", None),
+            "zoom_reset": getattr(self, "act_zoom_reset", None),
+            "preferences": getattr(self, "act_prefs", None),
+        }
         tool_shortcut_map = {
             "brush": "brush",
             "eraser": "eraser",
@@ -1480,28 +1487,15 @@ class MainWindow(QMainWindow):
             "eyedropper": "eyedropper",
             "stamp": "stamp",
         }
+        tool_actions = getattr(self, "tool_shortcut_actions", {})
+        for tool_name, shortcut_key in tool_shortcut_map.items():
+            action = tool_actions.get(tool_name)
+            if action is not None:
+                actions[shortcut_key] = action
         self.shortcut_manager.register_many(
-            {
-                shortcut_key: self.tool_shortcut_actions[tool_name]
-                for tool_name, shortcut_key in tool_shortcut_map.items()
-            }
+            {key: action for key, action in actions.items() if action is not None}
         )
-
-    def _apply_shortcuts(self) -> None:
-        actions = {
-            "new_project": getattr(self, "act_new", None),
-            "open_project": getattr(self, "act_open", None),
-            "save_project": getattr(self, "act_save", None),
-            "undo": getattr(self, "act_undo", None),
-            "redo": getattr(self, "act_redo", None),
-            "fullscreen": getattr(self, "act_full", None),
-            "grid": getattr(self, "act_grid", None),
-            "fit": getattr(self, "act_fit", None),
-            "export": getattr(self, "act_export", None),
-        }
-        self.shortcut_manager.register_many(
-            {key: action for key, action in actions.items() if action}
-        )
+        self._sync_grid_menu_shortcut()
 
     def _connect_events(self) -> None:
         self.tool_panel.tool_changed.connect(self._on_tool_changed)
@@ -3366,7 +3360,7 @@ class MainWindow(QMainWindow):
             )
 
     def open_shortcuts_dialog(self) -> None:
-        dlg = ShortcutsDialog(self)
+        dlg = ShortcutsDialog(self, shortcut_manager=self.shortcut_manager)
         dlg.exec()
 
     def _create_project_backup(self, project_path: str) -> None:

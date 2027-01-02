@@ -38,7 +38,12 @@ from ...core.config_manager import (
     DEFAULT_MAP_TILE_SIZE_MAX,
     DEFAULT_MAP_TILE_SIZE_MIN,
 )
-from ...core.shortcuts import DEFAULT_SHORTCUTS
+from ...core.shortcuts import (
+    DEFAULT_SHORTCUTS,
+    SHORTCUT_ORDER,
+    normalize_shortcut,
+    shortcut_alternatives,
+)
 from ...core.localization import get_localization, tr
 from ...core.updater import (
     MODE_AUTO_DOWNLOAD_ASK,
@@ -1108,17 +1113,9 @@ class PreferencesDialog(QDialog):
         values = dict(DEFAULT_SHORTCUTS)
         if isinstance(saved, dict):
             values.update(saved)
-        preferred_order = [
-            "brush", "eraser", "fill", "wand", "selection",
-            "free_object", "collision", "eyedropper", "line", "rectangle",
-            "stamp", "radial", "undo", "redo", "copy",
-            "paste_stamp", "delete", "fullscreen",
-            "save_project", "open_project", "export",
-            "new_project", "grid", "fit",
-        ]
         shortcuts = [
             (key, values[key])
-            for key in preferred_order
+            for key in SHORTCUT_ORDER
             if key in values
         ]
         self.table_shortcuts.setRowCount(len(shortcuts))
@@ -1442,21 +1439,24 @@ class PreferencesDialog(QDialog):
             used_shortcuts: Dict[str, str] = {}
             for r in range(self.table_shortcuts.rowCount()):
                 act = self.table_shortcuts.item(r, 0).text()
-                key = self.table_shortcuts.item(r, 1).text().strip().upper()
-                if key in used_shortcuts:
-                    QMessageBox.warning(
-                        self,
-                        tr("dialog.shortcuts.conflict_title"),
-                        tr(
-                            "dialog.shortcuts.conflict",
-                            key=key,
-                            first=used_shortcuts[key],
-                            second=act,
-                        ),
-                    )
-                    return False
-                if key:
-                    used_shortcuts[key] = act
+                raw_key = self.table_shortcuts.item(r, 1).text().strip()
+                for alternative in shortcut_alternatives(raw_key):
+                    normalized = normalize_shortcut(alternative)
+                    if not normalized:
+                        continue
+                    if normalized in used_shortcuts:
+                        QMessageBox.warning(
+                            self,
+                            tr("dialog.shortcuts.conflict_title"),
+                            tr(
+                                "dialog.shortcuts.conflict",
+                                key=alternative.upper(),
+                                first=used_shortcuts[normalized],
+                                second=act,
+                            ),
+                        )
+                        return False
+                    used_shortcuts[normalized] = act
 
         current_app = self._collect_current_app_settings()
         prev_app = getattr(self, "_saved_app_settings", {})
