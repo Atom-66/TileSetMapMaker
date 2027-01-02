@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.6] - 2027-01-02
+
+### Fixed — Corrupt images are rejected on import and resources load without `embedded_resource`
+
+- **Import validation (`models/asset.py`, `core/asset_manager.py`):** `Asset.analyze_file_path()` now verifies and decodes images with PIL and returns zeroed metadata plus an `error` field instead of fabricated `32×32 RGBA` dimensions. `AssetManager.import_single_file()` validates the file before creating a library entry and returns `(None, False, "Nieprawidłowy/uszkodzony obraz: ...")` without touching `assets`, `hash_to_id` or the category tree, so text files renamed to `.png` and truncated images never enter the library.
+- **Safe embedded-resource access (`core/asset_manager.py`, `models/asset.py`):** `get_pixmap()`, `get_image()`, `read_asset_bytes()`, `has_asset_source()` and `Asset.to_dict()` read `embedded_resource` through `getattr(asset, "embedded_resource", None)`, preventing `AttributeError` for legacy/pickled/`Asset.__new__` objects while preserving disk and embedded-container loading.
+- **User feedback (`ui/tileset_palette_widget.py`, `ui/main_window.py`, `core/localization.py`):** Corrupt file imports now show a localized warning dialog in the library import dialog/drop path and a localized status-bar message on main-window drop; valid files import unchanged. Missing files keep the asset registered as `missing`.
+- **Regression tests (`tests/test_corrupt_image_import.py`):** Cover text-as-PNG and truncated PNG rejection with empty library, no fabricated dimensions, assets without `embedded_resource`, valid PNG/JPG/WEBP imports, multi-file/folder error reporting and missing-file preservation.
+
 ## [9.17.5] - 2027-01-02
 
 ### Fixed — Unsaved changes are confirmed before drag&drop and Import Map replace the project

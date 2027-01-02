@@ -61,7 +61,7 @@ from PyQt6.QtGui import (
 
 from ..models.asset import Asset, AssetType, TilesetConfig, SelectedSubTile
 from ..models.category import CategoryNode
-from ..core.asset_manager import AssetManager
+from ..core.asset_manager import AssetManager, INVALID_IMAGE_ERROR_PREFIX
 from ..core.config_manager import ConfigManager
 from ..core.manual_order import manual_order_key, move_items_before_after
 from ..core.rpg_autotile import RPGAutotile, SelectedAutotile
@@ -102,6 +102,16 @@ from .icons import IconFactory
 from ..core.localization import tr, get_localization
 
 logger = logging.getLogger("TilesetPalette")
+
+
+def format_import_error(file_path: str, error: str) -> str:
+    """Returns a localized, user-readable import error for dialogs/status bars."""
+    name = os.path.basename(file_path)
+    detail = (error or "").strip()
+    if detail.startswith(INVALID_IMAGE_ERROR_PREFIX):
+        detail = detail[len(INVALID_IMAGE_ERROR_PREFIX):].lstrip(": ").strip()
+        return tr("palette.import_invalid_image", name=name, error=detail)
+    return tr("palette.import_error_detail", name=name, error=detail)
 
 
 class ElidedLabel(QLabel):
@@ -3034,6 +3044,7 @@ class TilesetPaletteWidget(QWidget):
         first_added_asset = None
         imported_count = 0
         dup_count = 0
+        import_errors: list[str] = []
 
         # Single file import (can show slicer/import config if enabled)
         if len(files) == 1 and not import_cfg.get("skip_dialog_on_single", False):
@@ -3066,6 +3077,8 @@ class TilesetPaletteWidget(QWidget):
                     imported_count += 1
                 elif is_dup:
                     dup_count += 1
+                elif err:
+                    import_errors.append(format_import_error(f, err))
         else:
             # Multiple files (or skip dialog): apply global settings directly without prompting!
             def_cfg = TilesetConfig(
@@ -3100,12 +3113,20 @@ class TilesetPaletteWidget(QWidget):
                     imported_count += 1
                 elif is_dup:
                     dup_count += 1
+                elif err:
+                    import_errors.append(format_import_error(f, err))
 
         self.refresh_tilesets()
         if first_added_asset:
             self.set_active_asset(first_added_asset)
         self._auto_save_library()
 
+        if import_errors:
+            QMessageBox.warning(
+                self,
+                tr("palette.import_error_title"),
+                "\n\n".join(import_errors),
+            )
         if len(files) > 1:
             QMessageBox.information(
                 self,
@@ -3130,6 +3151,12 @@ class TilesetPaletteWidget(QWidget):
             target_category_path=target_category,
             force_asset_type=AssetType.TILESET,
         )
+        if err and not is_dup:
+            QMessageBox.warning(
+                self,
+                tr("palette.import_error_title"),
+                format_import_error(file_path, err),
+            )
         if asset:
             asset.tileset_config = TilesetConfig(
                 tile_width=import_cfg.get("default_tile_width", 32),

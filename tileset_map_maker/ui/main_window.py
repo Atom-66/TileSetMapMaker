@@ -28,7 +28,7 @@ from PyQt6.QtGui import QAction, QIcon, QKeySequence, QKeyEvent, QColor
 from ..models.project import Project
 from ..models.asset import Asset, AssetType, SelectedSubTile
 from ..models.layer import ItemType, MapItem
-from ..core.asset_manager import AssetManager
+from ..core.asset_manager import AssetManager, INVALID_IMAGE_ERROR_PREFIX
 from ..core.config_manager import ConfigManager
 from ..core.render_engine import RenderEngine
 from ..core.history import HistoryManager
@@ -47,7 +47,7 @@ from ..core.tools.object_tool import ObjectTool
 from ..core.tools.base import BaseTool
 from .icons import IconFactory
 from .map_canvas import MapCanvas
-from .tileset_palette_widget import ElidedLabel, TilesetPaletteWidget
+from .tileset_palette_widget import ElidedLabel, TilesetPaletteWidget, format_import_error
 from .map_tab_bar import MapTabBar
 from .properties_panel import PropertiesPanel
 from .history_panel import HistoryPanel
@@ -2092,8 +2092,18 @@ class MainWindow(QMainWindow):
                             self.tileset_palette.set_active_asset(asset)
                             self.tool_panel.select_tool_by_key("brush")
                             self.statusBar().showMessage(tr("status.imported_tileset", name=asset.name), 3000)
+                        elif err and not is_dup:
+                            self.statusBar().showMessage(
+                                format_import_error(p, err), 6000
+                            )
                 else:
-                    self.asset_manager.import_single_file(p, force_asset_type=AssetType.TILESET)
+                    _asset, _is_dup, err = self.asset_manager.import_single_file(
+                        p, force_asset_type=AssetType.TILESET
+                    )
+                    if err:
+                        self.statusBar().showMessage(
+                            format_import_error(p, err), 6000
+                        )
         self.tileset_palette.refresh_tilesets()
 
     def _copy_selection(self) -> None:

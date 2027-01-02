@@ -17,6 +17,7 @@ from ..models.category import CategoryTree
 logger = logging.getLogger("AssetManager")
 
 MAX_EMBEDDED_RESOURCE_BYTES = 128 * 1024 * 1024  # 128 MB per single embedded image
+INVALID_IMAGE_ERROR_PREFIX = "Nieprawidłowy/uszkodzony obraz"
 
 
 def ensure_autotile_registered(asset_manager, autotile):
@@ -155,10 +156,11 @@ class AssetManager(QObject):
             return False
         if asset.file_path and os.path.isfile(asset.file_path):
             return True
+        embedded_resource = getattr(asset, "embedded_resource", None)
         if (
-            asset.embedded_resource
+            embedded_resource
             and self._embedded_provider is not None
-            and self._embedded_provider.has_member(asset.embedded_resource)
+            and self._embedded_provider.has_member(embedded_resource)
         ):
             return True
         return False
@@ -174,12 +176,13 @@ class AssetManager(QObject):
                     return f.read()
             except OSError as exc:
                 logger.warning(f"read_asset_bytes disk read failed for {asset.file_path}: {exc}")
+        embedded_resource = getattr(asset, "embedded_resource", None)
         if (
-            asset.embedded_resource
+            embedded_resource
             and self._embedded_provider is not None
-            and self._embedded_provider.has_member(asset.embedded_resource)
+            and self._embedded_provider.has_member(embedded_resource)
         ):
-            return self._embedded_provider.read_bytes(asset.embedded_resource)
+            return self._embedded_provider.read_bytes(embedded_resource)
         return None
 
     def get_missing_assets(self) -> List[Asset]:
@@ -421,10 +424,11 @@ class AssetManager(QObject):
             return None
 
         has_disk = bool(asset.file_path and os.path.isfile(asset.file_path))
+        embedded_resource = getattr(asset, "embedded_resource", None)
         has_embedded = bool(
-            asset.embedded_resource
+            embedded_resource
             and self._embedded_provider is not None
-            and self._embedded_provider.has_member(asset.embedded_resource)
+            and self._embedded_provider.has_member(embedded_resource)
         )
 
         if not has_disk and not has_embedded:
@@ -470,8 +474,8 @@ class AssetManager(QObject):
                     logger.error(f"Failed to load image via PIL fallback for {asset.file_path}: {e}")
 
         if pixmap.isNull() and has_embedded and self._embedded_provider is not None:
-            raw_bytes = self._embedded_provider.read_bytes(asset.embedded_resource)
-            source_desc = f"embedded://{asset.embedded_resource}"
+            raw_bytes = self._embedded_provider.read_bytes(embedded_resource)
+            source_desc = f"embedded://{embedded_resource}"
             if raw_bytes:
                 pixmap = QPixmap()
                 if not pixmap.loadFromData(raw_bytes):
@@ -490,7 +494,7 @@ class AssetManager(QObject):
                             pixmap = QPixmap.fromImage(qimg)
                     except Exception as e:
                         logger.error(
-                            f"Failed to load embedded image {asset.embedded_resource} via PIL: {e}"
+                            f"Failed to load embedded image {embedded_resource} via PIL: {e}"
                         )
 
         if not pixmap.isNull():
@@ -508,7 +512,10 @@ class AssetManager(QObject):
             )
             return pixmap
 
-        logger.error(f"[TEXTURE_FAILED] Could not load texture for asset '{asset.name}' from {source_desc}")
+        logger.error(
+            f"[TEXTURE_FAILED] Could not load texture for asset "
+            f"'{getattr(asset, 'name', asset_id)}' from {source_desc}"
+        )
         self._missing_asset_ids.add(asset_id)
         if len(self._missing_asset_ids) > 4096:
             self._missing_asset_ids.pop()
@@ -620,6 +627,14 @@ class AssetManager(QObject):
         ext = os.path.splitext(file_path)[1].lower()
         if ext not in [".png", ".jpg", ".jpeg", ".bmp", ".webp"]:
             return None, False, f"Nieobsługiwany format pliku: {ext}"
+
+        file_info = Asset.analyze_file_path(file_path)
+        if file_info.get("error"):
+            return (
+                None,
+                False,
+                f"{INVALID_IMAGE_ERROR_PREFIX}: {file_info['error']}",
+            )
 
         content_hash = Asset.calculate_hash(file_path)
         if content_hash in self.hash_to_id:

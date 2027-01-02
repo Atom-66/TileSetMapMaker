@@ -369,27 +369,35 @@ class Asset:
         """
         Intelligently analyzes the imported file path:
         format, dimensions, color mode, alpha channel presence, and transparency.
+        Returns zeroed metadata plus an ``error`` field when the file cannot be
+        decoded as a valid image; never fabricates placeholder dimensions.
         """
         try:
             with Image.open(file_path) as img:
+                img.verify()
+            with Image.open(file_path) as img:
+                img.load()
+                width, height = img.size
+                if width <= 0 or height <= 0:
+                    raise ValueError("Image has invalid dimensions")
                 has_alpha = (
                     img.mode in ("RGBA", "LA")
                     or (img.mode == "P" and "transparency" in img.info)
                 )
                 return {
                     "format": img.format or "PNG",
-                    "width": img.width,
-                    "height": img.height,
+                    "width": width,
+                    "height": height,
                     "mode": img.mode,
                     "has_alpha": has_alpha,
                 }
         except Exception as e:
             return {
-                "format": "PNG",
-                "width": 32,
-                "height": 32,
-                "mode": "RGBA",
-                "has_alpha": True,
+                "format": None,
+                "width": 0,
+                "height": 0,
+                "mode": None,
+                "has_alpha": False,
                 "error": str(e),
             }
 
@@ -433,8 +441,9 @@ class Asset:
             "tileset_config": self.tileset_config.to_dict() if self.tileset_config else None,
             "file_info": self.file_info,
         }
-        if self.embedded_resource:
-            d["embedded_resource"] = self.embedded_resource
+        embedded_resource = getattr(self, "embedded_resource", None)
+        if embedded_resource:
+            d["embedded_resource"] = embedded_resource
         return d
 
     @classmethod

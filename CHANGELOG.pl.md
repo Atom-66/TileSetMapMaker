@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.17.6] - 2027-01-02
+
+### Naprawiono — Uszkodzone obrazy są odrzucane przy imporcie, a zasoby ładują się bez `embedded_resource`
+
+- **Walidacja importu (`models/asset.py`, `core/asset_manager.py`):** `Asset.analyze_file_path()` weryfikuje i dekoduje obraz przez PIL, a przy błędzie zwraca wyzerowane metadane z polem `error` zamiast wymyślonych wymiarów `32×32 RGBA`. `AssetManager.import_single_file()` waliduje plik przed utworzeniem wpisu i zwraca `(None, False, "Nieprawidłowy/uszkodzony obraz: ...")` bez dodawania do `assets`, `hash_to_id` ani drzewa kategorii, więc plik tekstowy z rozszerzeniem `.png` i ucięty obraz nigdy nie trafiają do biblioteki.
+- **Bezpieczny odczyt osadzonych zasobów (`core/asset_manager.py`, `models/asset.py`):** `get_pixmap()`, `get_image()`, `read_asset_bytes()`, `has_asset_source()` oraz `Asset.to_dict()` czytają `embedded_resource` przez `getattr(asset, "embedded_resource", None)`, co eliminuje `AttributeError` dla starych/picklowanych obiektów i `Asset.__new__`, zachowując ładowanie z dysku i kontenera.
+- **Komunikat dla użytkownika (`ui/tileset_palette_widget.py`, `ui/main_window.py`, `core/localization.py`):** Import uszkodzonego pliku pokazuje teraz zlokalizowane ostrzeżenie w dialogu importu/upuszczaniu do biblioteki oraz zlokalizowany komunikat na pasku stanu po upuszczeniu na okno główne; poprawne pliki importują się bez zmian. Brakujące pliki nadal pozostają w bibliotece jako `missing`.
+- **Testy regresyjne (`tests/test_corrupt_image_import.py`):** Obejmują odrzucenie pliku tekstowego jako `.png` i uciętego PNG przy pustej bibliotece, brak wymyślanych wymiarów, assety bez `embedded_resource`, import poprawnych PNG/JPG/WEBP, raportowanie błędów przy imporcie wielu plików/folderu oraz zachowanie braku pliku.
+
 ## [9.17.5] - 2027-01-02
 
 ### Naprawiono — Niezapisane zmiany są potwierdzane przed zastąpieniem projektu przez drag&drop i Import Map
