@@ -60,9 +60,9 @@ export const pl = {
         id: 'tools',
         icon: 'tools',
         size: 'wide',
-        title: 'Dziesięć narzędzi, jedna siatka kafli',
+        title: 'Jedenaście narzędzi, jedna siatka kafli',
         description:
-          'Pędzel, gumka, wypełnienie, linia, prostokąt, zaznaczenie, różdżka, narzędzie obiektów, pipeta i stempel — każde z własnym skrótem klawiszowym. Obracaj, odbijaj, zmieniaj rozmiar pędzla i losuj warianty bez powtórzeń.',
+          'Pędzel, gumka, wypełnienie, linia, prostokąt, zaznaczenie, różdżka, narzędzie obiektów, narzędzie kolizji, pipeta i stempel — każde z własnym skrótem klawiszowym. Obracaj, odbijaj, zmieniaj rozmiar pędzla i losuj warianty bez powtórzeń.',
         keysLabel: 'Skróty narzędzi',
         keys: [
           { key: 'B', label: 'Pędzel' },
@@ -73,6 +73,7 @@ export const pl = {
           { key: 'S', label: 'Zaznaczenie' },
           { key: 'W', label: 'Różdżka' },
           { key: 'V', label: 'Obiekty' },
+          { key: 'C', label: 'Kolizje' },
           { key: 'I', label: 'Pipeta' },
           { key: 'T', label: 'Stempel' },
         ],
@@ -168,7 +169,7 @@ export const pl = {
           'GIF / APNG',
           'Pakiet zasobów',
           'Zaznaczone kafle PNG / ZIP',
-          'Kopia sesji i odzyskiwanie',
+          'Autozapis i odzyskiwanie po awarii',
         ],
       },
       {

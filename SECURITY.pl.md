@@ -8,8 +8,8 @@ Poprawki bezpieczeństwa są dostarczane dla najnowszej stabilnej gałęzi wyda�
 
 | Wersja | Wsparcie |
 | ------ | -------- |
-| 6.x    | Tak      |
-| < 6.0  | Nie      |
+| 9.x    | Tak      |
+| < 9.0  | Nie      |
 
 ## Zgłaszanie podatności bezpieczeństwa
 

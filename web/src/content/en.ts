@@ -60,9 +60,9 @@ export const en = {
         id: 'tools',
         icon: 'tools',
         size: 'wide',
-        title: 'Ten tools, one tile grid',
+        title: 'Eleven tools, one tile grid',
         description:
-          'Brush, eraser, flood fill, line, rectangle, selection, magic wand, object tool, eyedropper and stamp — each with a single-key shortcut. Rotate, flip, resize the brush, or let the randomizer pick variants without repeats.',
+          'Brush, eraser, flood fill, line, rectangle, selection, magic wand, object tool, collision tool, eyedropper and stamp — each with a single-key shortcut. Rotate, flip, resize the brush, or let the randomizer pick variants without repeats.',
         keysLabel: 'Tool shortcuts',
         keys: [
           { key: 'B', label: 'Brush' },
@@ -73,6 +73,7 @@ export const en = {
           { key: 'S', label: 'Selection' },
           { key: 'W', label: 'Magic wand' },
           { key: 'V', label: 'Object' },
+          { key: 'C', label: 'Collision' },
           { key: 'I', label: 'Eyedropper' },
           { key: 'T', label: 'Stamp' },
         ],
@@ -168,7 +169,7 @@ export const en = {
           'GIF / APNG',
           'Game-ready bundle',
           'Selected tiles PNG / ZIP',
-          'Session backup & recovery',
+          'Autosave & crash recovery',
         ],
       },
       {

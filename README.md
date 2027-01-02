@@ -37,7 +37,7 @@ Pre-built standalone binaries (no Python installation required) are published au
 - **Integrity verification:** Compare checksums against `SHA256SUMS.txt` and its Ed25519 signature `SHA256SUMS.txt.sig` attached to every release. Note: the built-in Ed25519 manifest signature verifies release integrity for the updater and does not replace a Windows Authenticode code-signing certificate (Windows SmartScreen may still prompt for unsigned community builds).
 - **Automatic updates:** Built-in GitHub Releases updater with Ed25519 signature & SHA-256 verification, strict distribution-variant matching (`Windows Installed` updates via `Setup.exe`, `Windows Portable` updates via `Portable.exe` with synchronized versioned filename, `Linux AppImage` updates atomically with synchronized versioned filename), rollback, and configurable update modes in **Edit → Preferences → Updates** (or **Help → Check for Updates...**).
 
-All three packages include identical functionality (including compiled Rust Core) and full **English** and **Polski** interface translations — switch languages anytime in **Edit → Preferences → General**.
+All release packages include identical functionality (including compiled Rust Core) and full **English** and **Polski** interface translations — switch languages anytime in **Edit → Preferences → General**.
 
 ## Running from Source
 
@@ -69,7 +69,7 @@ QT_QPA_PLATFORM=offscreen python3 run_app.py --smoke-test
 - Collision editing on collision layers: dedicated tool for drawing rectangle/ellipse shapes with tile-grid snapping (optional free placement), selecting, moving, resizing and deleting shapes, blocking/trigger toggles, interaction labels and custom properties, full Undo/Redo, and collision-aware JSON/TMX export.
 - Paths Generator & Terrain Generator for rapid 2D level prototyping.
 - Interactive Minimap, Properties inspector with collapsible sections, and Operation History panel.
-- Automatic session backup and crash recovery.
+- Automatic autosave snapshots with crash recovery on startup.
 
 Select a tile or a region in **Paths Generator**. **Automatic** uses recognized original variants first and can synthesize missing connections. **Prebuilt Tiles** keeps missing connections empty for manual assignment. **Texture Synthesis** builds variants from the selection. For a known RPG Maker VX 2×3 source, choose its dedicated mode.
 
@@ -84,7 +84,7 @@ Select a tile or a region in **Paths Generator**. **Automatic** uses recognized 
 - Compact, adaptive **Tools** dock (auto-orients vertically on Left/Right, horizontally on Top/Bottom, wraps cleanly in narrow columns, and snaps to compact button width).
 - Unified, customizable **Main Toolbar** with dynamic multi-row wrapping and drag-and-drop category reordering.
 - Central **Theme System** with 4 built-in themes (*Dark*, *Studio Light*, *High Contrast*, *Forest Adventure*), custom Theme Editor, JSON theme import/export, live custom Accent Color picker (HEX/RGB + swatches), WCAG contrast checks, and global UI font scaling (8–20 pt).
-- Quick **Command Palette** (`Ctrl+K`) and full **English / Polish** localization.
+- Remappable **Keyboard Shortcuts** with conflict detection and a live reference dialog, quick **Command Palette** (`Ctrl+K`), and full **English / Polish** localization.
 
 ### Import & Export
 - Portable self-contained `.tmmap` v2 project container (embeds deduplicated tilesets, Paths, animated sprites, stamps, and `pixel_edits` for seamless Windows ↔ Linux sharing, with full backward compatibility for legacy `.tmmap` v1 JSON files and a built-in Missing Resources recovery dialog).
@@ -98,7 +98,7 @@ Select a tile or a region in **Paths Generator**. **Automatic** uses recognized 
 Since **v9.0.0**, TileSet Map Maker uses a hybrid architecture:
 - **Python + PyQt6** for UI, multi-monitor docking, themes, and project management, paired with **16×16 Static/Dynamic Chunk-Cached Rendering** (`ChunkCache` + in-place dirty-cell patching + viewport culling).
 - **Compiled Rust Core (`native/` → `tmm_native`, PyO3 + Rayon)** for compute-heavy pixel flood fill, non-destructive RGBA diffing, multi-core Paths tile feature & edge compatibility analysis, zero-copy map flood fill & magic wand selection (`grid_flood_fill_u8`), and alpha scanning, with an automatic pure-Python fallback.
-- **Zero-setup for end users:** Official Windows `.exe` and Linux `.AppImage` releases bundle the compiled Rust Core binary automatically — end users do not need Rust or Python installed.
+- **Zero-setup for end users:** Official Windows `.exe` and Linux releases (AppImage and Arch `.pkg.tar.zst`) bundle the compiled Rust Core binary automatically — end users do not need Rust or Python installed.
 - **Reproducible benchmarks:** Run `QT_QPA_PLATFORM=offscreen python3 benchmarks/run_benchmarks_v3.py` (results stored in `benchmarks/`).
 
 ## Building Locally

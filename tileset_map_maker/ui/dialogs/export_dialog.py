@@ -43,6 +43,11 @@ class ExportDialog(QDialog):
         self.resize(480, 380)
 
         self.custom_bg_hex = "#ffffff"
+        self._default_dir = os.path.dirname(self.project.file_path) if self.project.file_path else os.getcwd()
+        self._default_file = os.path.join(
+            self._default_dir, f"{self.project.name.replace(' ', '_')}.png"
+        )
+        self._last_file_path = self._default_file
 
         self._init_ui()
 
@@ -50,19 +55,18 @@ class ExportDialog(QDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
-        # Destination file path
+        # Destination file path (or output folder when exporting all maps)
         path_layout = QHBoxLayout()
         self.txt_path = QLineEdit()
-        default_dir = os.path.dirname(self.project.file_path) if self.project.file_path else os.getcwd()
-        default_file = os.path.join(default_dir, f"{self.project.name.replace(' ', '_')}.png")
-        self.txt_path.setText(default_file)
+        self.txt_path.setText(self._default_file)
         path_layout.addWidget(self.txt_path)
 
         btn_browse = QPushButton(" " + tr("button.browse"))
         btn_browse.setIcon(IconFactory.get_icon("folder-open", 14))
         btn_browse.clicked.connect(self._browse_path)
         path_layout.addWidget(btn_browse)
-        form.addRow(tr("dialog.export.path"), path_layout)
+        self.lbl_path = QLabel(tr("dialog.export.path"))
+        form.addRow(self.lbl_path, path_layout)
 
         # Scale Factor (for retro games: 1x, 2x, 4x, etc.)
         self.combo_scale = QComboBox()
@@ -75,6 +79,7 @@ class ExportDialog(QDialog):
         self.combo_scope = QComboBox()
         self.combo_scope.addItem(tr("dialog.export.scope_active"))
         self.combo_scope.addItem(tr("dialog.export.scope_all"))
+        self.combo_scope.currentIndexChanged.connect(self._on_scope_changed)
         form.addRow(tr("dialog.export.scope_label"), self.combo_scope)
 
         # Export area
@@ -117,7 +122,7 @@ class ExportDialog(QDialog):
                 rows=self.project.map_height,
                 width=w_px,
                 height=h_px,
-                tile_size=self.project.tile_size,
+                tile_size=f"{self.project.tile_width}×{self.project.tile_height}",
             )
         )
         self.lbl_info.setProperty("infoText", True)
@@ -140,7 +145,39 @@ class ExportDialog(QDialog):
         btn_layout.addWidget(btn_export)
         layout.addLayout(btn_layout)
 
+    def _is_all_maps_scope(self) -> bool:
+        return self.combo_scope.currentIndex() == 1
+
+    def _on_scope_changed(self, index: int) -> None:
+        current = self.txt_path.text().strip()
+        if index == 1:
+            if current and current.lower().endswith(".png"):
+                self._last_file_path = current
+                current = os.path.dirname(current) or "."
+            elif not current:
+                current = self._default_dir
+            self.lbl_path.setText(tr("dialog.export.path_directory"))
+            self.txt_path.setText(current)
+        else:
+            self.lbl_path.setText(tr("dialog.export.path"))
+            if not current or os.path.isdir(current):
+                base = os.path.basename(self._last_file_path) or f"{self.project.name.replace(' ', '_')}.png"
+                current = os.path.join(current or self._default_dir, base)
+            elif not current.lower().endswith(".png"):
+                current += ".png"
+            self._last_file_path = current
+            self.txt_path.setText(current)
+
     def _browse_path(self) -> None:
+        if self._is_all_maps_scope():
+            directory = QFileDialog.getExistingDirectory(
+                self,
+                tr("dialog.export.browse_dir_title"),
+                self.txt_path.text().strip() or self._default_dir,
+            )
+            if directory:
+                self.txt_path.setText(directory)
+            return
         path, _ = QFileDialog.getSaveFileName(
             self,
             tr("dialog.export.browse_title"),
@@ -148,6 +185,9 @@ class ExportDialog(QDialog):
             tr("dialog.export.png_filter"),
         )
         if path:
+            if not path.lower().endswith(".png"):
+                path += ".png"
+            self._last_file_path = path
             self.txt_path.setText(path)
 
     def _on_transparent_toggled(self, checked: bool) -> None:
@@ -210,26 +250,38 @@ class ExportDialog(QDialog):
             "crop_to_content": crop,
             "scale": scale,
         }
-        if self.combo_scope.currentIndex() == 1:
+        export_all = self._is_all_maps_scope()
+        if export_all:
+            output_dir = out_path
+            if out_path.lower().endswith(".png"):
+                output_dir = os.path.dirname(out_path) or "."
             ok = ProjectIO.export_maps_png(
                 project=self.project,
                 render_engine=self.render_engine,
-                output_dir=os.path.dirname(out_path) or ".",
+                output_dir=output_dir,
                 **export_options,
             )
+            success_path = output_dir
         else:
+            if not out_path.lower().endswith(".png"):
+                out_path += ".png"
+                self.txt_path.setText(out_path)
             ok = ProjectIO.export_png(
                 project=self.project,
                 render_engine=self.render_engine,
                 file_path=out_path,
                 **export_options,
             )
+            success_path = out_path
 
         if ok:
             QMessageBox.information(
                 self,
                 tr("dialog.export.success_title"),
-                tr("dialog.export.success", path=out_path),
+                tr(
+                    "dialog.export.success_all" if export_all else "dialog.export.success",
+                    path=success_path,
+                ),
             )
             self.accept()
         else:

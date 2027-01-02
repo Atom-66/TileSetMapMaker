@@ -37,7 +37,7 @@ Gotowe, samodzielne paczki (bez konieczności instalowania Pythona) są publikow
 - **Weryfikacja integralności:** Porównaj sumy kontrolne z plikiem `SHA256SUMS.txt` oraz jego podpisem Ed25519 `SHA256SUMS.txt.sig` dołączanymi do każdego wydania. Uwaga: wbudowany podpis Ed25519 manifestu weryfikuje integralność paczek w aktualizatorze, ale nie zastępuje certyfikatu Windows Authenticode (Windows SmartScreen może nadal wyświetlać ostrzeżenie dla niepodpisanych certyfikatem wydań społecznościowych).
 - **Automatyczne aktualizacje:** Wbudowany system aktualizacji z GitHub Releases z weryfikacją podpisu Ed25519 i sum kontrolnych SHA-256, ścisłym dopasowaniem wariantu dystrybucji (`Windows (zainstalowany)` aktualizuje się przez `Setup.exe`, `Windows Portable` przez `Portable.exe` z synchronizacją nazwy pliku, `Linux AppImage` atomowo z synchronizacją nazwy pliku), rollbackiem oraz konfiguracją trybów w **Edycja → Preferencje → Aktualizacje** (lub **Pomoc → Sprawdź aktualizacje...**).
 
-Wszystkie trzy warianty zawierają identyczną funkcjonalność (w tym skompilowany Rust Core) oraz pełne tłumaczenie **English** i **Polski** — język można przełączyć w dowolnym momencie w **Edycja → Preferencje → Ogólne**.
+Wszystkie warianty wydania zawierają identyczną funkcjonalność (w tym skompilowany Rust Core) oraz pełne tłumaczenie **English** i **Polski** — język można przełączyć w dowolnym momencie w **Edycja → Preferencje → Ogólne**.
 
 ## Uruchamianie ze źródeł
 
@@ -69,7 +69,7 @@ QT_QPA_PLATFORM=offscreen python3 run_app.py --smoke-test
 - Edycja kolizji na warstwach kolizji: dedykowane narzędzie do rysowania prostokątów i elips z przyciąganiem do siatki kafelków (opcjonalnie swobodnie), zaznaczanie, przesuwanie, zmiana rozmiaru i usuwanie kształtów, przełączniki blokująca/trigger, etykiety interakcji i własne właściwości, pełne Undo/Redo oraz eksport kolizji do JSON/TMX.
 - Generator ścieżek (Paths) oraz generator terenu (Terrain Generator) do szybkiego prototypowania poziomów 2D.
 - Interaktywna Minimapa, inspektor Właściwości ze zwijanymi sekcjami oraz panel Historii operacji.
-- Automatyczne kopie zapasowe sesji i odzyskiwanie po awarii.
+- Automatyczne migawki autozapisu z odzyskiwaniem po awarii przy starcie.
 
 Zaznacz kafelek lub obszar w **Generatorze ścieżek**. Tryb **Automatyczny** najpierw wykorzystuje rozpoznane oryginały i może uzupełnić brakujące połączenia przez syntezę. Tryb **Gotowe kafelki** pozostawia braki do ręcznego przypisania. **Synteza tekstury** tworzy warianty z zaznaczenia. Dla znanego układu RPG Maker VX 2×3 wybierz jego dedykowany tryb.
 
@@ -84,7 +84,7 @@ Zaznacz kafelek lub obszar w **Generatorze ścieżek**. Tryb **Automatyczny** na
 - Kompaktowy, adaptacyjny panel **Narzędzia** (automatyczna orientacja pionowa po lewej/prawej, pozioma na górze/dole, zawijanie w wąskich kolumnach i dokładne dopasowanie szerokości do przycisków).
 - Jeden dynamiczny, konfigurowalny **Główny pasek narzędzi** z automatycznym zawijaniem do kolejnych rzędów i przestawianiem kategorii metodą przeciągnij i upuść.
 - Centralny **System motywów** z 4 motywami wbudowanymi (*Dark*, *Studio Light*, *High Contrast*, *Forest Adventure*), edytorem własnych motywów, importem/eksportem JSON, wyborem dowolnego koloru akcentu (HEX/RGB + skróty), sprawdzaniem kontrastu WCAG oraz skalowaniem czcionki interfejsu (8–20 pt).
-- Szybka **Paleta poleceń** (`Ctrl+K`) oraz pełna obsługa języków **English / Polski**.
+- Konfigurowalne **Skróty klawiszowe** z wykrywaniem konfliktów i bieżącym oknem podglądu, szybka **Paleta poleceń** (`Ctrl+K`) oraz pełna obsługa języków **English / Polski**.
 
 ### Import i eksport
 - Przenośny, samowystarczalny format projektu `.tmmap` v2 (osadza zdeduplikowane tilesety, Ścieżki, animowane sprite'y, stemple oraz `pixel_edits` dla bezproblemowego przenoszenia Windows ↔ Linux, z pełną kompatybilnością wsteczną wobec starszych plików `.tmmap` v1 JSON oraz wbudowanym oknem odzyskiwania brakujących zasobów).
@@ -98,7 +98,7 @@ Zaznacz kafelek lub obszar w **Generatorze ścieżek**. Tryb **Automatyczny** na
 Od wersji **v9.0.0** TileSet Map Maker wykorzystuje architekturę hybrydową:
 - **Python + PyQt6** do interfejsu, dokowania na wielu monitorach, motywów i zarządzania projektami, w połączeniu z **renderowaniem kafelkowym z podziałem Static/Dynamic Chunk Cache (16×16)** (`ChunkCache` + częściowa aktualizacja brudnych kafelków in-place + viewport culling).
 - **Kompilowany silnik Rust Core (`native/` → `tmm_native`, PyO3 + Rayon)** do obliczeniowo wymagających operacji: Flood Fill i diff RGBA w Edytorze pikselowym, wielowątkowej analizy cech i zgodności krawędzi w generatorze Paths, zero-copy Flood Fill i Różdżki (`grid_flood_fill_u8`) oraz skanowania przezroczystości — z automatycznym mechanizmem awaryjnym w czystym Pythonie.
-- **Brak wymagań dla użytkownika końcowego:** Oficjalne paczki Windows `.exe` i Linux `.AppImage` zawierają gotowy, skompilowany moduł Rust Core — użytkownik nie musi instalować Rusta ani Pythona.
+- **Brak wymagań dla użytkownika końcowego:** Oficjalne wydania Windows `.exe` i Linux (AppImage oraz pakiet Arch `.pkg.tar.zst`) zawierają gotowy, skompilowany moduł Rust Core — użytkownik nie musi instalować Rusta ani Pythona.
 - **Powtarzalne benchmarki:** Uruchom `QT_QPA_PLATFORM=offscreen python3 benchmarks/run_benchmarks_v3.py` (wyniki w katalogu `benchmarks/`).
 
 ## Budowanie lokalne

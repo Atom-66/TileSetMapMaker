@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.20.7] - 2027-01-02
+
+### Naprawiono — Aktualna dokumentacja, poprawność dialogu eksportu i spójność strony/dokumentów
+
+- **Dokumentacja zgodna z kodem (`README.md`, `README.pl.md`, `RELEASING.md`, `RELEASING.pl.md`, `SECURITY.md`, `SECURITY.pl.md`):** README opisuje faktyczne migawki autozapisu z odzyskiwaniem po awarii przy starcie, konfigurowalne skróty klawiszowe z wykrywaniem konfliktów oraz wszystkie publikowane formaty paczek, w tym pakiet Arch `.pkg.tar.zst` (zamiast sztywnego „trzy paczki”). RELEASING dokumentuje zmianę `pkgver` w `packaging/arch/PKGBUILD`, zasób pakietu Arch, pliki `SHA256SUMS.txt.sig` oraz `update-manifest.json`/`.sig` i aktualne przykłady 9.x; SECURITY wskazuje bieżącą wspieraną serię 9.x.
+- **Treści funkcji na stronie (`web/src/content/en.ts`, `web/src/content/pl.ts`):** lista narzędzi zawiera teraz narzędzie kolizji (`C`) — jedenaście zamiast dziesięciu narzędzi — a chip eksportu opisuje autozapis z odzyskiwaniem po awarii.
+- **Dialog eksportu PNG (`ui/dialogs/export_dialog.py`, `core/localization.py`):** etykieta informacyjna pokazuje rzeczywiste wymiary kafelka (`tile_width×tile_height`, np. `32×48`) zamiast kwadratu; przełączenie zakresu na **Wszystkie mapy** zmienia ścieżkę docelową w katalog wyjściowy (etykieta, dialog wyboru katalogu, katalog używany przez `export_maps_png`), powrót przywraca ścieżkę pliku `.png`, a komunikat sukcesu dla **Wszystkie mapy** podaje katalog docelowy zamiast ścieżki pliku. Nowe klucze EN/PL: `dialog.export.path_directory`, `dialog.export.browse_dir_title`, `dialog.export.success_all`.
+- **Weryfikacja:** `scripts/check_i18n.py` przechodzi (2031 kluczy EN/PL, 6 par dokumentów), `tests.test_phase1_integrity` + `tests.test_preferences_system` przechodzą (8 testów), `run_app.py --smoke-test` kończy się kodem 0, `scripts/run_tests_parallel.py --workers 6` zalicza wszystkie 119 modułów testów, a `web/scripts/check-locales.mjs` potwierdza zgodność treści EN/PL.
+
 ## [9.20.6] - 2027-01-02
 
 ### Naprawiono — Aktualizacja nieaktualnych testów do formatu `.tmmap` v2 (ZIP), bieżących tłumaczeń i trybu testowego

@@ -8,8 +8,8 @@ Security fixes are provided for the latest stable release series:
 
 | Version | Supported |
 | ------- | --------- |
-| 6.x     | Yes       |
-| < 6.0   | No        |
+| 9.x     | Yes       |
+| < 9.0   | No        |
 
 ## Reporting a Vulnerability
 

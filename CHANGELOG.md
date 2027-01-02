@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.20.7] - 2027-01-02
+
+### Fixed — Up-to-date documentation, export dialog accuracy and web/docs alignment
+
+- **Documentation matches the code (`README.md`, `README.pl.md`, `RELEASING.md`, `RELEASING.pl.md`, `SECURITY.md`, `SECURITY.pl.md`):** README describes the actual autosave snapshots with startup crash recovery, remappable keyboard shortcuts with conflict detection, and all shipped package formats including the Arch `.pkg.tar.zst` package (instead of a fixed "three packages" wording). RELEASING documents the `packaging/arch/PKGBUILD` version bump, the Arch package asset, `SHA256SUMS.txt.sig` and `update-manifest.json`/`.sig` assets and current 9.x examples; SECURITY lists the current supported 9.x series.
+- **Website feature copy (`web/src/content/en.ts`, `web/src/content/pl.ts`):** tool list now includes the Collision tool (`C`) — eleven tools instead of ten — and the export feature chip describes autosave with crash recovery.
+- **PNG export dialog (`ui/dialogs/export_dialog.py`, `core/localization.py`):** the info label shows real tile dimensions (`tile_width×tile_height`, e.g. `32×48`) instead of a square; switching export scope to **All maps** now turns the destination into an output folder (label, directory browse dialog, folder used by `export_maps_png`), switching back restores a `.png` file path, and the success message for **All maps** reports the output folder instead of a file path. New EN/PL keys: `dialog.export.path_directory`, `dialog.export.browse_dir_title`, `dialog.export.success_all`.
+- **Verification:** `scripts/check_i18n.py` passes (2031 EN/PL keys, 6 bilingual doc pairs), `tests.test_phase1_integrity` + `tests.test_preferences_system` pass (8 tests), `run_app.py --smoke-test` exits 0, `scripts/run_tests_parallel.py --workers 6` passes all 119 test modules, and `web/scripts/check-locales.mjs` reports EN/PL content in sync.
+
 ## [9.20.6] - 2027-01-02
 
 ### Fixed — Outdated tests updated to the v2 `.tmmap` ZIP format, current translations and test-mode startup
