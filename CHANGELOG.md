@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.11] - 2027-01-02
+
+### Fixed — TMX export: layer groups, empty layers and unmapped tiles
+
+- **Layer groups in TMX export (`core/external_formats.py`):** layer groups are exported as `<group>` elements preserving hierarchy, group id, visibility, opacity, offsets, lock state and custom properties, with child layers nested inside instead of being skipped. `TiledTMX.import_project()` restores saved group ids and strips internal `tileset_map_maker.*` properties from group properties, so a hidden group survives the round-trip and its children stay effectively hidden with the correct effective opacity and offsets.
+- **Empty layers are no longer dropped:** every tile layer (including layers without tiles) is written as `<layer>` with all-zero data plus name, visibility, opacity, offsets, lock state and properties; empty object/collision layers are written as `<objectgroup>` with the same metadata. Round-trip import preserves their names, types, properties and ids.
+- **Missing GID mapping raises instead of silently writing 0:** a tile whose `(asset_id, source_x, source_y)` has no TMX GID mapping (custom sub-rect, unknown or missing asset) now raises `ExternalFormatError` naming the layer and the asset instead of disappearing from the exported map.
+- **Paired `<layer>`/`<objectgroup>` metadata (`core/external_formats.py`):** when an `<objectgroup>` references an already imported layer through `tileset_map_maker.layer_id` (a layer with both tiles and objects), its metadata no longer overwrites the `<layer>` values.
+- **Regression tests (`tests/test_tmx_export_group_visibility.py`):** hidden group round-trip with effective visibility/opacity/offset and rendering check, empty tile and collision layer metadata, unmapped tile/asset exceptions with layer and asset names, and objectgroup not overriding paired layer metadata.
+
 ## [9.17.10] - 2027-01-02
 
 ### Fixed — Undoable object property edits and values containing commas

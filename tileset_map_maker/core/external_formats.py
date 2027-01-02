@@ -9,7 +9,7 @@ import struct
 import xml.etree.ElementTree as ET
 import zlib
 from pathlib import PureWindowsPath
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt6.QtGui import QImageReader
 
@@ -552,28 +552,74 @@ class TiledTMX:
         except Exception:
             pass
 
+        asset_names = {asset.id: asset.name for asset in assets}
+        layer_index_by_id = {
+            layer.id: index for index, layer in enumerate(map_model.layers)
+        }
+        layers_by_group: Dict[str, List[Any]] = {}
+        root_layers: List[Any] = []
         for layer in map_model.layers:
+            parent_id = getattr(layer, "group_id", None)
+            if parent_id and parent_id in layer_index_by_id and parent_id != layer.id:
+                layers_by_group.setdefault(parent_id, []).append(layer)
+            else:
+                root_layers.append(layer)
+        emitted_layer_ids: set = set()
+
+        def add_common_layer_attributes(node: ET.Element, layer: Any) -> None:
+            node.set("visible", "1" if layer.visible else "0")
+            node.set("opacity", str(layer.opacity))
+            node.set("offsetx", str(layer.offset_x))
+            node.set("offsety", str(layer.offset_y))
+            node.set("locked", "1" if layer.locked else "0")
+            properties = dict(layer.properties)
+            properties.update({
+                "tileset_map_maker.layer_type": layer.layer_type,
+                "tileset_map_maker.layer_id": layer.id,
+            })
+            cls._add_properties(node, properties)
+
+        def export_layer(parent_node: ET.Element, layer: Any) -> None:
+            nonlocal next_object_id
+            if layer.id in emitted_layer_ids:
+                return
+            emitted_layer_ids.add(layer.id)
             if layer.is_group:
-                continue
-            if layer.tiles:
+                group_node = ET.SubElement(
+                    parent_node,
+                    "group",
+                    id=str(layer_index_by_id.get(layer.id, 0) + 1),
+                    name=layer.name,
+                )
+                group_properties = dict(layer.properties)
+                group_properties["tileset_map_maker.layer_id"] = layer.id
+                group_properties["tileset_map_maker.layer_type"] = "group"
+                group_node.set("visible", "1" if layer.visible else "0")
+                group_node.set("opacity", str(layer.opacity))
+                group_node.set("offsetx", str(layer.offset_x))
+                group_node.set("offsety", str(layer.offset_y))
+                group_node.set("locked", "1" if layer.locked else "0")
+                cls._add_properties(group_node, group_properties)
+                for child in layers_by_group.get(layer.id, []):
+                    export_layer(group_node, child)
+                return
+
+            has_objects = bool(layer.objects) or bool(layer.collisions)
+            emit_tile_layer = layer.layer_type == "tile" or bool(layer.tiles)
+            emit_object_group = layer.layer_type in ("object", "collision") or has_objects
+            if not emit_tile_layer and not emit_object_group:
+                emit_tile_layer = True
+
+            if emit_tile_layer:
                 layer_node = ET.SubElement(
-                    root,
+                    parent_node,
                     "layer",
-                    id=str(map_model.layers.index(layer) + 1),
+                    id=str(layer_index_by_id.get(layer.id, 0) + 1),
                     name=layer.name,
                     width=str(map_model.map_width),
                     height=str(map_model.map_height),
-                    visible="1" if layer.visible else "0",
-                    opacity=str(layer.opacity),
-                    offsetx=str(layer.offset_x),
-                    offsety=str(layer.offset_y),
                 )
-                layer_properties = dict(layer.properties)
-                layer_properties.update({
-                        "tileset_map_maker.layer_type": layer.layer_type,
-                        "tileset_map_maker.layer_id": layer.id,
-                    })
-                cls._add_properties(layer_node, layer_properties)
+                add_common_layer_attributes(layer_node, layer)
                 values: List[int] = [0] * (
                     map_model.map_width * map_model.map_height
                 )
@@ -591,92 +637,102 @@ class TiledTMX:
                         )
                         gid = pixel_edit_gid_lookup.get(pe_sig, 0)
                     if not gid:
-                        gid = gid_lookup.get((item.asset_id, item.source_x, item.source_y), 0)
+                        gid = gid_lookup.get(
+                            (item.asset_id, item.source_x, item.source_y), 0
+                        )
+                    if not gid:
+                        asset_label = asset_names.get(item.asset_id, item.asset_id or "?")
+                        raise ExternalFormatError(
+                            f"Kafelek w warstwie '{layer.name}' (asset '{asset_label}', "
+                            f"źródło {item.source_x},{item.source_y}) nie ma mapowania na GID TMX."
+                        )
                     tile_properties = item.properties.get("tiled_tile_properties")
-                    if gid and isinstance(tile_properties, dict) and tile_properties:
+                    if isinstance(tile_properties, dict) and tile_properties:
                         existing = tile_properties_by_gid.get(gid)
                         if existing is not None and existing != tile_properties:
                             raise ExternalFormatError(
                                 f"Tileset GID {gid} ma sprzeczne właściwości kafelka."
                             )
                         tile_properties_by_gid[gid] = dict(tile_properties)
-                    gid = cls.encode_gid_flags(gid, item.rotation, item.flip_x, item.flip_y)
+                    gid = cls.encode_gid_flags(
+                        gid, item.rotation, item.flip_x, item.flip_y
+                    )
                     if 0 <= col < map_model.map_width and 0 <= row < map_model.map_height:
                         values[row * map_model.map_width + col] = gid
                 data = ET.SubElement(layer_node, "data", encoding="csv")
                 data.text = ",".join(str(value) for value in values)
 
-            object_group = ET.SubElement(
-                root,
-                "objectgroup",
-                name=f"{layer.name} Objects",
-                visible="1" if layer.visible else "0",
-                opacity=str(layer.opacity),
-                offsetx=str(layer.offset_x),
-                offsety=str(layer.offset_y),
-            )
-            object_group_properties = dict(layer.properties)
-            object_group_properties.update({
-                    "tileset_map_maker.layer_type": layer.layer_type,
-                    "tileset_map_maker.layer_id": layer.id,
-                })
-            cls._add_properties(object_group, object_group_properties)
-            for obj in layer.objects:
-                x, y = obj.get_pixel_pos(
-                    getattr(map_model, "tile_width", map_model.tile_size),
-                    getattr(map_model, "tile_height", map_model.tile_size),
+            if emit_object_group:
+                object_group = ET.SubElement(
+                    parent_node,
+                    "objectgroup",
+                    name=(
+                        f"{layer.name} Objects"
+                        if has_objects
+                        else layer.name
+                    ),
                 )
-                object_node = ET.SubElement(
-                    object_group,
-                    "object",
-                    id=str(next_object_id),
-                    name=obj.object_type or obj.id,
-                    type=obj.object_type,
-                    x=str(x),
-                    y=str(y),
-                    width=str(obj.dest_w * abs(obj.scale_x)),
-                    height=str(obj.dest_h * abs(obj.scale_y)),
-                    rotation=str(obj.rotation),
-                )
-                next_object_id += 1
-                props = dict(obj.properties)
-                props.update(
-                    {
-                        "tileset_map_maker.object_id": obj.id,
-                        "tileset_map_maker.asset_id": obj.asset_id,
-                        "tileset_map_maker.source_x": obj.source_x,
-                        "tileset_map_maker.source_y": obj.source_y,
-                        "tileset_map_maker.interaction_label": obj.interaction_label,
-                        "tileset_map_maker.interaction_radius": obj.interaction_radius,
-                    }
-                )
-                cls._add_properties(object_node, props)
-            for collision in layer.collisions:
-                object_node = ET.SubElement(
-                    object_group,
-                    "object",
-                    id=str(next_object_id),
-                    name=collision.interaction_label or "Collision",
-                    type="collision",
-                    x=str(collision.x),
-                    y=str(collision.y),
-                    width=str(collision.width),
-                    height=str(collision.height),
-                )
-                next_object_id += 1
-                if collision.shape == CollisionShape.ELLIPSE:
-                    ET.SubElement(object_node, "ellipse")
-                cls._add_properties(
-                    object_node,
-                    {
-                        **collision.properties,
-                        "tileset_map_maker.blocking": collision.blocking,
-                        "tileset_map_maker.trigger": collision.trigger,
-                        "tileset_map_maker.collision_id": collision.id,
-                    },
-                )
-            if len(object_group) == 0:
-                root.remove(object_group)
+                add_common_layer_attributes(object_group, layer)
+                for obj in layer.objects:
+                    x, y = obj.get_pixel_pos(
+                        getattr(map_model, "tile_width", map_model.tile_size),
+                        getattr(map_model, "tile_height", map_model.tile_size),
+                    )
+                    object_node = ET.SubElement(
+                        object_group,
+                        "object",
+                        id=str(next_object_id),
+                        name=obj.object_type or obj.id,
+                        type=obj.object_type,
+                        x=str(x),
+                        y=str(y),
+                        width=str(obj.dest_w * abs(obj.scale_x)),
+                        height=str(obj.dest_h * abs(obj.scale_y)),
+                        rotation=str(obj.rotation),
+                    )
+                    next_object_id += 1
+                    props = dict(obj.properties)
+                    props.update(
+                        {
+                            "tileset_map_maker.object_id": obj.id,
+                            "tileset_map_maker.asset_id": obj.asset_id,
+                            "tileset_map_maker.source_x": obj.source_x,
+                            "tileset_map_maker.source_y": obj.source_y,
+                            "tileset_map_maker.interaction_label": obj.interaction_label,
+                            "tileset_map_maker.interaction_radius": obj.interaction_radius,
+                        }
+                    )
+                    cls._add_properties(object_node, props)
+                for collision in layer.collisions:
+                    object_node = ET.SubElement(
+                        object_group,
+                        "object",
+                        id=str(next_object_id),
+                        name=collision.interaction_label or "Collision",
+                        type="collision",
+                        x=str(collision.x),
+                        y=str(collision.y),
+                        width=str(collision.width),
+                        height=str(collision.height),
+                    )
+                    next_object_id += 1
+                    if collision.shape == CollisionShape.ELLIPSE:
+                        ET.SubElement(object_node, "ellipse")
+                    cls._add_properties(
+                        object_node,
+                        {
+                            **collision.properties,
+                            "tileset_map_maker.blocking": collision.blocking,
+                            "tileset_map_maker.trigger": collision.trigger,
+                            "tileset_map_maker.collision_id": collision.id,
+                        },
+                    )
+
+        for root_layer in root_layers:
+            export_layer(root, root_layer)
+        for layer in map_model.layers:
+            if layer.id not in emitted_layer_ids:
+                export_layer(root, layer)
 
         for gid, properties in tile_properties_by_gid.items():
             tileset = gid_to_tileset.get(gid)
@@ -1021,11 +1077,23 @@ class TiledTMX:
         def collect_layers(parent, group_id=None, offset_x=0.0, offset_y=0.0):
             for node in parent:
                 if node.tag == "group":
+                    props = cls._properties(node)
+                    group_properties = {
+                        key: value
+                        for key, value in props.items()
+                        if key not in {
+                            "tileset_map_maker.layer_type",
+                            "tileset_map_maker.layer_id",
+                        }
+                    }
                     group = project.add_group(node.get("name", "Group"), group_id)
+                    saved_group_id = str(props.get("tileset_map_maker.layer_id", ""))
+                    if saved_group_id:
+                        group.id = saved_group_id
                     group.visible = node.get("visible", "1") == "1"
                     group.opacity = float(node.get("opacity", "1"))
                     group.locked = node.get("locked", "0") == "1"
-                    group.properties = cls._properties(node)
+                    group.properties = group_properties
                     layer_document_order[group.id] = len(layer_nodes)
                     layer_nodes.append((node, group_id, offset_x, offset_y))
                     collect_layers(
@@ -1162,6 +1230,7 @@ class TiledTMX:
             group_offset_y = float(group.get("offsety", "0")) + offset_y
             requested_id = str(props.get("tileset_map_maker.layer_id", ""))
             layer = layer_lookup.get(requested_id)
+            existing_layer = layer is not None
             if not layer:
                 layer = project.add_layer(
                     group.get("name", "Objects"),
@@ -1172,12 +1241,13 @@ class TiledTMX:
                 )
                 if requested_id:
                     layer.id = requested_id
-            layer.visible = group.get("visible", "1") == "1"
-            layer.opacity = float(group.get("opacity", "1"))
-            layer.locked = group.get("locked", "0") == "1"
-            layer.offset_x = group_offset_x
-            layer.offset_y = group_offset_y
-            layer.properties = layer_properties
+            if not existing_layer:
+                layer.visible = group.get("visible", "1") == "1"
+                layer.opacity = float(group.get("opacity", "1"))
+                layer.locked = group.get("locked", "0") == "1"
+                layer.offset_x = group_offset_x
+                layer.offset_y = group_offset_y
+                layer.properties = layer_properties
             group_order = order
             layer_document_order[layer.id] = min(
                 layer_document_order.get(layer.id, group_order), group_order

@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.17.11] - 2027-01-02
+
+### Naprawiono — Eksport TMX: grupy warstw, puste warstwy i kafelki bez GID
+
+- **Grupy warstw w eksporcie TMX (`core/external_formats.py`):** grupy warstw są eksportowane jako elementy `<group>` z zachowaniem hierarchii, id grupy, widoczności, przezroczystości, przesunięć, blokady i właściwości, a warstwy potomne są zagnieżdżane w grupie zamiast być pomijane. `TiledTMX.import_project()` odtwarza zapisane id grup i usuwa wewnętrzne właściwości `tileset_map_maker.*` z właściwości grupy, więc ukryta grupa przetrwa round-trip, a jej dzieci pozostają efektywnie ukryte z poprawną efektywną przezroczystością i przesunięciem.
+- **Puste warstwy nie są już gubione:** każda warstwa kafelków (także bez kafelków) jest zapisywana jako `<layer>` z danymi złożonymi z zer oraz nazwą, widocznością, przezroczystością, przesunięciami, blokadą i właściwościami; puste warstwy obiektów/kolizji są zapisywane jako `<objectgroup>` z tymi samymi metadanymi. Ponowny import zachowuje ich nazwy, typy, właściwości i id.
+- **Brak mapowania na GID kończy się wyjątkiem zamiast cichego 0:** kafelek, którego `(asset_id, source_x, source_y)` nie ma mapowania GID TMX (niestandardowy sub-rect, nieznany lub brakujący asset), podnosi teraz `ExternalFormatError` z nazwą warstwy i assetu zamiast znikać z wyeksportowanej mapy.
+- **Metadane pary `<layer>`/`<objectgroup>` (`core/external_formats.py`):** gdy `<objectgroup>` wskazuje przez `tileset_map_maker.layer_id` już zaimportowaną warstwę (warstwa z kafelkami i obiektami), jego metadane nie nadpisują już wartości `<layer>`.
+- **Testy regresyjne (`tests/test_tmx_export_group_visibility.py`):** round-trip ukrytej grupy z efektywną widocznością/przezroczystością/przesunięciem i sprawdzeniem renderowania, metadane pustych warstw kafelków i kolizji, wyjątki dla nieznanego kafelka/assetu z nazwami, oraz brak nadpisywania metadanych warstwy przez sparowany objectgroup.
+
 ## [9.17.10] - 2027-01-02
 
 ### Naprawiono — Odwracalna edycja właściwości obiektu i wartości z przecinkami
