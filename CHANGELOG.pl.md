@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.18.1] - 2027-01-02
+
+### Naprawiono — Import TMX zachowuje niekwadratowe kafelki (tilewidth != tileheight)
+
+- **Prostokątna siatka mapy przy imporcie (`core/external_formats.py`):** `TiledTMX.import_project()` tworzy teraz projekt z `tile_size=tile_width`, `tile_width=tile_width` i `tile_height=tile_height` zamiast spłaszczać mapę do `tile_width × tile_width`. Mapa TMX 32×48 zachowuje `map.tile_width == 32`, `map.tile_height == 48`, a zaimportowane kafelki mają `source_w == 32`, `source_h == 48`, `dest_w == 32`, `dest_h == 48`.
+- **Spójna matematyka Y:** obiekty-kafelki przeliczają pozycję pikselową na wiersz przez `tile_height` (`int(y // tile_height)`) zamiast `tile_width`, więc obiekty trafiają do właściwej komórki Y; offset warstw, wolne obiekty, warstwy obrazu i współrzędne kolizji nadal używają `tile_height` dla Y i działają z rzeczywistą wysokością mapy.
+- **Brak fałszywego ostrzeżenia:** importer nie dodaje już ostrzeżenia „Niekwadratowe kafelki TMX … użyto rozmiaru siatki tile_width px” dla wysokich map. Niedodatnie `tilewidth`/`tileheight`/wymiary mapy nadal podnoszą `ExternalFormatError`.
+- **Testy regresyjne (`tests/test_tmx_rectangular_tiles.py`):** mapa TMX 32×48 importowana z CSV i base64 zachowuje wymiary mapy/kafelków, wiersze siatki, offsety X/Y warstw, pozycję obiektu-kafelka, wolne obiekty, kolizje, warstwy obrazu i tileoffset; round-trip eksport → import zachowuje prostokątną geometrię; nieprawidłowe rozmiary kafelków są odrzucane.
+
 ## [9.18.0] - 2027-01-02
 
 ### Dodano — Wybór zakresu eksportu TMX w projektach wielomapowych (aktywna mapa lub wszystkie mapy)

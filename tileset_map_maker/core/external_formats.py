@@ -901,15 +901,13 @@ class TiledTMX:
             raise ExternalFormatError(
                 "TMX musi mieć dodatnie wymiary mapy i kafelków."
             )
-        if tile_width != tile_height:
-            cls.last_warnings.append(
-                f"Niekwardratowe kafelki TMX ({tile_width}×{tile_height} px) — użyto rozmiaru siatki {tile_width} px."
-            )
         project = Project(
             name=os.path.splitext(os.path.basename(file_path))[0],
             map_width=width,
             map_height=height,
             tile_size=tile_width,
+            tile_width=tile_width,
+            tile_height=tile_height,
             background_color=root.get("backgroundcolor", "#22242a"),
         )
         project.get_active_map().is_bg_transparent = not bool(
@@ -1300,7 +1298,7 @@ class TiledTMX:
                     x += dx * math.cos(angle) - dy * math.sin(angle) - w / 2
                     y += dx * math.sin(angle) + dy * math.cos(angle) - h / 2
                     layer.add_object(MapItem(
-                        tile[0], int(x // tile_width), int(y // tile_width),
+                        tile[0], int(x // tile_width), int(y // tile_height),
                         item_type=ItemType.OBJECT, free_x=x, free_y=y,
                         source_x=tile[1], source_y=tile[2], source_w=tile[3], source_h=tile[4],
                         dest_w=w, dest_h=h, flip_x=flip_x, flip_y=flip_y,

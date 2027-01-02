@@ -4,6 +4,15 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.18.1] - 2027-01-02
+
+### Fixed — TMX import preserves non-square tiles (tilewidth != tileheight)
+
+- **Rectangular map grid on import (`core/external_formats.py`):** `TiledTMX.import_project()` now creates the project with `tile_size=tile_width`, `tile_width=tile_width` and `tile_height=tile_height` instead of flattening the map to `tile_width × tile_width`. A 32×48 TMX map keeps `map.tile_width == 32`, `map.tile_height == 48`, and imported tiles keep `source_w == 32`, `source_h == 48`, `dest_w == 32`, `dest_h == 48`.
+- **Consistent Y math:** tile objects convert pixel positions to rows with `tile_height` (`int(y // tile_height)`) instead of `tile_width`, so objects land in the correct Y cell; layer offsets, free objects, image layers and collision coordinates already use `tile_height` for Y and keep working with the real map height.
+- **No false warning:** the importer no longer adds the "Niekwadratowe kafelki TMX … użyto rozmiaru siatki tile_width px" warning for tall maps. Non-positive `tilewidth`/`tileheight`/map dimensions still raise `ExternalFormatError`.
+- **Regression tests (`tests/test_tmx_rectangular_tiles.py`):** 32×48 TMX imported from CSV and base64 keeps map/tile dimensions, tile grid rows, layer X/Y offsets, tile object placement, free objects, collisions, image layers and tile offsets; export → import round-trip preserves the rectangular geometry; invalid tile sizes are rejected.
+
 ## [9.18.0] - 2027-01-02
 
 ### Added — Scoped TMX export for multi-map projects (active map or all maps)
