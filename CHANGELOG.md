@@ -4,6 +4,13 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.5] - 2027-01-02
+
+### Fixed — Unsaved changes are confirmed before drag&drop and Import Map replace the project
+- **Central unsaved-changes guard (`ui/main_window.py`):** `MainWindow.open_project()` now accepts `confirm_unsaved: bool = True` and asks Save / Discard / Cancel whenever the current project is modified and an explicit `.tmmap` or `.tmx` path is about to replace it. The prompt is shown after choosing a file and before autosave recovery, TMX import or project loading; `open_last_session()` passes `confirm_unsaved=False` after its existing prompt so it asks exactly once.
+- **Drag&drop and Import Map (`ui/main_window.py`):** Dropping `.tmmap` files or choosing `.tmmap`/`.tmx` in Import Map now uses the same confirmation. A multi-file drop prompts once for the first project file, skips remaining project files on Cancel, and still imports dropped image assets into the library while leaving the current project, its data and `file_path` untouched. Save writes the current project before opening; Discard opens without saving; Cancel performs no load or state change.
+- **Regression tests (`tests/test_unsaved_prompt_paths.py`):** Cover `.tmmap` drag&drop with Cancel/Save/Discard/Yes, `.tmx`/`.tmmap` Import Map Cancel and Save-before-import, single-prompt Open Last Session, `confirm_unsaved=False`, and multi-file drops combining project files with image assets.
+
 ## [9.17.4] - 2027-01-02
 
 ### Fixed — Failed project loads no longer corrupt the open project's resource library

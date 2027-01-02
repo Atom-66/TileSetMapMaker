@@ -2037,6 +2037,8 @@ class MainWindow(QMainWindow):
         self.canvas.update()
 
     def _on_files_dropped(self, paths: List[str]) -> None:
+        project_prompt_done = False
+        project_open_allowed = True
         for p in paths:
             if not os.path.exists(p):
                 continue
@@ -2045,7 +2047,12 @@ class MainWindow(QMainWindow):
             elif os.path.isfile(p):
                 ext = os.path.splitext(p)[1].lower()
                 if ext == ".tmmap":
-                    self.open_project(p)
+                    if not project_prompt_done:
+                        project_prompt_done = True
+                        if self.project.is_modified:
+                            project_open_allowed = self._confirm_unsaved_changes()
+                    if project_open_allowed:
+                        self.open_project(p, confirm_unsaved=False)
                 elif ext in [".png", ".jpg", ".jpeg", ".bmp", ".webp"]:
                     from ..models.asset import TilesetConfig
                     imp_cfg = self.config_manager.get_import_settings()
@@ -2487,9 +2494,7 @@ class MainWindow(QMainWindow):
         self._update_title()
         self._update_status_bar()
 
-    def open_project(self, path: Optional[str] = None) -> None:
-        if not path and not self._confirm_unsaved_changes():
-            return
+    def open_project(self, path: Optional[str] = None, confirm_unsaved: bool = True) -> None:
         if not path:
             start_dir = (
                 self.config_manager.get_last_project_path()
@@ -2504,7 +2509,14 @@ class MainWindow(QMainWindow):
         if not path:
             return
 
-        if os.path.splitext(path)[1].casefold() == ".tmx":
+        ext = os.path.splitext(path)[1].casefold()
+        if ext == ".png":
+            self.import_map_dialog(path)
+            return
+        if confirm_unsaved and not self._confirm_unsaved_changes():
+            return
+
+        if ext == ".tmx":
             proj = ProjectIO.import_tmx(path, self.asset_manager)
             if proj is None:
                 QMessageBox.critical(
@@ -2519,9 +2531,6 @@ class MainWindow(QMainWindow):
                     tr("dialog.tmx.warnings_title"),
                     tr("dialog.tmx.warnings_body", warnings="\n• ".join(warnings)),
                 )
-        elif os.path.splitext(path)[1].casefold() == ".png":
-            self.import_map_dialog(path)
-            return
         else:
             if path in self._autosave_prompt_skip:
                 self._autosave_prompt_skip.discard(path)
@@ -2839,7 +2848,7 @@ class MainWindow(QMainWindow):
             )
             return
         if self._confirm_unsaved_changes():
-            self.open_project(path)
+            self.open_project(path, confirm_unsaved=False)
 
     def _confirm_unsaved_changes(self) -> bool:
         if not self.project.is_modified:

@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.17.5] - 2027-01-02
+
+### Naprawiono — Niezapisane zmiany są potwierdzane przed zastąpieniem projektu przez drag&drop i Import Map
+- **Centralna ochrona niezapisanych zmian (`ui/main_window.py`):** `MainWindow.open_project()` przyjmuje teraz `confirm_unsaved: bool = True` i pyta Zapisz / Odrzuć / Anuluj, gdy bieżący projekt jest zmodyfikowany, a jawna ścieżka `.tmmap` lub `.tmx` ma go zastąpić. Pytanie pojawia się po wybraniu pliku i przed odzyskiwaniem autozapisu, importem TMX lub wczytaniem projektu; `open_last_session()` przekazuje `confirm_unsaved=False` po swoim dotychczasowym pytaniu, więc pyta dokładnie raz.
+- **Drag&drop i Import Map (`ui/main_window.py`):** Upuszczenie plików `.tmmap` oraz wybór `.tmmap`/`.tmx` w Import Map korzystają z tego samego potwierdzenia. Upuszczenie wielu plików pyta raz o pierwszy plik projektu, pomija pozostałe pliki projektów po Anuluj i nadal importuje upuszczone obrazy do biblioteki, pozostawiając bieżący projekt, jego dane i `file_path` bez zmian. Zapisz zapisuje bieżący projekt przed otwarciem; Odrzuć otwiera bez zapisu; Anuluj nie wykonuje wczytania ani zmiany stanu.
+- **Testy regresyjne (`tests/test_unsaved_prompt_paths.py`):** Obejmują drag&drop `.tmmap` z Anuluj/Zapisz/Odrzuć/Tak, Import Map `.tmx`/`.tmmap` z Anuluj i zapisem przed importem, pojedyncze pytanie przy Otwórz ostatnią sesję, `confirm_unsaved=False` oraz upuszczanie wielu plików łączące projekty z obrazami.
+
 ## [9.17.4] - 2027-01-02
 
 ### Naprawiono — Nieudane wczytanie projektu nie psuje już biblioteki zasobów otwartego projektu
