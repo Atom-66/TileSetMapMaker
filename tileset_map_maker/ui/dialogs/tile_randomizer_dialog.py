@@ -190,18 +190,6 @@ class TileRandomizerDialog(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setStyleSheet("""
-            QTableWidget {
-                background-color: #18181b;
-                border: 1px solid #27272a;
-                border-radius: 4px;
-                color: #e4e4e7;
-            }
-            QTableWidget::item:selected {
-                background-color: #2563eb;
-                color: #ffffff;
-            }
-        """)
         var_layout.addWidget(self.table, 1)
 
         layout.addWidget(var_group, 1)

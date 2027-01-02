@@ -61,6 +61,7 @@ from ..theme_manager import (
     MIN_UI_FONT_SIZE_PT,
     QUICK_ACCENT_PRESETS,
     BUILTIN_INDEX_TO_ID,
+    contrast_ratio,
     get_theme_manager,
     parse_color,
     parse_user_color,
@@ -280,8 +281,14 @@ class PreferencesDialog(QDialog):
     def _sync_default_map_bg_btn(self) -> None:
         if hasattr(self, "btn_default_map_bg"):
             self.btn_default_map_bg.setText(f" {self._default_map_bg_color}")
+            text_color = (
+                "#ffffff"
+                if contrast_ratio("#ffffff", self._default_map_bg_color)
+                >= contrast_ratio("#000000", self._default_map_bg_color)
+                else "#000000"
+            )
             self.btn_default_map_bg.setStyleSheet(
-                f"background-color: {self._default_map_bg_color}; color: #ffffff; padding: 3px 10px; border-radius: 4px;"
+                f"background-color: {self._default_map_bg_color}; color: {text_color}; padding: 3px 10px; border-radius: 4px;"
             )
 
     def _init_ui(self) -> None:
@@ -524,7 +531,11 @@ class PreferencesDialog(QDialog):
         picker_row.addWidget(self.btn_accent_picker)
 
         self.edit_accent_color = QLineEdit()
-        self.edit_accent_color.setPlaceholderText("#9be36a / rgb(155, 227, 106)")
+        accent_hex = self.theme_manager.get_base_active_theme().token("accent")
+        accent_rgb = parse_color(accent_hex)
+        self.edit_accent_color.setPlaceholderText(
+            f"{accent_hex} / rgb({accent_rgb.red()}, {accent_rgb.green()}, {accent_rgb.blue()})"
+        )
         self.edit_accent_color.setFixedWidth(165)
         self.edit_accent_color.editingFinished.connect(self._on_accent_text_edited)
         picker_row.addWidget(self.edit_accent_color)
@@ -545,7 +556,9 @@ class PreferencesDialog(QDialog):
             sw.setFixedSize(22, 20)
             sw.setToolTip(f"{pname} ({phex})")
             sw.setCursor(Qt.CursorShape.PointingHandCursor)
-            sw.setStyleSheet(f"background-color: {phex}; border: 1px solid #71717a; border-radius: 3px;")
+            sw.setStyleSheet(
+                f"background-color: {phex}; border: 1px solid rgba(128,128,128,0.85); border-radius: 3px;"
+            )
             sw.clicked.connect(lambda _ch, c=phex: self._apply_quick_accent(c))
             swatches_row.addWidget(sw)
             self._accent_swatch_buttons.append(sw)
@@ -972,18 +985,7 @@ class PreferencesDialog(QDialog):
 
         self.btn_save = QPushButton(f" {tr('dialog.shortcuts.save_apply')}")
         self.btn_save.setIcon(IconFactory.get_icon("save", 16))
-        self.btn_save.setStyleSheet("""
-            QPushButton {
-                background-color: #2563eb;
-                color: white;
-                font-weight: 600;
-                padding: 6px 16px;
-                border-radius: 4px;
-            }
-            QPushButton:hover {
-                background-color: #1d4ed8;
-            }
-        """)
+        self.btn_save.setProperty("class", "primary")
         self.btn_save.clicked.connect(self._save_and_accept)
         btn_layout.addWidget(self.btn_save)
 
@@ -1665,10 +1667,10 @@ class PreferencesDialog(QDialog):
         color_hex = (
             self.theme_manager.get_custom_accent()
             if is_custom
-            else self.theme_manager.get_base_active_theme().token("accent", "#9be36a")
+            else self.theme_manager.get_base_active_theme().token("accent")
         )
         self.btn_accent_picker.setStyleSheet(
-            f"background-color: {color_hex}; border: 1px solid #71717a; border-radius: 3px;"
+            f"background-color: {color_hex}; border: 1px solid rgba(128,128,128,0.85); border-radius: 3px;"
         )
         self.edit_accent_color.blockSignals(True)
         self.edit_accent_color.setText(color_hex)

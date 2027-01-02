@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.20.2] - 2027-01-02
+
+### Fixed — Theme-token styling for Layers panel and dialogs (Studio Light / High Contrast / custom accent)
+
+- **Layers panel (`ui/layer_panel.py`, `ui/theme_manager.py`, `ui/styles.py`):** removed hardcoded dark-theme inline styles from the opacity/blend labels, blend-mode combo box and action tool buttons. They now use global theme QSS rules (`#LayerPanel QLabel[layerInfo="true"]`, `#LayerPanel QComboBox`, `#LayerPanel QToolButton`) built from theme tokens, with hover/pressed states driven by the user accent (`palette(highlight)` / `palette(link)` / `palette(link-visited)`). Accent-only live updates re-polish these controls and primary buttons, and the application `HighlightedText` palette role now picks the contrast-optimal on-accent color so Studio Light, High Contrast and custom accents stay readable.
+- **Dialogs and widgets (`ui/dialogs/export_dialog.py`, `ui/dialogs/shortcuts_dialog.py`, `ui/paths_panel.py`, `ui/widgets/update_toast.py`, `ui/dialogs/tile_randomizer_dialog.py`, `ui/dialogs/about_dialog.py`, `ui/dialogs/preferences_dialog.py`, `ui/dialogs/update_dialog.py`):** informational/muted labels use theme-token properties (`infoText`, `sectionLabel`, `emptyHint`) instead of `#a1a1aa/#71717a/#94a3b8`; the About overview footer follows `text_secondary` and refreshes on theme changes; Preferences Save and Export/TMX primary buttons use the `primary` accent style instead of `#2563eb/#1d4ed8`; the Tile Randomizer table and Update Toast frame/progress/badge use global QSS `surface_alt`, `success` and token colors instead of hardcoded `#18181b/#22c55e/#16a34a`; custom color preview buttons pick a contrast-optimal text color. Update Toast now uses real theme token keys (`panel_bg`, `text_primary`, `text_secondary`, `success`).
+- **Regression tests (`tests/test_theme_hardcoded_colors.py`):** source scan forbids the legacy dark/blue literals in the themed widgets, and offscreen renders verify Dark, Studio Light, High Contrast and custom accent `#e85d04` colors for the Layers panel, Export/Shortcuts/Preferences/About/Randomizer/Update dialogs, Paths empty hint and Update Toast, including rendered label contrast ≥ 4.5:1, accent hover/button colors, live accent refresh and saved screenshots.
+
 ## [9.20.1] - 2027-01-02
 
 ### Fixed — Shortcut conflicts, live Shortcuts dialog and unified shortcut registration

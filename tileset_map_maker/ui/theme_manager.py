@@ -1400,7 +1400,7 @@ QPushButton:disabled {{
 
 QPushButton.primary {{
     background-color: {t["active_tool_bg"]};
-    color: {t["icon_active"]};
+    color: {t["selection_text"]};
     border: 1px solid {t["accent_pressed"]};
 }}
 
@@ -1617,6 +1617,119 @@ QSlider::handle:horizontal {{
     width: 12px;
     margin: -4px 0;
     border-radius: 6px;
+}}
+
+/* Informational & muted labels (theme-token driven) */
+QLabel[infoText="true"] {{
+    background: transparent;
+    color: {t["text_secondary"]};
+    font-size: {small_px}px;
+}}
+
+QLabel[sectionLabel="true"] {{
+    background: transparent;
+    color: {t["text_secondary"]};
+    font-weight: 600;
+}}
+
+QLabel[emptyHint="true"] {{
+    background: transparent;
+    color: {t["text_secondary"]};
+    font-size: {small_px}px;
+    padding: 12px;
+}}
+
+/* Progress bars use the theme success token */
+QProgressBar {{
+    border: 1px solid {t["border_strong"]};
+    border-radius: 4px;
+    background-color: {t["surface_alt"]};
+    color: {t["text_primary"]};
+    text-align: center;
+    font-size: {small_px}px;
+    min-height: 16px;
+}}
+
+QProgressBar::chunk {{
+    background-color: {t["success"]};
+    border-radius: 3px;
+}}
+
+/* Layers panel controls */
+#LayerPanel QLabel[layerInfo="true"] {{
+    background: transparent;
+    color: {t["text_secondary"]};
+    font-size: {small_px}px;
+}}
+
+#LayerPanel QComboBox {{
+    background-color: {t["input_bg"]};
+    color: {t["text_primary"]};
+    border: 1px solid {t["button_border"]};
+    border-radius: 3px;
+    padding: 1px 4px;
+    font-size: {small_px}px;
+}}
+
+#LayerPanel QComboBox::drop-down {{
+    border: none;
+}}
+
+#LayerPanel QToolButton {{
+    background-color: {t["button_bg"]};
+    color: {t["text_primary"]};
+    border: 1px solid {t["button_border"]};
+    border-radius: 4px;
+    padding: 4px 7px;
+    font-size: {body_px}px;
+    font-weight: 500;
+}}
+
+#LayerPanel QToolButton:hover {{
+    background-color: {t["accent"]};
+    color: {t["icon_active"]};
+    border-color: {t["accent_hover"]};
+}}
+
+#LayerPanel QToolButton:pressed {{
+    background-color: {t["accent_pressed"]};
+    color: {t["icon_active"]};
+    border-color: {t["accent"]};
+}}
+
+#LayerPanel QToolButton:disabled {{
+    background-color: {t["button_disabled_bg"]};
+    color: {t["text_disabled"]};
+    border-color: {t["border"]};
+}}
+
+/* Update toast notification */
+#UpdateToastWidget {{
+    background-color: {t["panel_bg"]};
+    color: {t["text_primary"]};
+    border: 1px solid {t["border_strong"]};
+    border-radius: 8px;
+}}
+
+#UpdateToastWidget QLabel {{
+    background: transparent;
+    color: {t["text_primary"]};
+    border: none;
+}}
+
+#UpdateToastWidget QLabel#UpdateToastTitle {{
+    font-weight: 600;
+}}
+
+#UpdateToastWidget QLabel#UpdateToastDetail {{
+    color: {t["text_secondary"]};
+    font-size: {small_px}px;
+}}
+
+#UpdateToastWidget QLabel[successBadge="true"] {{
+    background-color: {t["success"]};
+    border-radius: 10px;
+    padding: 2px;
 }}
 
 /* Tooltips */

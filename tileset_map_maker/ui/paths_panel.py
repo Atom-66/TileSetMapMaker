@@ -676,7 +676,7 @@ class PathsPanel(QWidget):
         self.lbl_empty = QLabel(tr("paths_panel.empty"), self)
         self.lbl_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_empty.setWordWrap(True)
-        self.lbl_empty.setStyleSheet("color: #71717a; font-size: 11px; padding: 12px;")
+        self.lbl_empty.setProperty("emptyHint", True)
         self.lbl_empty.hide()
         root.addWidget(self.lbl_empty)
 

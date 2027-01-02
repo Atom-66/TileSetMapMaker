@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.20.2] - 2027-01-02
+
+### Naprawiono — Kolory motywu w panelu warstw i dialogach (Studio Light / High Contrast / własny akcent)
+
+- **Panel warstw (`ui/layer_panel.py`, `ui/theme_manager.py`, `ui/styles.py`):** usunięto sztywne ciemne style inline z etykiet krycia/trybu mieszania, pola wyboru trybu i przycisków akcji. Korzystają one z globalnych reguł motywu QSS (`#LayerPanel QLabel[layerInfo="true"]`, `#LayerPanel QComboBox`, `#LayerPanel QToolButton`) budowanych z tokenów motywu, a stany hover/pressed wynikają z akcentu użytkownika (`palette(highlight)` / `palette(link)` / `palette(link-visited)`). Aktualizacje samego akcentu odświeżają te kontrolki oraz przyciski `primary`, a rola palety `HighlightedText` dobiera teraz kontrastowy kolor tekstu na akcencie, dzięki czemu Studio Light, High Contrast i własne akcenty pozostają czytelne.
+- **Dialogi i widżety (`ui/dialogs/export_dialog.py`, `ui/dialogs/shortcuts_dialog.py`, `ui/paths_panel.py`, `ui/widgets/update_toast.py`, `ui/dialogs/tile_randomizer_dialog.py`, `ui/dialogs/about_dialog.py`, `ui/dialogs/preferences_dialog.py`, `ui/dialogs/update_dialog.py`):** etykiety informacyjne/przygaszone używają właściwości opartych na tokenach motywu (`infoText`, `sectionLabel`, `emptyHint`) zamiast `#a1a1aa/#71717a/#94a3b8`; stopka przeglądu w oknach O programie podąża za tokenem `text_secondary` i odświeża się przy zmianie motywu; przyciski Zapisz w Preferencjach oraz główne przyciski eksportu PNG/TMX używają akcentowego stylu `primary` zamiast `#2563eb/#1d4ed8`; tabela losera kafelków oraz ramka/pasek postępu/odznaka toastu aktualizacji korzystają z globalnego QSS `surface_alt`, `success` i kolorów z tokenów zamiast sztywnych `#18181b/#22c55e/#16a34a`; przyciski podglądu własnego koloru dobierają kontrastowy kolor tekstu. Toast aktualizacji używa rzeczywistych kluczy tokenów motywu (`panel_bg`, `text_primary`, `text_secondary`, `success`).
+- **Testy regresyjne (`tests/test_theme_hardcoded_colors.py`):** skan źródeł blokuje stare ciemne/niebieskie literały w otymatyzowanych widżetach, a rendery offscreen weryfikują kolory w Dark, Studio Light, High Contrast i własnym akcencie `#e85d04` dla panelu warstw, dialogów Eksport/Skróty/Preferencje/O programie/Loser/Update, podpowiedzi pustej listy Ścieżek i toastu aktualizacji, w tym kontrast etykiet z renderu ≥ 4,5:1, kolory akcentu hover/przycisków, odświeżanie akcentu na żywo oraz zapisane zrzuty ekranu.
+
 ## [9.20.1] - 2027-01-02
 
 ### Naprawiono — Konflikty skrótów, aktualny dialog skrótów i ujednolicona rejestracja skrótów

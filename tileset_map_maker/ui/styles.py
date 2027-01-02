@@ -34,6 +34,7 @@ from .theme_manager import (
     DEFAULT_UI_FONT_SIZE_PT,
     ThemeDefinition,
     build_qss,
+    contrast_ratio,
     get_theme_manager,
 )
 
@@ -245,13 +246,19 @@ def _sync_app_accent_palette(app: QApplication, theme: ThemeDefinition) -> None:
     """Sync dynamic accent color roles into QApplication QPalette for zero-QSS-reparse accent updates."""
     t = theme.tokens
     pal = app.palette()
-    pal.setColor(QPalette.ColorRole.Highlight, QColor(t["accent"]))
-    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(t["selection_text"]))
+    accent = t["accent"]
+    on_accent = (
+        "#ffffff"
+        if contrast_ratio("#ffffff", accent) >= contrast_ratio("#000000", accent)
+        else "#000000"
+    )
+    pal.setColor(QPalette.ColorRole.Highlight, QColor(accent))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(on_accent))
     pal.setColor(QPalette.ColorRole.Link, QColor(t["accent_hover"]))
     pal.setColor(QPalette.ColorRole.LinkVisited, QColor(t["accent_pressed"]))
     pal.setColor(QPalette.ColorRole.BrightText, QColor(t["active_tool_border"]))
     if hasattr(QPalette.ColorRole, "Accent"):
-        ac = QColor(t["accent"])
+        ac = QColor(accent)
         pal.setColor(QPalette.ColorRole.Accent, QColor(ac.red(), ac.green(), ac.blue(), 90))
     app.setPalette(pal)
 
@@ -305,6 +312,12 @@ def _apply_accent_only_fast(
             (QTabBar, QSlider, QProgressBar, QAbstractItemView, QSplitter, QSplitterHandle, QRubberBand),
         ) or (
             isinstance(child, QAbstractButton) and (child.isCheckable() or child.isChecked())
+        ) or (
+            isinstance(child, QWidget)
+            and (
+                bool(child.property("_tmm_polish_on_accent"))
+                or (isinstance(child, QAbstractButton) and child.property("class") == "primary")
+            )
         ):
             st = child.style()
             if st is not None:

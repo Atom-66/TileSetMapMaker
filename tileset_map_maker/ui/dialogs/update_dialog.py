@@ -109,11 +109,6 @@ class UpdateDialog(QDialog):
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(False)
-        self.progress_bar.setStyleSheet(
-            "QProgressBar { border: 1px solid rgba(128,128,128,0.35); border-radius: 4px; "
-            "text-align: center; min-height: 16px; } "
-            "QProgressBar::chunk { background-color: #22c55e; border-radius: 3px; }"
-        )
         layout.addWidget(self.progress_bar)
 
         self.lbl_status = QLabel("", self)

@@ -23,6 +23,7 @@ from ...core.render_engine import RenderEngine
 from ...core.project_io import ProjectIO
 from ..widgets.switch_toggle import SwitchToggle
 from ..icons import IconFactory
+from ..theme_manager import contrast_ratio
 from ...core.localization import tr
 
 
@@ -119,7 +120,7 @@ class ExportDialog(QDialog):
                 tile_size=self.project.tile_size,
             )
         )
-        self.lbl_info.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        self.lbl_info.setProperty("infoText", True)
         layout.addWidget(self.lbl_info)
 
         layout.addStretch()
@@ -158,7 +159,15 @@ class ExportDialog(QDialog):
         )
         if color.isValid():
             self.custom_bg_hex = color.name()
-            self.btn_bg_col.setStyleSheet(f"background-color: {self.custom_bg_hex}; color: #000;")
+            text_color = (
+                "#ffffff"
+                if contrast_ratio("#ffffff", self.custom_bg_hex)
+                >= contrast_ratio("#000000", self.custom_bg_hex)
+                else "#000000"
+            )
+            self.btn_bg_col.setStyleSheet(
+                f"background-color: {self.custom_bg_hex}; color: {text_color};"
+            )
 
     def _do_export(self) -> None:
         out_path = self.txt_path.text().strip()
@@ -261,7 +270,7 @@ class TmxExportScopeDialog(QDialog):
 
         self.lbl_hint = QLabel(tr("dialog.tmx.scope_hint"))
         self.lbl_hint.setWordWrap(True)
-        self.lbl_hint.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        self.lbl_hint.setProperty("infoText", True)
         layout.addWidget(self.lbl_hint)
 
         layout.addStretch()

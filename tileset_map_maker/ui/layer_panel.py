@@ -125,15 +125,16 @@ class LayerPanel(QWidget):
         self.refresh_layers()
 
     def _init_ui(self) -> None:
+        self.setObjectName("LayerPanel")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(6)
 
-        # Header with Opacity Slider and Blend Mode
+        # Header with Opacity Slider and Blend Mode (styled by global theme QSS)
         op_layout = ResponsiveFlowLayout()
         op_layout.setSpacing(3)
         lbl_op = QLabel(tr("layers.opacity_label"))
-        lbl_op.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+        lbl_op.setProperty("layerInfo", True)
         lbl_op.setMinimumWidth(0)
         op_layout.addWidget(lbl_op)
 
@@ -148,13 +149,13 @@ class LayerPanel(QWidget):
         op_layout.addWidget(self.slider_opacity)
 
         self.lbl_op_val = QLabel("100%")
-        self.lbl_op_val.setStyleSheet("font-size: 11px; color: #a1a1aa; min-width: 35px;")
+        self.lbl_op_val.setProperty("layerInfo", True)
         self.lbl_op_val.setMinimumWidth(35)
         op_layout.addWidget(self.lbl_op_val)
 
         # Blend Mode Dropdown (TASK-704)
         lbl_bm = QLabel(tr("layers.mode"))
-        lbl_bm.setStyleSheet("font-size: 11px; color: #a1a1aa; margin-left: 4px;")
+        lbl_bm.setProperty("layerInfo", True)
         lbl_bm.setMinimumWidth(0)
         op_layout.addWidget(lbl_bm)
 
@@ -172,19 +173,7 @@ class LayerPanel(QWidget):
         self.combo_blend.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
-        self.combo_blend.setStyleSheet("""
-            QComboBox {
-                background: #27272a;
-                color: #e4e4e7;
-                border: 1px solid #3f3f46;
-                border-radius: 3px;
-                padding: 1px 4px;
-                font-size: 10px;
-            }
-            QComboBox::drop-down {
-                border: none;
-            }
-        """)
+        self.combo_blend.setProperty("_tmm_polish_on_accent", True)
         self.combo_blend.currentIndexChanged.connect(self._on_blend_mode_changed)
         op_layout.addWidget(self.combo_blend)
 
@@ -229,82 +218,50 @@ class LayerPanel(QWidget):
         btn_layout.setContentsMargins(0, 0, 0, 0)
         btn_layout.setSpacing(3)
 
-        btn_style = """
-            QToolButton {
-                background-color: #27272a;
-                color: #e4e4e7;
-                border: 1px solid #3f3f46;
-                border-radius: 4px;
-                padding: 4px 7px;
-                font-size: 12px;
-                font-weight: 500;
-            }
-            QToolButton:hover {
-                background-color: #3b82f6;
-                color: #ffffff;
-                border-color: #60a5fa;
-            }
-            QToolButton:pressed {
-                background-color: #1d4ed8;
-            }
-            QToolButton:disabled {
-                color: #52525b;
-                border-color: #27272a;
-                background-color: #18181b;
-            }
-        """
-
         btn_add = QToolButton()
         btn_add.setIcon(IconFactory.get_icon("plus", 16))
         btn_add.setToolTip(tr("layers.add_tooltip"))
-        btn_add.setStyleSheet(btn_style)
         btn_add.clicked.connect(self._add_layer)
 
         btn_add_grp = QToolButton()
         btn_add_grp.setIcon(IconFactory.get_icon("folder-plus", 16))
         btn_add_grp.setToolTip(tr("layers.add_group_tooltip"))
-        btn_add_grp.setStyleSheet(btn_style)
         btn_add_grp.clicked.connect(self._add_group)
 
         btn_add_collision = QToolButton()
         btn_add_collision.setObjectName("btn_add_collision_layer")
         btn_add_collision.setIcon(IconFactory.get_icon("collision", 16))
         btn_add_collision.setToolTip(tr("layers.add_collision_tooltip"))
-        btn_add_collision.setStyleSheet(btn_style)
         btn_add_collision.clicked.connect(self._add_collision_layer)
         self.btn_add_collision = btn_add_collision
 
         btn_dup = QToolButton()
         btn_dup.setIcon(IconFactory.get_icon("copy", 16))
         btn_dup.setToolTip(tr("layers.duplicate_tooltip"))
-        btn_dup.setStyleSheet(btn_style)
         btn_dup.clicked.connect(self._duplicate_layer)
 
         btn_del = QToolButton()
         btn_del.setIcon(IconFactory.get_icon("trash", 16))
         btn_del.setToolTip(tr("layers.remove_tooltip"))
-        btn_del.setStyleSheet(btn_style)
         btn_del.clicked.connect(self._delete_layer)
 
         btn_clear = QToolButton()
         btn_clear.setIcon(IconFactory.get_icon("eraser", 16))
         btn_clear.setToolTip(tr("layers.clear_tooltip"))
-        btn_clear.setStyleSheet(btn_style)
         btn_clear.clicked.connect(self._clear_layer)
 
         btn_up = QToolButton()
         btn_up.setIcon(IconFactory.get_icon("arrow-up", 16))
         btn_up.setToolTip(tr("layers.up_tooltip"))
-        btn_up.setStyleSheet(btn_style)
         btn_up.clicked.connect(self._move_up)
 
         btn_down = QToolButton()
         btn_down.setIcon(IconFactory.get_icon("arrow-down", 16))
         btn_down.setToolTip(tr("layers.down_tooltip"))
-        btn_down.setStyleSheet(btn_style)
         btn_down.clicked.connect(self._move_down)
         for button in (btn_add, btn_add_grp, btn_add_collision, btn_dup, btn_del, btn_clear, btn_up, btn_down):
             button.setFixedSize(28, 28)
+            button.setProperty("_tmm_polish_on_accent", True)
 
         btn_layout.addWidget(btn_add)
         btn_layout.addWidget(btn_add_grp)

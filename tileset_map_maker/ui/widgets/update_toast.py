@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -28,7 +29,7 @@ from tileset_map_maker.core.updater import (
 )
 from tileset_map_maker.ui.dialogs.update_dialog import _fmt_bytes, _fmt_eta
 from tileset_map_maker.ui.icons import IconFactory
-from tileset_map_maker.ui.theme_manager import get_theme_manager
+from tileset_map_maker.ui.theme_manager import contrast_ratio, get_theme_manager
 
 
 class UpdateToastWidget(QFrame):
@@ -80,7 +81,7 @@ class UpdateToastWidget(QFrame):
         hdr.addWidget(self.lbl_icon)
 
         self.lbl_title = QLabel("", self)
-        self.lbl_title.setStyleSheet("font-weight: 600;")
+        self.lbl_title.setObjectName("UpdateToastTitle")
         self.lbl_title.setWordWrap(True)
         hdr.addWidget(self.lbl_title, 1)
 
@@ -96,6 +97,7 @@ class UpdateToastWidget(QFrame):
 
         # Subtitle / detail line (size, stats, or error description)
         self.lbl_detail = QLabel("", self)
+        self.lbl_detail.setObjectName("UpdateToastDetail")
         self.lbl_detail.setWordWrap(True)
         root.addWidget(self.lbl_detail)
 
@@ -128,26 +130,10 @@ class UpdateToastWidget(QFrame):
         root.addWidget(self.btn_row_widget)
 
     def _apply_theme(self, *_args) -> None:
-        theme = get_theme_manager().get_active_theme()
-        bg = theme.token("surface", "#1f2430")
-        fg = theme.token("text", "#e5e7eb")
-        muted = theme.token("text_muted", "#9ca3af")
-        border = theme.token("border", "#374151")
-        self.setStyleSheet(
-            f"QFrame#UpdateToastWidget {{"
-            f"  background-color: {bg};"
-            f"  color: {fg};"
-            f"  border: 1px solid {border};"
-            f"  border-radius: 8px;"
-            f"}}"
-            f"QFrame#UpdateToastWidget QLabel {{ color: {fg}; background: transparent; border: none; }}"
-        )
-        self.lbl_detail.setStyleSheet(f"color: {muted}; font-size: 11px;")
-        self.progress_bar.setStyleSheet(
-            "QProgressBar { border: 1px solid rgba(128,128,128,0.4); border-radius: 4px; "
-            "background-color: rgba(128,128,128,0.18); color: #ffffff; text-align: center; font-size: 11px; } "
-            "QProgressBar::chunk { background-color: #22c55e; border-radius: 3px; }"
-        )
+        # Frame, labels, badge and progress bar are styled by the global theme QSS
+        # (#UpdateToastWidget / QProgressBar rules in theme_manager.build_qss).
+        if getattr(self, "_badge_icon_name", None):
+            self._set_header_icon(self._badge_icon_name, self._badge_green)
 
     def _connect_signals(self) -> None:
         um = self.update_manager
@@ -181,14 +167,28 @@ class UpdateToastWidget(QFrame):
         self.reposition()
 
     def _set_header_icon(self, icon_name: str, green_badge: bool = False) -> None:
-        pm = IconFactory.get_icon(icon_name, 16).pixmap(16, 16)
-        self.lbl_icon.setPixmap(pm)
+        self._badge_icon_name = icon_name
+        self._badge_green = green_badge
         if green_badge:
-            self.lbl_icon.setStyleSheet(
-                "background-color: #16a34a; border-radius: 10px; padding: 2px;"
+            theme = get_theme_manager().get_active_theme()
+            success = theme.token("success")
+            fg_hex = (
+                "#ffffff"
+                if contrast_ratio("#ffffff", success) >= contrast_ratio("#000000", success)
+                else "#000000"
             )
+            fg = QColor(fg_hex)
+            pm = IconFactory._render_pixmap(icon_name, 16, fg, fg)
+            pm.setDevicePixelRatio(2.0)
+            self.lbl_icon.setPixmap(pm)
         else:
-            self.lbl_icon.setStyleSheet("background: transparent;")
+            self.lbl_icon.setPixmap(IconFactory.get_icon(icon_name, 16).pixmap(16, 16))
+        self.lbl_icon.setProperty("successBadge", bool(green_badge))
+        st = self.lbl_icon.style()
+        if st is not None:
+            st.unpolish(self.lbl_icon)
+            st.polish(self.lbl_icon)
+        self.lbl_icon.update()
 
     # --- UpdateManager signal handlers ---
     def _on_update_available(

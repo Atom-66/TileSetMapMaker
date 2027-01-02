@@ -29,6 +29,7 @@ from ...version import (
     APP_VERSION,
 )
 from ..icons import IconFactory
+from ..theme_manager import get_theme_manager, parse_color
 
 
 def _find_project_doc(filename: str) -> Optional[Path]:
@@ -160,6 +161,26 @@ class AboutDialog(QDialog):
 
         self._apply_language()
         get_localization().languageChanged.connect(self._apply_language)
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, *_args) -> None:
+        self._refresh_overview()
+
+    def _refresh_overview(self) -> None:
+        muted = parse_color(
+            get_theme_manager().get_active_theme().token("text_secondary")
+        ).name()
+        overview_html = (
+            f"<p>{tr('dialog.about.description')}</p>"
+            f"<p><b>{tr('dialog.about.authors_label')}:</b> {APP_AUTHOR} ({APP_COPYRIGHT})</p>"
+            f"<p><b>{tr('dialog.about.opensource_label')}:</b> {tr('dialog.about.opensource_text')}</p>"
+            f"<p><b>{tr('dialog.about.repo_label')}:</b> "
+            f"<a href='{APP_REPO_URL}'>{APP_REPO_URL}</a></p>"
+            f"<p><b>{tr('dialog.about.user_content_label')}:</b> "
+            f"{tr('dialog.about.user_content_text')}</p>"
+            f"<p style='color:{muted}; font-size:11px;'>{tr('dialog.about.no_warranty')}</p>"
+        )
+        self.lbl_overview.setText(overview_html)
 
     def _apply_language(self, _lang: Optional[str] = None) -> None:
         self.setWindowTitle(tr("dialog.about.title"))
@@ -179,17 +200,7 @@ class AboutDialog(QDialog):
         self.tabs.setTabText(1, tr("dialog.about.tab_license"))
         self.tabs.setTabText(2, tr("dialog.about.tab_third_party"))
 
-        overview_html = (
-            f"<p>{tr('dialog.about.description')}</p>"
-            f"<p><b>{tr('dialog.about.authors_label')}:</b> {APP_AUTHOR} ({APP_COPYRIGHT})</p>"
-            f"<p><b>{tr('dialog.about.opensource_label')}:</b> {tr('dialog.about.opensource_text')}</p>"
-            f"<p><b>{tr('dialog.about.repo_label')}:</b> "
-            f"<a href='{APP_REPO_URL}'>{APP_REPO_URL}</a></p>"
-            f"<p><b>{tr('dialog.about.user_content_label')}:</b> "
-            f"{tr('dialog.about.user_content_text')}</p>"
-            f"<p style='color:#94a3b8; font-size:11px;'>{tr('dialog.about.no_warranty')}</p>"
-        )
-        self.lbl_overview.setText(overview_html)
+        self._refresh_overview()
 
         close_btn = self.button_box.button(QDialogButtonBox.StandardButton.Close)
         if close_btn is not None:

@@ -51,7 +51,7 @@ class ShortcutsDialog(QDialog):
         layout = QVBoxLayout(self)
 
         self.lbl_description = QLabel(tr("dialog.shortcuts.description"))
-        self.lbl_description.setStyleSheet("font-weight: 600; color: #a1a1aa;")
+        self.lbl_description.setProperty("sectionLabel", True)
         self.lbl_description.setWordWrap(True)
         layout.addWidget(self.lbl_description)
 
