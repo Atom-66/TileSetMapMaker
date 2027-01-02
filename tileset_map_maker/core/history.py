@@ -197,32 +197,109 @@ class LayerAddCommand(Command):
 
 
 class LayerRemoveCommand(Command):
-    """Command to remove a layer."""
+    """Atomically removes a layer or an entire group subtree with full Undo/Redo.
 
-    def __init__(self, project: Project, layer_id: str):
-        layer = project.get_layer(layer_id)
+    A group removal snapshots every descendant (layers, nested groups and their
+    tiles/objects/collisions) together with its flat-list position, so Undo
+    restores the exact hierarchy, ordering and active layer in one step.
+    """
+
+    def __init__(
+        self,
+        project: Project,
+        layer_id: str,
+        *,
+        on_change: Optional[Any] = None,
+    ):
+        target_map = project.get_active_map()
+        layer = target_map.get_layer(layer_id)
         super().__init__(f"Usuń warstwę '{layer.name if layer else ''}'")
         self.project = project
         self.layer_id = layer_id
-        if layer:
-            self.layer = layer.clone(new_name=layer.name)
-            self.layer.id = layer.id
-        else:
-            self.layer = None
-        self.index = project.get_layer_index(layer_id)
+        self.map_id = target_map.id
+        self._on_change = on_change
+        self.prev_active_layer_id = target_map.active_layer_id
+        self.after_active_layer_id: Optional[str] = None
+        self._entries: List[Tuple[int, Layer]] = []
+        self._created_layer_ids: List[str] = []
+        self._removed = False
+
+        if layer is not None:
+            if layer.is_group:
+                from ..models.layer_group import collect_group_subtree
+
+                subtree = collect_group_subtree(target_map, layer_id) or [layer]
+            else:
+                subtree = [layer]
+            for item in subtree:
+                idx = target_map.get_layer_index(item.id)
+                if idx is None:
+                    continue
+                self._entries.append((idx, Layer.from_dict(item.to_dict())))
+        self._entries.sort(key=lambda entry: entry[0])
+
+        root_snapshot = next(
+            (snapshot for _idx, snapshot in self._entries if snapshot.id == layer_id),
+            None,
+        )
+        self.layer = root_snapshot
+        self.index = target_map.get_layer_index(layer_id)
+
+    def _target_map(self):
+        target = self.project.maps.get(self.map_id) if self.map_id else None
+        return target or self.project.get_active_map()
 
     def execute(self) -> None:
-        if self.layer_id:
-            self.project.remove_layer(self.layer_id)
-            self.project.is_modified = True
+        if not self.layer_id:
+            return
+        target = self._target_map()
+        if target.get_layer(self.layer_id) is None:
+            return
+        ids_before = {layer.id for layer in target.layers}
+        if not target.remove_layer(self.layer_id):
+            return
+        self._created_layer_ids = [
+            layer.id for layer in target.layers if layer.id not in ids_before
+        ]
+        self.after_active_layer_id = target.active_layer_id
+        self._removed = True
+        target.is_modified = True
+        self.project.is_modified = True
+        self._notify()
 
     def undo(self) -> None:
-        if self.layer and self.index is not None:
-            restored = self.layer.clone(new_name=self.layer.name)
-            restored.id = self.layer_id
-            self.project.layers.insert(self.index, restored)
-            self.project.active_layer_id = self.layer_id
-            self.project.is_modified = True
+        if not self._entries:
+            return
+        target = self._target_map()
+        # Remove placeholder layers auto-created when the removal emptied the map.
+        for created_id in self._created_layer_ids:
+            idx = target.get_layer_index(created_id)
+            if idx is not None:
+                target.layers.pop(idx)
+        removed_ids = {snapshot.id for _idx, snapshot in self._entries}
+        target.layers = [layer for layer in target.layers if layer.id not in removed_ids]
+        for index, snapshot in self._entries:
+            restored = Layer.from_dict(snapshot.to_dict())
+            target.layers.insert(min(index, len(target.layers)), restored)
+        if (
+            self.prev_active_layer_id
+            and target.get_layer(self.prev_active_layer_id) is not None
+        ):
+            target.active_layer_id = self.prev_active_layer_id
+        else:
+            target.get_active_layer()
+        target.is_modified = True
+        self.project.is_modified = True
+        self._created_layer_ids = []
+        self._removed = False
+        self._notify()
+
+    def _notify(self) -> None:
+        if callable(self._on_change):
+            try:
+                self._on_change()
+            except Exception:
+                pass
 
 
 class LayerSubtreeAddCommand(Command):

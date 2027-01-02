@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.1] - 2027-01-02
+
+### Fixed — Group layer deletion and Undo/Redo no longer lose descendant layers
+- **Recursive group deletion (`models/map_model.py`):** `MapModel.remove_layer()` now removes a group together with its entire subtree at any nesting depth via `collect_group_subtree()` (groups, child layers, nested subgroups and their grandchildren) instead of only direct children. No orphaned layer keeps a `group_id` pointing at a removed group; removing the active or isolated layer from inside the subtree picks a valid fallback and clears isolate state.
+- **Atomic subtree snapshot Undo/Redo (`core/history.py`):** `LayerRemoveCommand` snapshots every layer in the removed subtree (flat-list index, `id`, `group_id`, order, tiles, objects, collisions, animations, pixel edits, properties, visibility, lock, opacity and blend mode) and the active layer before/after. Execute removes the whole subtree, Undo restores it as one history step with the exact original order and active layer, and Redo removes it again. When deletion empties the map and the minimum-one-layer rule creates a placeholder layer, Undo removes that placeholder before restoring the original subtree.
+- **Layer panel workflow (`ui/layer_panel.py`):** Group deletion keeps the existing confirmation dialog and now routes refresh through the command callback, so the layer tree updates automatically after Undo and Redo, including nested groups and layer counts.
+- **Regression tests (`tests/test_layer_group_delete_undo.py`):** Covers recursive removal without orphans, empty groups, nested subgroups with tiles/objects/collisions and layer properties, exact order and active-layer restoration after Undo, Redo re-removal, a group that is the only root with descendants (empty-map placeholder handling), single-layer deletion, and the LayerPanel confirmation/cancel/Undo tree refresh path.
+
 ## [9.17.0] - 2027-01-01
 
 ### Added — Layer group duplication/copy-paste and “Create Stamp from Group”

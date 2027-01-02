@@ -697,11 +697,13 @@ class LayerPanel(QWidget):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if confirm == QMessageBox.StandardButton.Yes:
-                cmd = LayerRemoveCommand(self.project, target.id)
+                cmd = LayerRemoveCommand(
+                    self.project,
+                    target.id,
+                    on_change=self._after_history_change,
+                )
                 cmd.execute()
                 self.history_manager.push(cmd)
-                self.refresh_layers()
-                self.layer_changed.emit()
 
     def _clear_layer(self) -> None:
         item = self.tree_widget.currentItem()

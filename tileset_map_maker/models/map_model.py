@@ -86,28 +86,32 @@ class MapModel:
         if len(self.layers) <= 1:
             return False
         idx = self.get_layer_index(layer_id)
-        if idx is not None:
-            target = self.layers[idx]
-            child_ids = [l.id for l in self.layers if l.group_id == target.id]
-            for cid in child_ids:
-                cidx = self.get_layer_index(cid)
-                if cidx is not None:
-                    self.layers.pop(cidx)
+        if idx is None:
+            return False
 
-            idx = self.get_layer_index(layer_id)
-            if idx is not None:
-                self.layers.pop(idx)
+        target = self.layers[idx]
+        if target.is_group:
+            from .layer_group import collect_group_subtree
 
-            if not self.layers:
-                self.ensure_default_layers()
+            removed_ids = {layer.id for layer in collect_group_subtree(self, layer_id)}
+            removed_ids.add(target.id)
+        else:
+            removed_ids = {target.id}
 
-            if self.active_layer_id == layer_id:
-                non_groups = [l for l in self.layers if not l.is_group]
-                self.active_layer_id = non_groups[0].id if non_groups else self.layers[0].id
+        self.layers = [layer for layer in self.layers if layer.id not in removed_ids]
 
-            self.is_modified = True
-            return True
-        return False
+        if not self.layers:
+            self.ensure_default_layers()
+
+        if self.isolated_layer_id in removed_ids:
+            self.isolated_layer_id = None
+
+        if self.active_layer_id in removed_ids:
+            non_groups = [l for l in self.layers if not l.is_group]
+            self.active_layer_id = non_groups[0].id if non_groups else self.layers[0].id
+
+        self.is_modified = True
+        return True
 
     def duplicate_layer(self, layer_id: str) -> Optional[Layer]:
         idx = self.get_layer_index(layer_id)

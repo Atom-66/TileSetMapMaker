@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.17.1] - 2027-01-02
+
+### Naprawiono — Usuwanie grup warstw i Undo/Redo nie gubi już potomnych warstw
+- **Rekurencyjne usuwanie grup (`models/map_model.py`):** `MapModel.remove_layer()` usuwa teraz grupę wraz z całym poddrzewem na dowolnej głębokości przez `collect_group_subtree()` (grupy, warstwy potomne, zagnieżdżone podgrupy i ich wnuki), a nie tylko bezpośrednie dzieci. Żadna pozostała warstwa nie zachowuje `group_id` wskazującego usuniętą grupę; gdy usunięta zostaje aktywna lub izolowana warstwa z poddrzewa, wybierana jest poprawna warstwa zastępcza, a izolacja jest czyszczona.
+- **Atomowy snapshot poddrzewa w Undo/Redo (`core/history.py`):** `LayerRemoveCommand` zapisuje wszystkie warstwy usuwanego poddrzewa (pozycję na liście, `id`, `group_id`, kolejność, kafelki, obiekty, kolizje, animacje, edycje pikseli, właściwości, widoczność, blokadę, krycie i tryb mieszania) oraz aktywną warstwę przed i po operacji. Execute usuwa całe poddrzewo, Undo przywraca je jako jeden krok historii z dokładną oryginalną kolejnością i aktywną warstwą, a Redo usuwa je ponownie. Gdy usunięcie opróżnia mapę i reguła minimum jednej warstwy tworzy warstwę zastępczą, Undo usuwa tę warstwę przed przywróceniem oryginalnego poddrzewa.
+- **Przepływ w panelu warstw (`ui/layer_panel.py`):** Usuwanie grupy zachowuje dotychczasowe okno potwierdzenia, a odświeżanie idzie teraz przez callback komendy, więc drzewo warstw aktualizuje się automatycznie po Undo i Redo, łącznie z zagnieżdżonymi grupami i licznikami warstw.
+- **Testy regresyjne (`tests/test_layer_group_delete_undo.py`):** Obejmują rekurencyjne usuwanie bez osieroconych wpisów, puste grupy, zagnieżdżone podgrupy z kafelkami/obiektami/kolizjami i właściwościami warstw, przywrócenie dokładnej kolejności i aktywnej warstwy po Undo, ponowne usunięcie po Redo, grupę będącą jedyną warstwą główną z potomkami (obsługa warstwy zastępczej po opróżnieniu mapy), usuwanie pojedynczej warstwy oraz ścieżkę potwierdzenia/anulowania/Undo z odświeżeniem drzewa w `LayerPanel`.
+
 ## [9.17.0] - 2027-01-01
 
 ### Dodano — Duplikowanie/kopiowanie grup warstw oraz „Utwórz stempel z grupy”
