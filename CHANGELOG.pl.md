@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.20.3] - 2027-01-02
+
+### Naprawiono — Odporność konfiguracji i biblioteki tilesetów na uszkodzone/brakujące pliki
+
+- **Biblioteka tilesetów zachowuje wpisy z brakującymi plikami (`core/config_manager.py`, `ui/tileset_palette_widget.py`):** `ConfigManager.restore_tileset_library()` nie pomija już zapisanych zasobów, których plik zniknął z dysku. Takie wpisy pozostają zarejestrowane z metadanymi, konfiguracją tilesetu i przypisaniem do folderu, są oznaczone jako brakujące (`file_info["missing"]`) i zwracane przez `AssetManager.get_missing_assets()`, dzięki czemu biblioteka pokazuje je z przetłumaczonym znacznikiem/podpowiedzią „brak pliku”, a użytkownik może je relinkować przez Brakujące zasoby lub świadomie usunąć. Zapis biblioteki nie gubi tych wpisów.
+- **Uszkodzony `app_config.json` zachowywany przed nadpisaniem (`core/config_manager.py`, `ui/main_window.py`):** `ConfigManager.load()` kopiuje nieczytelne lub niebędące obiektem pliki konfiguracji do `<config>.corrupt-<timestamp>.bak` przed powrotem do ustawień domyślnych, loguje błąd i udostępnia `config_load_recovered` / `config_load_error` / `corrupt_backup_path`. `ConfigManager.save()` sprawdza istniejący plik i odmawia nadpisania uszkodzonego pliku, jeśli kopia nie została utworzona. `MainWindow` pokazuje ostrzegawczy baner z nazwą zachowanej kopii. Nowe teksty EN/PL dla powiadomienia i biblioteki.
+- **Testy regresyjne (`tests/test_config_resilience.py`):** uszkodzony JSON i nieobiektowy korzeń tworzą kopię `.corrupt-*.bak` z oryginalną treścią i wracają do domyślnych ustawień; `save()` zachowuje plik uszkodzony z zewnątrz przed zapisem; poprawne konfiguracje ładują się i zapisują bez zmian i bez kopii; wpisy biblioteki z brakującym plikiem przetrwają restore → save → reload jako brakujące z zachowanym folderem/metadanymi, a relink czyści stan brakującego pliku; uszkodzona konfiguracja pokazuje baner odzyskania w UI.
+
 ## [9.20.2] - 2027-01-02
 
 ### Naprawiono — Kolory motywu w panelu warstw i dialogach (Studio Light / High Contrast / własny akcent)

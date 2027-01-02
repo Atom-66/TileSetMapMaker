@@ -2563,23 +2563,27 @@ class TilesetPaletteWidget(QWidget):
     def _create_tileset_tree_item(self, asset: Asset) -> TilesetTreeItem:
         cfg = asset.tileset_config or TilesetConfig(tile_width=32, tile_height=32)
         grid = cfg.compute_grid(asset.width, asset.height)
+        is_missing = not self.asset_manager.has_asset_source(asset.id)
         item = TilesetTreeItem()
         item.setData(0, Qt.ItemDataRole.UserRole, "tileset")
         item.setData(0, Qt.ItemDataRole.UserRole + 1, asset.id)
-        item.setText(0, f"{asset.name}  ({cfg.tile_width}×{cfg.tile_height} px | {grid['cols']}×{grid['rows']})")
-        item.setToolTip(
-            0,
-            tr(
-                "palette.tileset_tooltip",
-                name=asset.name,
-                path=asset.file_path,
-                width=asset.width,
-                height=asset.height,
-                cols=grid["cols"],
-                rows=grid["rows"],
-                count=grid["total_cells"],
-            ),
+        label = f"{asset.name}  ({cfg.tile_width}×{cfg.tile_height} px | {grid['cols']}×{grid['rows']})"
+        if is_missing:
+            label += f" — {tr('palette.missing_file_marker')}"
+        item.setText(0, label)
+        tooltip = tr(
+            "palette.tileset_tooltip",
+            name=asset.name,
+            path=asset.file_path,
+            width=asset.width,
+            height=asset.height,
+            cols=grid["cols"],
+            rows=grid["rows"],
+            count=grid["total_cells"],
         )
+        if is_missing:
+            tooltip += f"\n{tr('palette.missing_file_hint')}"
+        item.setToolTip(0, tooltip)
 
         thumb = self.asset_manager.get_thumbnail(asset.id, 24)
         if thumb and not thumb.isNull():
@@ -3334,6 +3338,9 @@ class TilesetPaletteWidget(QWidget):
                 rem_info.append(tr("palette.remainder_y", size=grid["remainder_y"]))
             info += f" ({', '.join(rem_info)})"
 
+        if not self.asset_manager.has_asset_source(asset.id):
+            info += f" — {tr('palette.missing_file_marker')}: {tr('palette.missing_file_hint')}"
+
         self.lbl_info.setText(info)
         self._render_thumb(asset, sub_tile)
 
@@ -3969,7 +3976,10 @@ class TilesetPaletteWidget(QWidget):
             item = QListWidgetItem(icon, f"{star}{asset.name}")
             item.setData(Qt.ItemDataRole.UserRole, asset.id)
             mark_item_tile(item, asset.id)
-            item.setToolTip(f"{asset.name}\n{asset.file_path}")
+            tooltip = f"{asset.name}\n{asset.file_path}"
+            if not self.asset_manager.has_asset_source(asset.id):
+                tooltip += f"\n{tr('palette.missing_file_hint')}"
+            item.setToolTip(tooltip)
             if asset.id in selected_ids:
                 item.setSelected(True)
             self.grid_list.addItem(item)

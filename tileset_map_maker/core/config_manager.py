@@ -3,6 +3,8 @@
 import os
 import sys
 import json
+import time
+import shutil
 import logging
 import tempfile
 from typing import Dict, Any, Optional, List, Tuple
@@ -257,22 +259,97 @@ class ConfigManager:
             self.config_path = target_path
         else:
             self.config_path = os.path.join(get_config_dir(), "app_config.json")
+        self.config_load_recovered = False
+        self.config_load_error = ""
+        self.corrupt_backup_path: Optional[str] = None
+        self._corrupt_backup_source_signature: Optional[Tuple[int, int]] = None
         self.config_data = self.load()
+
+    def _config_file_signature(self) -> Optional[Tuple[int, int]]:
+        try:
+            st = os.stat(self.config_path)
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
+    def _config_file_is_valid(self) -> bool:
+        """Returns True when the file on disk is readable JSON with a dict root."""
+        try:
+            with open(self.config_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return isinstance(data, dict)
+        except Exception:
+            return False
+
+    def _backup_corrupt_config(self, reason: str = "") -> Optional[str]:
+        """
+        Copies a broken configuration file to ``<name>.corrupt-<timestamp>.bak``
+        before anything can overwrite it. Returns the backup path (or None on
+        failure); reuses the existing backup when the source file is unchanged.
+        """
+        if not os.path.exists(self.config_path):
+            return None
+        signature = self._config_file_signature()
+        if (
+            self.corrupt_backup_path
+            and self._corrupt_backup_source_signature == signature
+            and os.path.exists(self.corrupt_backup_path)
+        ):
+            return self.corrupt_backup_path
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        backup_path = f"{self.config_path}.corrupt-{stamp}.bak"
+        counter = 1
+        while os.path.exists(backup_path):
+            backup_path = f"{self.config_path}.corrupt-{stamp}-{counter}.bak"
+            counter += 1
+        try:
+            shutil.copy2(self.config_path, backup_path)
+        except OSError as exc:
+            logger.error(
+                "Failed to preserve corrupt configuration %s before overwrite: %s",
+                self.config_path,
+                exc,
+            )
+            return None
+        self.corrupt_backup_path = backup_path
+        self._corrupt_backup_source_signature = signature
+        logger.error(
+            "Preserved corrupt configuration %s as %s%s",
+            self.config_path,
+            backup_path,
+            f" ({reason})" if reason else "",
+        )
+        return backup_path
 
     def load(self) -> Dict[str, Any]:
         """Loads configuration from JSON file safely with fallback to defaults."""
         defaults = get_default_config()
+        self.config_load_recovered = False
+        self.config_load_error = ""
+        self.corrupt_backup_path = None
+        self._corrupt_backup_source_signature = None
         if not os.path.exists(self.config_path):
             return defaults
 
         try:
             with open(self.config_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
+        except Exception as e:
+            logger.error(f"Error reading configuration file ({e}), using default values.")
+            self._backup_corrupt_config(str(e))
+            self.config_load_recovered = True
+            self.config_load_error = str(e)
+            return defaults
 
-            if not isinstance(data, dict):
-                logger.warning("Config file invalid, restoring defaults.")
-                return defaults
+        if not isinstance(data, dict):
+            msg = f"invalid configuration root type: {type(data).__name__}"
+            logger.error(f"Config file invalid ({msg}), restoring defaults.")
+            self._backup_corrupt_config(msg)
+            self.config_load_recovered = True
+            self.config_load_error = msg
+            return defaults
 
+        try:
             # Merge with defaults
             merged = defaults.copy()
             for k, v in data.items():
@@ -300,6 +377,9 @@ class ConfigManager:
             return merged
         except Exception as e:
             logger.error(f"Error reading configuration file ({e}), using default values.")
+            self._backup_corrupt_config(str(e))
+            self.config_load_recovered = True
+            self.config_load_error = str(e)
             return defaults
 
     def save(self) -> bool:
@@ -307,6 +387,15 @@ class ConfigManager:
         try:
             parent_dir = os.path.dirname(self.config_path)
             os.makedirs(parent_dir, exist_ok=True)
+
+            # Never overwrite a broken config file without preserving a copy first.
+            if os.path.exists(self.config_path) and not self._config_file_is_valid():
+                if self._backup_corrupt_config("detected before save") is None:
+                    logger.error(
+                        "Refusing to overwrite corrupt configuration %s without a backup.",
+                        self.config_path,
+                    )
+                    return False
 
             tmp_fd, tmp_path = tempfile.mkstemp(dir=parent_dir, prefix="cfg_", suffix=".tmp")
             with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
@@ -605,18 +694,24 @@ class ConfigManager:
         else:
             asset_manager.category_tree = CategoryTree(seed_defaults=False)
 
-        # Restore tileset assets (only those whose files still exist on disk)
+        # Restore tileset assets — entries whose files are currently missing stay
+        # registered (flagged as missing) so metadata, folders and relinking survive.
         for a_data in assets_data:
-            fpath = a_data.get("file_path", "")
-            if not fpath or not os.path.exists(fpath):
+            if not isinstance(a_data, dict):
                 continue
+            fpath = a_data.get("file_path", "")
+            file_exists = bool(fpath) and os.path.exists(fpath)
             asset = Asset.from_dict(a_data)
             asset.asset_type = AssetType.TILESET
+            if file_exists:
+                asset.file_info.pop("missing", None)
+            else:
+                asset.file_info["missing"] = True
             asset_manager.assets[asset.id] = asset
-            if asset.content_hash:
+            if file_exists and asset.content_hash:
                 asset_manager.hash_to_id[asset.content_hash] = asset.id
 
-            # Ensure category node registers this asset ID
+            # Ensure category node registers this asset ID (metadata/folders preserved)
             node = asset_manager.category_tree.add_category_path(asset.category_path)
             if asset.id not in node.asset_ids:
                 node.asset_ids.append(asset.id)

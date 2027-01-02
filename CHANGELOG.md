@@ -4,6 +4,14 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.20.3] - 2027-01-02
+
+### Fixed — Configuration and tileset library resilience to corrupt/missing files
+
+- **Tileset library keeps entries with missing files (`core/config_manager.py`, `ui/tileset_palette_widget.py`):** `ConfigManager.restore_tileset_library()` no longer skips saved assets whose file is missing on disk. Such entries stay registered with their metadata, tileset configuration and folder membership, are flagged as missing (`file_info["missing"]`) and reported by `AssetManager.get_missing_assets()`, so the library shows them with a localized “missing file” marker/tooltip and they can be relinked via Missing Resources or removed deliberately. Saving the library no longer drops them.
+- **Corrupt `app_config.json` preserved before overwrite (`core/config_manager.py`, `ui/main_window.py`):** `ConfigManager.load()` backs up unreadable or non-object configuration files to `<config>.corrupt-<timestamp>.bak` before falling back to defaults, logs the error and exposes `config_load_recovered` / `config_load_error` / `corrupt_backup_path`. `ConfigManager.save()` verifies the existing file and refuses to overwrite a corrupt file unless a backup was created successfully. `MainWindow` shows a warning banner in the UI naming the preserved backup file. New EN/PL notification and palette strings.
+- **Regression tests (`tests/test_config_resilience.py`):** corrupt JSON and non-object roots create a `.corrupt-*.bak` copy with original bytes and fall back to defaults; `save()` preserves externally corrupted files before writing; valid configs load and save unchanged without backups; missing-file library entries survive restore → save → reload as missing with folder/metadata intact and relink clears the missing state; corrupted config shows the UI recovery banner.
+
 ## [9.20.2] - 2027-01-02
 
 ### Fixed — Theme-token styling for Layers panel and dialogs (Studio Light / High Contrast / custom accent)

@@ -147,6 +147,14 @@ class MainWindow(QMainWindow):
         self._update_title()
         self._update_status_bar()
         self._apply_language(self.localization.get_language())
+        if getattr(self.config_manager, "config_load_recovered", False):
+            backup_path = (
+                getattr(self.config_manager, "corrupt_backup_path", None)
+                or self.config_manager.config_path
+            )
+            self.notification_banner.show_message(
+                tr("notify.config_recovered", path=backup_path), "warning"
+            )
         if (
             "unittest" not in sys.modules
             and "--smoke-test" not in sys.argv
