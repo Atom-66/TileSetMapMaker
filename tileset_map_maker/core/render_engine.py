@@ -143,9 +143,15 @@ class RenderEngine:
         self._tile_cache_limit_bytes = clamped * 1024 * 1024
         self._evict_tile_cache()
 
+    @staticmethod
+    def _tile_dims(project) -> Tuple[int, int]:
+        ts = int(getattr(project, "tile_size", 32) or 32)
+        tw = int(getattr(project, "tile_width", ts) or ts)
+        th = int(getattr(project, "tile_height", ts) or ts)
+        return tw, th
+
     def get_map_dimensions_px(self, project: Project) -> Tuple[int, int]:
-        tw = getattr(project, "tile_width", project.tile_size)
-        th = getattr(project, "tile_height", project.tile_size)
+        tw, th = self._tile_dims(project)
         w_px = project.map_width * tw
         h_px = project.map_height * th
         return w_px, h_px
@@ -177,14 +183,14 @@ class RenderEngine:
         min_y = float("inf")
         max_x = float("-inf")
         max_y = float("-inf")
-        ts = project.tile_size
+        tw, th = self._tile_dims(project)
         found_any = False
 
         for layer in project.layers:
             if layer.is_group or not project.get_effective_visible(layer):
                 continue
             for item in list(layer.tiles.values()) + layer.objects:
-                rect = self.calculate_item_bounding_rect(item, ts).translated(
+                rect = self.calculate_item_bounding_rect(item, tw, th).translated(
                     layer.offset_x, layer.offset_y
                 )
                 min_x = min(min_x, rect.left())
@@ -399,10 +405,13 @@ class RenderEngine:
                         return True
         return False
 
-    def _item_overflows_cell(self, item: MapItem, ts: int) -> bool:
+    def _item_overflows_cell(
+        self, item: MapItem, ts: int, tile_height: Optional[int] = None
+    ) -> bool:
+        th = ts if tile_height is None else tile_height
         return (
             item.dest_w > ts
-            or item.dest_h > ts
+            or item.dest_h > th
             or item.offset_x != 0
             or item.offset_y != 0
             or abs(item.scale_x) > 1.0001
@@ -418,8 +427,10 @@ class RenderEngine:
         x_px: int,
         y_px: int,
         pm_cache: dict,
+        tile_height: Optional[int] = None,
     ) -> None:
         """Zero-allocation fast path for untransformed, unedited static grid tiles."""
+        th = ts if tile_height is None else int(tile_height)
         if (
             not item.pixel_edits
             and not item.is_auto_tiled
@@ -441,7 +452,7 @@ class RenderEngine:
             if src_pm and not src_pm.isNull():
                 cp.drawPixmap(
                     item.col * ts + item.offset_x - x_px,
-                    item.row * ts + item.offset_y - y_px,
+                    item.row * th + item.offset_y - y_px,
                     src_pm,
                     item.source_x,
                     item.source_y,
@@ -451,12 +462,21 @@ class RenderEngine:
                 return
         cp.save()
         cp.translate(-x_px, -y_px)
-        self.draw_item(cp, item, ts)
+        self.draw_item(cp, item, ts, th)
         cp.restore()
 
-    def cached_static_chunk(self, layer, cx, cy, ts):
+    def cached_static_chunk(self, layer, cx, cy, ts, tile_height: Optional[int] = None):
         """Read a current, fully static chunk without changing LRU or dirty state."""
-        key = (self._chunk_generation, self.asset_manager.cache_generation, layer.id, cx, cy, ts)
+        th = ts if tile_height is None else int(tile_height)
+        key = (
+            self._chunk_generation,
+            self.asset_manager.cache_generation,
+            layer.id,
+            cx,
+            cy,
+            ts,
+            th,
+        )
         entry = self._chunk_cache.get(key)
         if entry is None:
             return None
@@ -474,13 +494,17 @@ class RenderEngine:
         max_col: int,
         min_row: int,
         max_row: int,
+        tile_height: Optional[int] = None,
     ) -> None:
+        tw = int(ts)
+        th = tw if tile_height is None else int(tile_height)
         cs = self.CHUNK_SIZE
         min_cx = min_col // cs
         max_cx = max_col // cs
         min_cy = min_row // cs
         max_cy = max_row // cs
-        chunk_px = cs * ts
+        chunk_px_w = cs * tw
+        chunk_px_h = cs * th
         tiles_dict = layer.tiles
         tile_count = len(tiles_dict)
         get_tile = tiles_dict.get
@@ -493,37 +517,62 @@ class RenderEngine:
         # viewports (e.g. 25%-50% zoom on 32px/48px maps) fit easily in ChunkCache
         # without ever thrashing or falling back to slow per-tile loops.
         view_scale = abs(painter.transform().m11())
-        if view_scale <= 0.28 and chunk_px >= 128:
+        lod_ref = min(chunk_px_w, chunk_px_h)
+        if view_scale <= 0.28 and lod_ref >= 128:
             lod = 4
-        elif view_scale <= 0.55 and chunk_px >= 64:
+        elif view_scale <= 0.55 and lod_ref >= 64:
             lod = 2
         else:
             lod = 1
-        lod_px = max(1, chunk_px // lod)
+        lod_px_w = max(1, chunk_px_w // lod)
+        lod_px_h = max(1, chunk_px_h // lod)
 
         # Guard against LRU cache thrashing when zoomed extremely far out on huge maps:
         visible_chunks = (max_cx - min_cx + 1) * (max_cy - min_cy + 1)
-        chunk_bytes = lod_px * lod_px * 4
+        chunk_bytes = lod_px_w * lod_px_h * 4
         layer_mul = max(1, getattr(self, "_active_visible_layer_count", 1))
         if visible_chunks * chunk_bytes * layer_mul > self._chunk_cache_limit_bytes:
             for r in range(min_row, max_row + 1):
                 for c in range(min_col, max_col + 1):
                     item = get_tile((c, r))
                     if item is not None:
-                        self._draw_static_item_fast(painter, item, ts, 0, 0, local_pm_cache)
+                        self._draw_static_item_fast(
+                            painter, item, tw, 0, 0, local_pm_cache, th
+                        )
             return
 
         for cy in range(min_cy, max_cy + 1):
             r0 = cy * cs
             r1 = r0 + cs
-            y_px = r0 * ts
+            y_px = r0 * th
             for cx in range(min_cx, max_cx + 1):
                 c0 = cx * cs
                 c1 = c0 + cs
-                x_px = c0 * ts
+                x_px = c0 * tw
                 rev = layer.get_chunk_revision(cx, cy) if has_get_rev else (0, 0)
-                base_key = (self._chunk_generation, asset_gen, layer.id, cx, cy, ts)
-                slot_key = base_key if lod == 1 else (self._chunk_generation, asset_gen, layer.id, cx, cy, ts, lod)
+                base_key = (
+                    self._chunk_generation,
+                    asset_gen,
+                    layer.id,
+                    cx,
+                    cy,
+                    tw,
+                    th,
+                )
+                slot_key = (
+                    base_key
+                    if lod == 1
+                    else (
+                        self._chunk_generation,
+                        asset_gen,
+                        layer.id,
+                        cx,
+                        cy,
+                        tw,
+                        th,
+                        lod,
+                    )
+                )
 
                 cached = self._chunk_cache.get(slot_key)
                 if cached is not None:
@@ -536,17 +585,21 @@ class RenderEngine:
                                 painter.drawPixmap(x_px, y_px, pm)
                             else:
                                 painter.drawPixmap(
-                                    QRectF(x_px, y_px, chunk_px, chunk_px),
+                                    QRectF(x_px, y_px, chunk_px_w, chunk_px_h),
                                     pm,
                                     QRectF(0, 0, pm.width(), pm.height()),
                                 )
                         if dyn_items:
                             for ditem in dyn_items:
-                                self.draw_item(painter, ditem, ts)
+                                self.draw_item(painter, ditem, tw, th)
                         continue
 
                     # Fast-path in-place partial patch when <= 24 cells changed in this chunk (full-res LOD=1)
-                    dirty_cells = layer.pop_dirty_cells(cx, cy) if (has_pop_dirty and lod == 1) else None
+                    dirty_cells = (
+                        layer.pop_dirty_cells(cx, cy)
+                        if (has_pop_dirty and lod == 1)
+                        else None
+                    )
                     if (
                         lod == 1
                         and pm is not None
@@ -558,28 +611,56 @@ class RenderEngine:
                         cp = QPainter(pm)
                         cp.setRenderHint(QPainter.RenderHint.Antialiasing, False)
                         cp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
-                        dyn_by_pos = {(d.col, d.row): d for d in dyn_items} if dyn_items else {}
+                        dyn_by_pos = (
+                            {(d.col, d.row): d for d in dyn_items} if dyn_items else {}
+                        )
                         for dc, dr in dirty_cells:
                             if not (c0 <= dc < c1 and r0 <= dr < r1):
                                 continue
                             dyn_by_pos.pop((dc, dr), None)
-                            cp.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
-                            cp.fillRect((dc - c0) * ts, (dr - r0) * ts, ts, ts, Qt.GlobalColor.transparent)
-                            cp.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+                            cp.setCompositionMode(
+                                QPainter.CompositionMode.CompositionMode_Clear
+                            )
+                            cp.fillRect(
+                                (dc - c0) * tw,
+                                (dr - r0) * th,
+                                tw,
+                                th,
+                                Qt.GlobalColor.transparent,
+                            )
+                            cp.setCompositionMode(
+                                QPainter.CompositionMode.CompositionMode_SourceOver
+                            )
                             new_item = get_tile((dc, dr))
                             if new_item is not None:
-                                if self._item_is_animated(new_item) or self._item_overflows_cell(new_item, ts):
+                                if self._item_is_animated(
+                                    new_item
+                                ) or self._item_overflows_cell(new_item, tw, th):
                                     dyn_by_pos[(dc, dr)] = new_item
                                 else:
-                                    self._draw_static_item_fast(cp, new_item, ts, x_px, y_px, local_pm_cache)
+                                    self._draw_static_item_fast(
+                                        cp,
+                                        new_item,
+                                        tw,
+                                        x_px,
+                                        y_px,
+                                        local_pm_cache,
+                                        th,
+                                    )
                         cp.end()
                         new_dyn = list(dyn_by_pos.values())
-                        self._chunk_cache[slot_key] = (pm, byte_size, rev, tile_count, new_dyn)
+                        self._chunk_cache[slot_key] = (
+                            pm,
+                            byte_size,
+                            rev,
+                            tile_count,
+                            new_dyn,
+                        )
                         self._chunk_cache.move_to_end(slot_key)
                         painter.drawPixmap(x_px, y_px, pm)
                         if new_dyn:
                             for ditem in new_dyn:
-                                self.draw_item(painter, ditem, ts)
+                                self.draw_item(painter, ditem, tw, th)
                         continue
 
                     # Evict stale slot bytes before full rebuild
@@ -599,27 +680,33 @@ class RenderEngine:
                             self._chunk_hits += 1
                             if fpm is not None:
                                 pm_lod = fpm.scaled(
-                                    lod_px,
-                                    lod_px,
+                                    lod_px_w,
+                                    lod_px_h,
                                     Qt.AspectRatioMode.IgnoreAspectRatio,
                                     Qt.TransformationMode.FastTransformation,
                                 )
-                                byte_size = lod_px * lod_px * 4
+                                byte_size = lod_px_w * lod_px_h * 4
                             else:
                                 pm_lod = None
                                 byte_size = 0
-                            self._chunk_cache[slot_key] = (pm_lod, byte_size, rev, tile_count, f_dyn)
+                            self._chunk_cache[slot_key] = (
+                                pm_lod,
+                                byte_size,
+                                rev,
+                                tile_count,
+                                f_dyn,
+                            )
                             self._chunk_cache_bytes += byte_size
                             self._evict_chunk_cache()
                             if pm_lod is not None:
                                 painter.drawPixmap(
-                                    QRectF(x_px, y_px, chunk_px, chunk_px),
+                                    QRectF(x_px, y_px, chunk_px_w, chunk_px_h),
                                     pm_lod,
                                     QRectF(0, 0, pm_lod.width(), pm_lod.height()),
                                 )
                             if f_dyn:
                                 for ditem in f_dyn:
-                                    self.draw_item(painter, ditem, ts)
+                                    self.draw_item(painter, ditem, tw, th)
                             continue
 
                 self._chunk_misses += 1
@@ -629,7 +716,9 @@ class RenderEngine:
                     for c in range(c0, c1):
                         item = get_tile((c, r))
                         if item is not None:
-                            if self._item_is_animated(item) or self._item_overflows_cell(item, ts):
+                            if self._item_is_animated(item) or self._item_overflows_cell(
+                                item, tw, th
+                            ):
                                 dynamic_items.append(item)
                             else:
                                 static_items.append(item)
@@ -642,7 +731,7 @@ class RenderEngine:
                 pm_out: Optional[QPixmap] = None
                 byte_size = 0
                 if static_items:
-                    pm_out = QPixmap(lod_px, lod_px)
+                    pm_out = QPixmap(lod_px_w, lod_px_h)
                     pm_out.fill(Qt.GlobalColor.transparent)
                     cp = QPainter(pm_out)
                     cp.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -651,11 +740,19 @@ class RenderEngine:
                         inv = 1.0 / lod
                         cp.scale(inv, inv)
                     for item in static_items:
-                        self._draw_static_item_fast(cp, item, ts, x_px, y_px, local_pm_cache)
+                        self._draw_static_item_fast(
+                            cp, item, tw, x_px, y_px, local_pm_cache, th
+                        )
                     cp.end()
-                    byte_size = lod_px * lod_px * 4
+                    byte_size = lod_px_w * lod_px_h * 4
 
-                self._chunk_cache[slot_key] = (pm_out, byte_size, rev, tile_count, dynamic_items)
+                self._chunk_cache[slot_key] = (
+                    pm_out,
+                    byte_size,
+                    rev,
+                    tile_count,
+                    dynamic_items,
+                )
                 self._chunk_cache_bytes += byte_size
                 self._evict_chunk_cache()
                 if pm_out is not None:
@@ -663,13 +760,13 @@ class RenderEngine:
                         painter.drawPixmap(x_px, y_px, pm_out)
                     else:
                         painter.drawPixmap(
-                            QRectF(x_px, y_px, chunk_px, chunk_px),
+                            QRectF(x_px, y_px, chunk_px_w, chunk_px_h),
                             pm_out,
                             QRectF(0, 0, pm_out.width(), pm_out.height()),
                         )
                 if dynamic_items:
                     for ditem in dynamic_items:
-                        self.draw_item(painter, ditem, ts)
+                        self.draw_item(painter, ditem, tw, th)
 
     def render_layer(
         self,
@@ -731,9 +828,8 @@ class RenderEngine:
 
     def _draw_layer_items(self, painter, layer, project, local_clip):
         # 1. Grid tiles with Chunk Caching & Viewport Culling
-        tw = getattr(project, "tile_width", project.tile_size)
-        th = getattr(project, "tile_height", project.tile_size)
-        if self.chunk_caching_enabled and tw == th and len(layer.tiles) > 32:
+        tw, th = self._tile_dims(project)
+        if self.chunk_caching_enabled and len(layer.tiles) > 32:
             if local_clip is not None:
                 min_col = int(math.floor(local_clip.left() / tw)) - 1
                 max_col = int(math.ceil(local_clip.right() / tw)) + 1
@@ -745,7 +841,7 @@ class RenderEngine:
                 min_row = 0
                 max_row = max(0, project.map_height - 1)
             self._render_layer_tiles_chunked(
-                painter, layer, tw, min_col, max_col, min_row, max_row
+                painter, layer, tw, min_col, max_col, min_row, max_row, th
             )
         elif local_clip is not None and len(layer.tiles) > 32:
             min_col = int(math.floor(local_clip.left() / tw)) - 1
@@ -854,11 +950,12 @@ class RenderEngine:
             self.render_layer(painter, layer, project, effective_op, clip_rect=clip_rect)
 
         # 3. Tool Previews
+        tw, th = self._tile_dims(project)
         if options.preview_items:
             painter.save()
             painter.setOpacity(options.preview_opacity)
             for item in options.preview_items:
-                self.draw_item(painter, item, project.tile_size)
+                self.draw_item(painter, item, tw, th)
             painter.restore()
 
         # 4. Grid overlay
@@ -866,33 +963,38 @@ class RenderEngine:
             self.draw_grid(painter, project, options.grid_color, clip_rect)
 
         # 5. Selection overlay (Tile Marquee)
-        if options.show_selection and (
-            options.selection_region or options.selection_rect or options.selection_cells
-        ):
-            if options.selection_region and not options.selection_region.isEmpty():
-                painter.save()
-                painter.scale(project.tile_size, project.tile_size)
-                path = QPainterPath()
-                path.addRegion(options.selection_region)
-                pen = QPen(self._theme_accent_color(230))
-                pen.setCosmetic(True)
-                pen.setStyle(Qt.PenStyle.DashLine)
-                painter.setPen(pen)
-                painter.setBrush(self._theme_accent_color(55))
-                painter.drawPath(path)
-                painter.restore()
-            elif options.selection_cells:
-                self.draw_selection_cells(
-                    painter, options.selection_cells, project.tile_size
-                )
-            elif options.selection_rect:
-                self.draw_selection(
-                    painter, options.selection_rect, project.tile_size
-                )
+        self._draw_selection_overlay(painter, project, options, tw, th)
 
         # 6. Selected Objects Bounding Handles
         if options.selected_object_ids:
             self.draw_selected_objects(painter, project, options.selected_object_ids)
+
+    def _draw_selection_overlay(self, painter, project, options, tw, th) -> None:
+        if not (
+            options.show_selection
+            and (options.selection_region or options.selection_rect or options.selection_cells)
+        ):
+            return
+        if options.selection_region and not options.selection_region.isEmpty():
+            painter.save()
+            painter.scale(tw, th)
+            path = QPainterPath()
+            path.addRegion(options.selection_region)
+            pen = QPen(self._theme_accent_color(230))
+            pen.setCosmetic(True)
+            pen.setStyle(Qt.PenStyle.DashLine)
+            painter.setPen(pen)
+            painter.setBrush(self._theme_accent_color(55))
+            painter.drawPath(path)
+            painter.restore()
+        elif options.selection_cells:
+            self.draw_selection_cells(
+                painter, options.selection_cells, tw, th
+            )
+        elif options.selection_rect:
+            self.draw_selection(
+                painter, options.selection_rect, tw, th
+            )
 
     @staticmethod
     def _theme_accent_color(alpha: int = 255, *, hover: bool = False) -> QColor:
@@ -918,38 +1020,17 @@ class RenderEngine:
         options: RenderOptions,
     ) -> None:
         """Draws only interactive overlays (tool previews, selection marquee, selected object handles)."""
+        tw, th = self._tile_dims(project)
         # Tool Previews
         if options.preview_items:
             painter.save()
             painter.setOpacity(options.preview_opacity)
             for item in options.preview_items:
-                self.draw_item(painter, item, project.tile_size)
+                self.draw_item(painter, item, tw, th)
             painter.restore()
 
         # Selection overlay (Tile Marquee)
-        if options.show_selection and (
-            options.selection_region or options.selection_rect or options.selection_cells
-        ):
-            if options.selection_region and not options.selection_region.isEmpty():
-                painter.save()
-                painter.scale(project.tile_size, project.tile_size)
-                path = QPainterPath()
-                path.addRegion(options.selection_region)
-                pen = QPen(self._theme_accent_color(230))
-                pen.setCosmetic(True)
-                pen.setStyle(Qt.PenStyle.DashLine)
-                painter.setPen(pen)
-                painter.setBrush(self._theme_accent_color(55))
-                painter.drawPath(path)
-                painter.restore()
-            elif options.selection_cells:
-                self.draw_selection_cells(
-                    painter, options.selection_cells, project.tile_size
-                )
-            elif options.selection_rect:
-                self.draw_selection(
-                    painter, options.selection_rect, project.tile_size
-                )
+        self._draw_selection_overlay(painter, project, options, tw, th)
 
         # Selected Objects Bounding Handles
         if options.selected_object_ids:
@@ -996,11 +1077,18 @@ class RenderEngine:
         painter.drawRect(QRectF(0, 0, w_px, h_px))
         painter.restore()
 
-    def draw_selection(self, painter: QPainter, sel_rect: QRect, tile_size: int) -> None:
+    def draw_selection(
+        self,
+        painter: QPainter,
+        sel_rect: QRect,
+        tile_size: int,
+        tile_height: Optional[int] = None,
+    ) -> None:
+        th = tile_size if tile_height is None else tile_height
         px_x = sel_rect.x() * tile_size
-        px_y = sel_rect.y() * tile_size
+        px_y = sel_rect.y() * th
         px_w = sel_rect.width() * tile_size
-        px_h = sel_rect.height() * tile_size
+        px_h = sel_rect.height() * th
 
         painter.save()
         fill_brush = QBrush(self._theme_accent_color(60))
@@ -1019,7 +1107,9 @@ class RenderEngine:
         painter: QPainter,
         cells,
         tile_size: int,
+        tile_height: Optional[int] = None,
     ) -> None:
+        th = tile_size if tile_height is None else tile_height
         painter.save()
         fill = self._theme_accent_color(55)
         pen = QPen(self._theme_accent_color(230, hover=True))
@@ -1028,7 +1118,7 @@ class RenderEngine:
         painter.setBrush(fill)
         for col, row in cells:
             painter.drawRect(
-                QRectF(col * tile_size, row * tile_size, tile_size, tile_size)
+                QRectF(col * tile_size, row * th, tile_size, th)
             )
         painter.restore()
 
@@ -1049,10 +1139,11 @@ class RenderEngine:
         handle_pen = QPen(QColor(30, 30, 36), 1)
         handle_brush = QBrush(QColor(255, 255, 255))
 
+        tw, th = self._tile_dims(project)
         for layer in project.layers:
             for obj in layer.objects:
                 if obj.id in selected_ids:
-                    rect = self.calculate_item_bounding_rect(obj, project.tile_size)
+                    rect = self.calculate_item_bounding_rect(obj, tw, th)
                     painter.setPen(pen)
                     painter.setBrush(Qt.BrushStyle.NoBrush)
                     painter.drawRect(rect)

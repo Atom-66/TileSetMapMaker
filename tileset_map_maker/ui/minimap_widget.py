@@ -31,7 +31,7 @@ class _OverviewRenderer(RenderEngine):
         self.new_damage = []
         self.object_bounds = {}
 
-    def _footprint(self, item, ts):
+    def _footprint(self, item, ts, tile_height=None):
         sw, sh = item.source_w, item.source_h
         animation = item.animation
         if isinstance(animation, dict):
@@ -40,7 +40,7 @@ class _OverviewRenderer(RenderEngine):
             frame = self.animation_scheduler.current_frame(animation)
             if frame and frame.source_w > 0 and frame.source_h > 0:
                 sw, sh = frame.source_w, frame.source_h
-        x, y, w, h = self._frame_geometry(item, ts, sw, sh)
+        x, y, w, h = self._frame_geometry(item, ts, sw, sh, tile_height)
         transform = QTransform()
         ax, ay = w * item.anchor_x, h * item.anchor_y
         transform.translate(x + ax, y + ay)
@@ -50,20 +50,21 @@ class _OverviewRenderer(RenderEngine):
         return transform.mapRect(QRectF(-ax, -ay, w, h))
 
     def _draw_layer_items(self, painter, layer, project, local_clip):
-        ts = project.tile_size
+        tw, th = self._tile_dims(project)
         extra = self.overhang.get(layer.id, 0)
-        chunk_px = layer.CHUNK_SIZE * ts
-        cx, cy = floor(local_clip.left() / chunk_px), floor(local_clip.top() / chunk_px)
-        if (not extra and local_clip.right() <= (cx + 1) * chunk_px
-                and local_clip.bottom() <= (cy + 1) * chunk_px):
-            pixmap = self.canvas_engine.cached_static_chunk(layer, cx, cy, ts)
+        chunk_px_w = layer.CHUNK_SIZE * tw
+        chunk_px_h = layer.CHUNK_SIZE * th
+        cx, cy = floor(local_clip.left() / chunk_px_w), floor(local_clip.top() / chunk_px_h)
+        if (not extra and local_clip.right() <= (cx + 1) * chunk_px_w
+                and local_clip.bottom() <= (cy + 1) * chunk_px_h):
+            pixmap = self.canvas_engine.cached_static_chunk(layer, cx, cy, tw, th)
             if pixmap is not None:
-                painter.drawPixmap(cx * chunk_px, cy * chunk_px, pixmap)
-                self._draw_objects(painter, layer, ts, local_clip)
+                painter.drawPixmap(cx * chunk_px_w, cy * chunk_px_h, pixmap)
+                self._draw_objects(painter, layer, tw, th, local_clip)
                 return
         query = local_clip.adjusted(-extra, -extra, extra, extra)
-        left, top = floor(query.left() / ts), floor(query.top() / ts)
-        right, bottom = ceil(query.right() / ts), ceil(query.bottom() / ts)
+        left, right = floor(query.left() / tw), ceil(query.right() / tw)
+        top, bottom = floor(query.top() / th), ceil(query.bottom() / th)
         if (right - left) * (bottom - top) < len(layer.tiles):
             items = (layer.tiles.get((x, y)) for y in range(top, bottom)
                      for x in range(left, right))
@@ -77,9 +78,9 @@ class _OverviewRenderer(RenderEngine):
             if item is None:
                 continue
             if (item.animation or item.rotation or item.free_x is not None
-                    or item.flip_x or item.flip_y or self._item_overflows_cell(item, ts)):
-                bounds = self._footprint(item, ts)
-                cell = QRectF(item.col * ts, item.row * ts, ts, ts)
+                    or item.flip_x or item.flip_y or self._item_overflows_cell(item, tw, th)):
+                bounds = self._footprint(item, tw, th)
+                cell = QRectF(item.col * tw, item.row * th, tw, th)
                 if not cell.contains(bounds) and not bounds.isEmpty():
                     key = (layer.id, item.col // layer.CHUNK_SIZE, item.row // layer.CHUNK_SIZE)
                     previous = self.chunk_bounds.get(key, QRectF())
@@ -90,22 +91,22 @@ class _OverviewRenderer(RenderEngine):
                             self.overhang.get(layer.id, 0), cell.left() - bounds.left(),
                             cell.top() - bounds.top(), bounds.right() - cell.right(),
                             bounds.bottom() - cell.bottom())
-                self.draw_item(painter, item, ts)
+                self.draw_item(painter, item, tw, th)
             elif self.autotile_engine and self.autotile_engine.get_rpg_autotile(
                     item.get_property("autotile_id") or item.asset_id):
-                self.draw_item(painter, item, ts)
+                self.draw_item(painter, item, tw, th)
             else:
-                self._draw_static_item_fast(painter, item, ts, 0, 0, pixmaps)
+                self._draw_static_item_fast(painter, item, tw, 0, 0, pixmaps, th)
 
-        self._draw_objects(painter, layer, ts, local_clip)
+        self._draw_objects(painter, layer, tw, th, local_clip)
 
-    def _draw_objects(self, painter, layer, ts, local_clip):
+    def _draw_objects(self, painter, layer, tw, th, local_clip):
         if layer.id not in self.object_bounds:
             objects = sorted(layer.objects, key=lambda obj: (obj.z_index, obj.row, obj.col))
-            self.object_bounds[layer.id] = [(self._footprint(obj, ts), obj) for obj in objects]
+            self.object_bounds[layer.id] = [(self._footprint(obj, tw, th), obj) for obj in objects]
         for bounds, obj in self.object_bounds[layer.id]:
             if local_clip.intersects(bounds):
-                self.draw_item(painter, obj, ts)
+                self.draw_item(painter, obj, tw, th)
 
 
 class MinimapWidget(QWidget):
@@ -220,10 +221,12 @@ class MinimapWidget(QWidget):
                     768 / max(world_w, world_h))
         width, height = max(1, round(world_w * scale)), max(1, round(world_h * scale))
         sx, sy = width / world_w, height / world_h
+        tw = int(getattr(project, "tile_width", project.tile_size) or project.tile_size)
+        th = int(getattr(project, "tile_height", project.tile_size) or project.tile_size)
         # Split work on device pixel boundaries so adjacent patches never leave seams.
-        block_w = max(1, ceil(Layer.CHUNK_SIZE * project.tile_size * sx))
-        block_h = max(1, ceil(Layer.CHUNK_SIZE * project.tile_size * sy))
-        layout = (project.active_map_id, world_w, world_h, project.tile_size, width, height,
+        block_w = max(1, ceil(Layer.CHUNK_SIZE * tw * sx))
+        block_h = max(1, ceil(Layer.CHUNK_SIZE * th * sy))
+        layout = (project.active_map_id, world_w, world_h, tw, th, width, height,
                   project.background_color, project.is_bg_transparent, project.isolated_layer_id,
                   self.render_engine.asset_manager.cache_generation,
                   tuple((layer.id, project.get_effective_visible(layer),
@@ -281,15 +284,18 @@ class MinimapWidget(QWidget):
         self._timer.setInterval(12 if self._pending else 75)
 
     def _collect_edits(self):
+        tw = int(getattr(self.project, "tile_width", self.project.tile_size) or self.project.tile_size)
+        th = int(getattr(self.project, "tile_height", self.project.tile_size) or self.project.tile_size)
         for layer in self.project.layers:
             previous = self._revisions[layer.id]
             if previous == layer.revision:
                 continue
             self._revisions[layer.id] = layer.revision
-            span = layer.CHUNK_SIZE * self.project.tile_size
+            span_x = layer.CHUNK_SIZE * tw
+            span_y = layer.CHUNK_SIZE * th
             for cx, cy in layer.changed_chunks_since(previous):
                 self.render_engine.new_damage.append(QRectF(
-                    cx * span + layer.offset_x, cy * span + layer.offset_y, span, span))
+                    cx * span_x + layer.offset_x, cy * span_y + layer.offset_y, span_x, span_y))
                 previous_bounds = self.render_engine.chunk_bounds.pop((layer.id, cx, cy), None)
                 if previous_bounds is not None:
                     self.render_engine.new_damage.append(previous_bounds.translated(layer.offset_x, layer.offset_y))
@@ -306,8 +312,10 @@ class MinimapWidget(QWidget):
         self.render_engine.new_damage.clear()
 
     def _get_transform_params(self):
-        w_px = max(1, self.project.map_width * self.project.tile_size)
-        h_px = max(1, self.project.map_height * self.project.tile_size)
+        tw = int(getattr(self.project, "tile_width", self.project.tile_size) or self.project.tile_size)
+        th = int(getattr(self.project, "tile_height", self.project.tile_size) or self.project.tile_size)
+        w_px = max(1, self.project.map_width * tw)
+        h_px = max(1, self.project.map_height * th)
 
         pad = 8.0
         avail_w = max(10.0, self.width() - pad * 2)

@@ -319,7 +319,9 @@ class PropertiesPanel(QWidget):
         self.lbl_map_dim.setText(
             f"{active_map.map_width} × {active_map.map_height} {tr('properties.cells')}"
         )
-        self.lbl_tile_dim.setText(f"{active_map.tile_size} × {active_map.tile_size} px")
+        self.lbl_tile_dim.setText(
+            f"{active_map.tile_width} × {active_map.tile_height} px"
+        )
         self.lbl_layers_cnt.setText(f"{len(active_map.layers)} {tr('properties.layers')}")
 
         layer = active_map.get_active_layer()

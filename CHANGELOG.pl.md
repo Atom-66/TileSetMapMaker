@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.17.9] - 2027-01-02
+
+### Naprawiono — Mapy z prostokątnymi kafelkami (np. 32×48): nakładki, zaznaczenie, uchwyty obiektów, hit-testy narzędzi i cache chunków
+
+- **Nakładki renderowania (`core/render_engine.py`):** wprowadzono wspólny helper `_tile_dims(project)` (`tile_width`, `tile_height`) używany w podglądach, zaznaczeniu (prostokąt, komórki, region), bounding boxach/uchwytach zaznaczonych obiektów oraz `calculate_content_bounding_box()`. Na niekwadratowych mapach podglądy i zaznaczenie nie rysują już kwadratów `tile_size × tile_size` przesuniętych w górę, więc eksport PNG z `crop_to_content` przycina dokładny obszar treści, a uchwyty obiektów pokrywają się z obiektem.
+- **Cache chunków dla prostokątnych kafelków (`core/render_engine.py`, `ui/minimap_widget.py`):** cache chunków działa ponownie dla `tile_width != tile_height`. Klucze chunków zawierają oba wymiary kafelka, geometria chunka to `CHUNK_SIZE * tile_width` × `CHUNK_SIZE * tile_height`, a szybka ścieżka rysowania statycznego, patchowanie brudnych komórek w miejscu, LOD i podgląd minimapy używają prostokątnych współrzędnych. Renderowanie z cache daje piksele identyczne ze ścieżką bez cache i odnotowuje trafienia cache przy powtarzalnym rysowaniu.
+- **Narzędzia na prostokątnej siatce (`core/tools/select_tool.py`, `eraser.py`, `object_tool.py`, `eyedropper.py`, `base.py`):** dodano `tile_dims()` i użyto go w przesuwaniu/wklejaniu/podglądzie zaznaczenia (`free_y`), hit-testach obiektów i wielokomórkowych footprintach gumki, przesuwaniu i przyciąganiu obiektów, uchwytach gizmo oraz wyrównywaniu/rozkładaniu, a także w komórkach pipety i cięciu rastrów PNG.
+- **Pozostałe ścieżki zależne od Y (`models/map_model.py`, `models/project.py`, `core/project_io.py`, `core/external_formats.py`, `ui/properties_panel.py`, `ui/map_canvas.py`):** zmiana rozmiaru mapy, wyszukiwanie interakcji, walidacja projektu/eksport kolizji, współrzędne obiektów i atlasy pixel-edits w TMX, szacowanie brudnego prostokąta oraz etykieta rozmiaru kafelka w panelu właściwości uwzględniają teraz `tile_height`/`tile_width`.
+- **Testy regresyjne (`tests/test_rectangular_tile_grid.py`):** obejmują piksele kafelków 32×48, podglądy, zaznaczenie prostokątne/komórkowe/region, uchwyty obiektów, bounding box treści i przycięty eksport PNG, zgodność pikseli cache/bez cache i trafienia cache, przesuwanie zaznaczenia, gumkę/pipetę/narzędzie obiektów oraz pionowe wyrównywanie.
+
 ## [9.17.8] - 2027-01-02
 
 ### Naprawiono — Edycje warstw oznaczają projekt jako zmodyfikowany i odświeżają tytuł okna

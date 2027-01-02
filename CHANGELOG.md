@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.17.9] - 2027-01-02
+
+### Fixed — Rectangular tile maps (e.g. 32×48): overlays, selection, object handles, tool hit-testing and chunk cache
+
+- **Rendering overlays (`core/render_engine.py`):** introduced a shared `_tile_dims(project)` helper (`tile_width`, `tile_height`) used across previews, selection rectangle/cells/region, selected-object bounding boxes/handles and `calculate_content_bounding_box()`. On non-square maps previews and selection no longer render square `tile_size × tile_size` cells shifted upward, so `crop_to_content` PNG export crops the exact content area and object handles sit on the object.
+- **Rectangular chunk cache (`core/render_engine.py`, `ui/minimap_widget.py`):** chunk caching is enabled for `tile_width != tile_height` again. Chunk keys now include both tile dimensions, chunk pixel geometry uses `CHUNK_SIZE * tile_width` × `CHUNK_SIZE * tile_height`, and the fast static draw path, dirty-cell in-place patching, LOD scaling and minimap overview all use rectangular coordinates. Cached rendering produces pixel-identical output to the uncached path with cache hits on repeated draws.
+- **Tools on rectangular grids (`core/tools/select_tool.py`, `eraser.py`, `object_tool.py`, `eyedropper.py`, `base.py`):** added `tile_dims()` and used it for selection move/paste/preview `free_y` offsets, eraser object hit-testing and multi-cell footprints, object hit-testing, dragging/snapping, gizmo handles and align/distribute, plus eyedropper cell and PNG raster slicing.
+- **Other Y-dependent paths (`models/map_model.py`, `models/project.py`, `core/project_io.py`, `core/external_formats.py`, `ui/properties_panel.py`, `ui/map_canvas.py`):** map resize, interaction lookup, project validation/collision export, TMX object coordinates/pixel-edit atlases, dirty-rect estimation and the properties panel tile-size label now respect `tile_height`/`tile_width`.
+- **Regression tests (`tests/test_rectangular_tile_grid.py`):** cover 32×48 tile placement pixels, previews, selection rect/cells/region, object handles, content bounding box and cropped PNG export, cached vs uncached pixel parity and cache hits, selection item moves, eraser/eyedropper/object tools and vertical alignment.
+
 ## [9.17.8] - 2027-01-02
 
 ### Fixed — Layer edits mark the project as modified and refresh the window title

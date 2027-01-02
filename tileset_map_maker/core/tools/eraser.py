@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Atom-66
 import math
 from typing import Dict, Tuple, Optional, List
-from .base import BaseTool, ToolContext
+from .base import BaseTool, ToolContext, tile_dims
 from ...models.layer import MapItem
 from ..history import TileBatchCommand, ObjectRemoveCommand
 
@@ -43,12 +43,13 @@ class EraserTool(BaseTool):
         py: float,
         tile_size: int,
         asset_manager: any,
+        tile_height: Optional[int] = None,
     ) -> bool:
         """
         Determines whether (px, py) hits the non-transparent visible area of a MapItem.
         Accounts for position, rotation, scaling, flip, anchor, and alpha threshold.
         """
-        ox, oy = obj.get_pixel_pos(tile_size)
+        ox, oy = obj.get_pixel_pos(tile_size, tile_height)
 
         has_transform = (
             abs(obj.rotation % 360) > 0.001
@@ -150,7 +151,7 @@ class EraserTool(BaseTool):
         if not layer:
             return
 
-        ts = context.project.tile_size
+        tw, th = tile_dims(context.project)
         px = context.cursor_pixel_x
         py = context.cursor_pixel_y
         eraser_size = max(1, int(getattr(context.brush_settings, "eraser_size", 1)))
@@ -160,7 +161,7 @@ class EraserTool(BaseTool):
         if eraser_size == 1:
             hit_object: Optional[MapItem] = None
             for obj in reversed(layer.objects):
-                if self.is_point_inside_object(obj, px, py, ts, context.asset_manager):
+                if self.is_point_inside_object(obj, px, py, tw, context.asset_manager, th):
                     hit_object = obj
                     break
 
@@ -172,10 +173,10 @@ class EraserTool(BaseTool):
         else:
             # Multi-tile eraser footprint object removal
             for tc, tr in footprint_cells:
-                cur_px = (tc + 0.5) * ts
-                cur_py = (tr + 0.5) * ts
+                cur_px = (tc + 0.5) * tw
+                cur_py = (tr + 0.5) * th
                 for obj in list(reversed(layer.objects)):
-                    if self.is_point_inside_object(obj, cur_px, cur_py, ts, context.asset_manager):
+                    if self.is_point_inside_object(obj, cur_px, cur_py, tw, context.asset_manager, th):
                         layer.remove_object(obj.id)
                         self.removed_objects.append(obj)
                         context.project.is_modified = True

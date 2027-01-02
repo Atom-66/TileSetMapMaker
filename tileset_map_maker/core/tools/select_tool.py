@@ -4,7 +4,7 @@ import random
 from typing import Any, Callable, Dict, Tuple, Optional, List
 from PyQt6.QtCore import QRect, QPoint, Qt
 from PyQt6.QtGui import QRegion, QTransform
-from .base import BaseTool, ToolContext
+from .base import BaseTool, ToolContext, tile_dims
 from ...models.layer import Layer, MapItem, ItemType
 from ...models.stamp import StampLayerData, StampPreset
 from ..history import StampPlacementCommand, TileBatchCommand
@@ -70,11 +70,18 @@ class SelectTool(BaseTool):
         self.selection_owner = (context.project.active_map_id, layer.id) if layer else None
 
     @staticmethod
-    def _position_item(item: MapItem, col: int, row: int, tile_size: int) -> None:
+    def _position_item(
+        item: MapItem,
+        col: int,
+        row: int,
+        tile_size: int,
+        tile_height: Optional[int] = None,
+    ) -> None:
+        th = tile_size if tile_height is None else tile_height
         if item.free_x is not None:
             item.free_x += (col - item.col) * tile_size
         if item.free_y is not None:
-            item.free_y += (row - item.row) * tile_size
+            item.free_y += (row - item.row) * th
         item.col, item.row = col, row
 
     def _bounded_rect(self, col: int, row: int, context: ToolContext) -> QRect:
@@ -262,12 +269,13 @@ class SelectTool(BaseTool):
         return True
 
     def get_preview_items(self, context: ToolContext) -> List[MapItem]:
+        tw, th = tile_dims(context.project)
         if self.pasting:
             previews = []
             for (col, row), item in context.clipboard_tiles.items():
                 clone = item.clone()
                 self._position_item(clone, context.cursor_col + col, context.cursor_row + row,
-                                    context.project.tile_size)
+                                    tw, th)
                 previews.append(clone)
             return previews
         if not self.moving_selection or not context.active_layer:
@@ -280,7 +288,7 @@ class SelectTool(BaseTool):
         for (col, row), item in context.active_layer.tiles.items():
             if region.contains(QPoint(col, row)):
                 preview = item.clone()
-                self._position_item(preview, col + dx, row + dy, context.project.tile_size)
+                self._position_item(preview, col + dx, row + dy, tw, th)
                 previews.append(preview)
         return previews
 
@@ -424,6 +432,7 @@ class SelectTool(BaseTool):
         if target.isEmpty() or bounds.left() < 0 or bounds.top() < 0 or bounds.right() >= context.project.map_width or bounds.bottom() >= context.project.map_height:
             return False
         changes = {}
+        tw, th = tile_dims(context.project)
         for pos, item in layer.tiles.items():
             if target.contains(QPoint(*pos)):
                 changes[pos] = (item.clone(preserve_id=True), None)
@@ -431,7 +440,7 @@ class SelectTool(BaseTool):
             pos = (col + dc, row + dr)
             previous = layer.get_tile(*pos)
             new_item = item.clone()
-            self._position_item(new_item, *pos, context.project.tile_size)
+            self._position_item(new_item, *pos, tw, th)
             changes[pos] = (previous.clone(preserve_id=True) if previous else None, new_item)
         result = self._commit(context, changes, "Wklejenie zaznaczenia")
         if result:
@@ -483,6 +492,7 @@ class SelectTool(BaseTool):
             return False
 
         transformed: Dict[Tuple[int, int], MapItem] = {}
+        tw, th = tile_dims(context.project)
         for position, item in selected.items():
             new_col, new_row = position_transform(*position)
             if not (
@@ -491,7 +501,7 @@ class SelectTool(BaseTool):
             ):
                 return False
             clone = item_transform(item.clone(preserve_id=True))
-            self._position_item(clone, new_col, new_row, context.project.tile_size)
+            self._position_item(clone, new_col, new_row, tw, th)
             transformed[(new_col, new_row)] = clone
 
         affected = set(selected) | set(transformed)
@@ -520,10 +530,11 @@ class SelectTool(BaseTool):
         layer = context.active_layer
         changes = {}
         moved = {}
+        tw, th = tile_dims(context.project)
         for pos, item in layer.tiles.items():
             if source.contains(QPoint(*pos)):
                 clone = item.clone(preserve_id=True)
-                self._position_item(clone, pos[0] + dx, pos[1] + dy, context.project.tile_size)
+                self._position_item(clone, pos[0] + dx, pos[1] + dy, tw, th)
                 moved[(clone.col, clone.row)] = clone
             if source.contains(QPoint(*pos)) or target.contains(QPoint(*pos)):
                 changes[pos] = (item.clone(preserve_id=True), None)

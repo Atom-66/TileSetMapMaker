@@ -221,12 +221,13 @@ class Project:
 
     def get_interactions_at(self, x: float, y: float) -> List[MapItem]:
         interactions = []
-        tile_size = self.tile_size
+        tw = self.tile_width
+        th = self.tile_height
         for layer in self.get_active_map().layers:
             for obj in layer.objects:
                 if not obj.interaction_label or obj.interaction_radius <= 0:
                     continue
-                ox, oy = obj.get_pixel_pos(tile_size)
+                ox, oy = obj.get_pixel_pos(tw, th)
                 center_x = ox + obj.dest_w * abs(obj.scale_x) / 2
                 center_y = oy + obj.dest_h * abs(obj.scale_y) / 2
                 if (x - center_x) ** 2 + (y - center_y) ** 2 <= (

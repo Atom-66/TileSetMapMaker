@@ -607,12 +607,14 @@ class ProjectIO:
                             f"Warstwa {layer.name!r}: kafelek bez asset_id."
                         )
                 for obj in layer.objects:
-                    x, y = obj.get_pixel_pos(map_model.tile_size)
+                    map_tw = getattr(map_model, "tile_width", map_model.tile_size)
+                    map_th = getattr(map_model, "tile_height", map_model.tile_size)
+                    x, y = obj.get_pixel_pos(map_tw, map_th)
                     if (
                         x < 0
                         or y < 0
-                        or x >= map_model.map_width * map_model.tile_size
-                        or y >= map_model.map_height * map_model.tile_size
+                        or x >= map_model.map_width * map_tw
+                        or y >= map_model.map_height * map_th
                     ):
                         errors.append(
                             f"Obiekt {obj.id!r} znajduje się poza mapą."
@@ -674,8 +676,14 @@ class ProjectIO:
                                 "objects": [
                                     {
                                         "id": obj.id,
-                                        "x": obj.get_pixel_pos(map_model.tile_size)[0],
-                                        "y": obj.get_pixel_pos(map_model.tile_size)[1],
+                                        "x": obj.get_pixel_pos(
+                                            getattr(map_model, "tile_width", map_model.tile_size),
+                                            getattr(map_model, "tile_height", map_model.tile_size),
+                                        )[0],
+                                        "y": obj.get_pixel_pos(
+                                            getattr(map_model, "tile_width", map_model.tile_size),
+                                            getattr(map_model, "tile_height", map_model.tile_size),
+                                        )[1],
                                         "type": obj.object_type,
                                         "z_index": obj.z_index,
                                         "interaction_label": obj.interaction_label,

@@ -505,8 +505,8 @@ class TiledTMX:
                             pe_entries.append((sig, item))
 
             if pe_entries:
-                pe_tw = int(map_model.tile_size)
-                pe_th = int(map_model.tile_size)
+                pe_tw = int(getattr(map_model, "tile_width", map_model.tile_size))
+                pe_th = int(getattr(map_model, "tile_height", map_model.tile_size))
                 pe_cols = min(8, len(pe_entries))
                 pe_rows = (len(pe_entries) + pe_cols - 1) // pe_cols
                 atlas = _QImage(pe_cols * pe_tw, pe_rows * pe_th, _QImage.Format.Format_ARGB32_Premultiplied)
@@ -622,7 +622,10 @@ class TiledTMX:
                 })
             cls._add_properties(object_group, object_group_properties)
             for obj in layer.objects:
-                x, y = obj.get_pixel_pos(map_model.tile_size)
+                x, y = obj.get_pixel_pos(
+                    getattr(map_model, "tile_width", map_model.tile_size),
+                    getattr(map_model, "tile_height", map_model.tile_size),
+                )
                 object_node = ET.SubElement(
                     object_group,
                     "object",

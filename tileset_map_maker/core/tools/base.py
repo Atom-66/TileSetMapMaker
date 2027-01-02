@@ -51,6 +51,16 @@ class ToolContext:
         self.snap_to_grid: bool = False
 
 
+def tile_dims(project) -> Tuple[int, int]:
+    """Returns the active map's (tile_width, tile_height) with square fallback."""
+    if project is None:
+        return 32, 32
+    ts = int(getattr(project, "tile_size", 32) or 32)
+    tw = int(getattr(project, "tile_width", ts) or ts)
+    th = int(getattr(project, "tile_height", ts) or ts)
+    return tw, th
+
+
 class BaseTool(ABC):
     """Abstract base class for all map editor tools."""
 
@@ -264,7 +274,8 @@ class BaseTool(ABC):
                 return [item]
             else:
                 # Single PNG graphic
-                is_grid_tile = (sel.width == context.project.tile_size and sel.height == context.project.tile_size)
+                grid_tw, grid_th = tile_dims(context.project)
+                is_grid_tile = (sel.width == grid_tw and sel.height == grid_th)
                 item = MapItem(
                     asset_id=sel.id,
                     col=col,

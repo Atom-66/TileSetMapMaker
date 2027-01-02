@@ -248,6 +248,8 @@ class MapModel:
             dy = new_height - self.map_height
 
         if dx != 0 or dy != 0:
+            tw = self.tile_width
+            th = self.tile_height
             for layer in self.layers:
                 new_tiles = {}
                 for (c, r), item in layer.tiles.items():
@@ -263,9 +265,9 @@ class MapModel:
                     obj.col += dx
                     obj.row += dy
                     if obj.free_x is not None:
-                        obj.free_x += dx * self.tile_size
+                        obj.free_x += dx * tw
                     if obj.free_y is not None:
-                        obj.free_y += dy * self.tile_size
+                        obj.free_y += dy * th
                     if (
                         -1 <= obj.col <= new_width
                         and -1 <= obj.row <= new_height
@@ -275,13 +277,15 @@ class MapModel:
                 layer.collisions = [
                     collision
                     for collision in layer.collisions
-                    if 0 <= collision.x + dx * self.tile_size < new_width * self.tile_size
-                    and 0 <= collision.y + dy * self.tile_size < new_height * self.tile_size
+                    if 0 <= collision.x + dx * tw < new_width * tw
+                    and 0 <= collision.y + dy * th < new_height * th
                 ]
                 for collision in layer.collisions:
-                    collision.x += dx * self.tile_size
-                    collision.y += dy * self.tile_size
+                    collision.x += dx * tw
+                    collision.y += dy * th
         else:
+            tw = self.tile_width
+            th = self.tile_height
             for layer in self.layers:
                 layer.tiles = {
                     (c, r): item
@@ -297,8 +301,8 @@ class MapModel:
                 layer.collisions = [
                     collision
                     for collision in layer.collisions
-                    if collision.x < new_width * self.tile_size
-                    and collision.y < new_height * self.tile_size
+                    if collision.x < new_width * tw
+                    and collision.y < new_height * th
                 ]
 
         for layer in self.layers:

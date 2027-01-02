@@ -328,7 +328,8 @@ class MapCanvas(QWidget):
         prev_row: Optional[int] = None,
         extra_margin_tiles: int = 2,
     ) -> QRectF:
-        ts = float(self.project.tile_size)
+        tw = float(getattr(self.project, "tile_width", self.project.tile_size) or self.project.tile_size)
+        th = float(getattr(self.project, "tile_height", self.project.tile_size) or self.project.tile_size)
         bs = max(1, int(getattr(self.tool_context.brush_settings, "brush_size", 1)))
         sel = self.tool_context.selected_asset
         sel_w = int(getattr(sel, "cols_count", 1) or 1) if sel is not None else 1
@@ -343,10 +344,10 @@ class MapCanvas(QWidget):
         off_x = float(layer.offset_x) if layer is not None else 0.0
         off_y = float(layer.offset_y) if layer is not None else 0.0
         return QRectF(
-            off_x + (c_min - span_x) * ts,
-            off_y + (r_min - span_y) * ts,
-            (c_max - c_min + 1 + span_x * 2) * ts,
-            (r_max - r_min + 1 + span_y * 2) * ts,
+            off_x + (c_min - span_x) * tw,
+            off_y + (r_min - span_y) * th,
+            (c_max - c_min + 1 + span_x * 2) * tw,
+            (r_max - r_min + 1 + span_y * 2) * th,
         )
 
     def _queue_vp_dirty_world(self, world_rect: QRectF) -> None:

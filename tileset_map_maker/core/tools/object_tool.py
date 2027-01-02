@@ -3,7 +3,7 @@
 import math
 from typing import List, Optional
 from PyQt6.QtCore import QPointF, QRectF
-from .base import BaseTool, ToolContext
+from .base import BaseTool, ToolContext, tile_dims
 from ...models.layer import MapItem, Layer
 from ..history import Command
 
@@ -106,7 +106,7 @@ class ObjectTool(BaseTool):
         if not layer or layer.locked:
             return
 
-        ts = context.project.tile_size
+        tw, th = tile_dims(context.project)
         click_px_x = context.cursor_pixel_x
         click_px_y = context.cursor_pixel_y
         self.drag_start_pos = QPointF(click_px_x, click_px_y)
@@ -117,7 +117,7 @@ class ObjectTool(BaseTool):
         if len(self.selected_ids) == 1:
             primary = layer.get_object(self.selected_ids[0])
             if primary:
-                ox, oy = primary.get_pixel_pos(ts)
+                ox, oy = primary.get_pixel_pos(tw, th)
                 w = primary.dest_w * abs(primary.scale_x)
                 h = primary.dest_h * abs(primary.scale_y)
                 rect = QRectF(ox, oy, w, h)
@@ -148,7 +148,7 @@ class ObjectTool(BaseTool):
         # Hit test objects from top to bottom
         hit_obj: Optional[MapItem] = None
         for obj in reversed(layer.objects):
-            ox, oy = obj.get_pixel_pos(ts)
+            ox, oy = obj.get_pixel_pos(tw, th)
             w = obj.dest_w * abs(obj.scale_x)
             h = obj.dest_h * abs(obj.scale_y)
             if ox <= click_px_x <= ox + w and oy <= click_px_y <= oy + h:
@@ -178,14 +178,14 @@ class ObjectTool(BaseTool):
         layer = context.active_layer
         dx = context.cursor_pixel_x - self.drag_start_pos.x()
         dy = context.cursor_pixel_y - self.drag_start_pos.y()
-        ts = context.project.tile_size
+        tw, th = tile_dims(context.project)
 
         if self.drag_mode == "rotate" and len(self.selected_ids) == 1:
             primary = layer.get_object(self.selected_ids[0])
             init = self.initial_states.get(primary.id)
             if primary and init:
-                init_x = init["free_x"] if init["free_x"] is not None else init["col"] * ts + init["offset_x"]
-                init_y = init["free_y"] if init["free_y"] is not None else init["row"] * ts + init["offset_y"]
+                init_x = init["free_x"] if init["free_x"] is not None else init["col"] * tw + init["offset_x"]
+                init_y = init["free_y"] if init["free_y"] is not None else init["row"] * th + init["offset_y"]
                 cx = init_x + primary.dest_w * primary.anchor_x
                 cy = init_y + primary.dest_h * primary.anchor_y
                 angle = math.degrees(math.atan2(context.cursor_pixel_y - cy, context.cursor_pixel_x - cx)) + 90.0
@@ -208,22 +208,22 @@ class ObjectTool(BaseTool):
             obj = layer.get_object(oid)
             init = self.initial_states.get(oid)
             if obj and init:
-                init_x = init["free_x"] if init["free_x"] is not None else init["col"] * ts + init["offset_x"]
-                init_y = init["free_y"] if init["free_y"] is not None else init["row"] * ts + init["offset_y"]
+                init_x = init["free_x"] if init["free_x"] is not None else init["col"] * tw + init["offset_x"]
+                init_y = init["free_y"] if init["free_y"] is not None else init["row"] * th + init["offset_y"]
 
                 target_x = init_x + dx
                 target_y = init_y + dy
 
                 if self.snap_to_grid:
-                    target_x = round(target_x / ts) * ts
-                    target_y = round(target_y / ts) * ts
+                    target_x = round(target_x / tw) * tw
+                    target_y = round(target_y / th) * th
 
                 obj.free_x = target_x
                 obj.free_y = target_y
-                obj.col = int(target_x // ts)
-                obj.row = int(target_y // ts)
-                obj.offset_x = int(target_x % ts)
-                obj.offset_y = int(target_y % ts)
+                obj.col = int(target_x // tw)
+                obj.row = int(target_y // th)
+                obj.offset_x = int(target_x % tw)
+                obj.offset_y = int(target_y % th)
 
     def on_release(self, col: int, row: int, context: ToolContext) -> None:
         if not self.is_active or not context.active_layer:
@@ -345,17 +345,17 @@ class ObjectTool(BaseTool):
             return
 
         layer = context.active_layer
-        ts = context.project.tile_size
+        tw, th = tile_dims(context.project)
         objs = [layer.get_object(oid) for oid in self.selected_ids if layer.get_object(oid)]
         if len(objs) < 2:
             return
 
         states_before = {o.id: self._capture_state(o) for o in objs}
 
-        lefts = [o.get_pixel_pos(ts)[0] for o in objs]
-        rights = [o.get_pixel_pos(ts)[0] + o.dest_w * abs(o.scale_x) for o in objs]
-        tops = [o.get_pixel_pos(ts)[1] for o in objs]
-        bottoms = [o.get_pixel_pos(ts)[1] + o.dest_h * abs(o.scale_y) for o in objs]
+        lefts = [o.get_pixel_pos(tw, th)[0] for o in objs]
+        rights = [o.get_pixel_pos(tw, th)[0] + o.dest_w * abs(o.scale_x) for o in objs]
+        tops = [o.get_pixel_pos(tw, th)[1] for o in objs]
+        bottoms = [o.get_pixel_pos(tw, th)[1] + o.dest_h * abs(o.scale_y) for o in objs]
 
         min_left, max_right = min(lefts), max(rights)
         min_top, max_bottom = min(tops), max(bottoms)
@@ -363,7 +363,7 @@ class ObjectTool(BaseTool):
         center_v = (min_top + max_bottom) / 2.0
 
         for o in objs:
-            curr_x, curr_y = o.get_pixel_pos(ts)
+            curr_x, curr_y = o.get_pixel_pos(tw, th)
             ow = o.dest_w * abs(o.scale_x)
             oh = o.dest_h * abs(o.scale_y)
 
@@ -383,10 +383,10 @@ class ObjectTool(BaseTool):
 
             o.free_x = new_x
             o.free_y = new_y
-            o.col = int(new_x // ts)
-            o.row = int(new_y // ts)
-            o.offset_x = int(new_x % ts)
-            o.offset_y = int(new_y % ts)
+            o.col = int(new_x // tw)
+            o.row = int(new_y // th)
+            o.offset_x = int(new_x % tw)
+            o.offset_y = int(new_y % th)
 
         states_after = {o.id: self._capture_state(o) for o in objs}
         cmd = MultiObjectTransformCommand(layer, states_before, states_after, f"Wyrównanie: {alignment}")
@@ -401,7 +401,7 @@ class ObjectTool(BaseTool):
             return
 
         layer = context.active_layer
-        ts = context.project.tile_size
+        tw, th = tile_dims(context.project)
         objs = [layer.get_object(oid) for oid in self.selected_ids if layer.get_object(oid)]
         if len(objs) < 3:
             return
@@ -409,29 +409,29 @@ class ObjectTool(BaseTool):
         states_before = {o.id: self._capture_state(o) for o in objs}
 
         if direction == "horizontal":
-            objs.sort(key=lambda o: o.get_pixel_pos(ts)[0])
-            first_x = objs[0].get_pixel_pos(ts)[0]
-            last_x = objs[-1].get_pixel_pos(ts)[0]
+            objs.sort(key=lambda o: o.get_pixel_pos(tw, th)[0])
+            first_x = objs[0].get_pixel_pos(tw, th)[0]
+            last_x = objs[-1].get_pixel_pos(tw, th)[0]
             total_span = last_x - first_x
             step = total_span / (len(objs) - 1)
 
             for i, o in enumerate(objs):
                 new_x = first_x + i * step
                 o.free_x = new_x
-                o.col = int(new_x // ts)
-                o.offset_x = int(new_x % ts)
+                o.col = int(new_x // tw)
+                o.offset_x = int(new_x % tw)
         elif direction == "vertical":
-            objs.sort(key=lambda o: o.get_pixel_pos(ts)[1])
-            first_y = objs[0].get_pixel_pos(ts)[1]
-            last_y = objs[-1].get_pixel_pos(ts)[1]
+            objs.sort(key=lambda o: o.get_pixel_pos(tw, th)[1])
+            first_y = objs[0].get_pixel_pos(tw, th)[1]
+            last_y = objs[-1].get_pixel_pos(tw, th)[1]
             total_span = last_y - first_y
             step = total_span / (len(objs) - 1)
 
             for i, o in enumerate(objs):
                 new_y = first_y + i * step
                 o.free_y = new_y
-                o.row = int(new_y // ts)
-                o.offset_y = int(new_y % ts)
+                o.row = int(new_y // th)
+                o.offset_y = int(new_y % th)
 
         states_after = {o.id: self._capture_state(o) for o in objs}
         cmd = MultiObjectTransformCommand(layer, states_before, states_after, f"Dystrybucja: {direction}")

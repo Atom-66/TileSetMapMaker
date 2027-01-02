@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Atom-66
 from math import floor
 
-from .base import BaseTool, ToolContext
+from .base import BaseTool, ToolContext, tile_dims
 from ...models.asset import AssetType, SelectedSubTile
 
 
@@ -14,14 +14,14 @@ class EyedropperTool(BaseTool):
 
     def on_press(self, col: int, row: int, context: ToolContext) -> None:
         project = context.project
-        size = project.tile_size
+        tw, th = tile_dims(project)
         active = context.active_layer
-        world_x = col * size + (active.offset_x if active else 0)
-        world_y = row * size + (active.offset_y if active else 0)
+        world_x = col * tw + (active.offset_x if active else 0)
+        world_y = row * th + (active.offset_y if active else 0)
         # The canvas supplies the precise position within the clicked cell.
-        if (floor(context.cursor_pixel_x / size), floor(context.cursor_pixel_y / size)) == (col, row):
-            world_x += context.cursor_pixel_x - col * size
-            world_y += context.cursor_pixel_y - row * size
+        if (floor(context.cursor_pixel_x / tw), floor(context.cursor_pixel_y / th)) == (col, row):
+            world_x += context.cursor_pixel_x - col * tw
+            world_y += context.cursor_pixel_y - row * th
 
         layers = list(reversed(project.get_render_order_layers()))
         if active in layers:
@@ -34,21 +34,21 @@ class EyedropperTool(BaseTool):
             if project.isolated_layer_id and project.isolated_layer_id != layer.id:
                 continue
             x, y = world_x - layer.offset_x, world_y - layer.offset_y
-            cell = floor(x / size), floor(y / size)
+            cell = floor(x / tw), floor(y / th)
             tile = layer.get_tile(*cell)
             if tile is not None and self._pick_item(tile, context):
                 return
             for item in reversed(layer.objects):
-                left, top = item.get_pixel_pos(size)
+                left, top = item.get_pixel_pos(tw, th)
                 if item.object_type in ("png_map_reference", "png_map_raster", "tiled_image_layer"):
-                    cell_x, cell_y = floor((x - left) / size), floor((y - top) / size)
-                    sx, sy = cell_x * size, cell_y * size
+                    cell_x, cell_y = floor((x - left) / tw), floor((y - top) / th)
+                    sx, sy = cell_x * tw, cell_y * th
                     if 0 <= sx < item.source_w and 0 <= sy < item.source_h:
                         asset = context.asset_manager.get_asset(item.asset_id)
                         if asset is None:
                             continue
-                        sw = min(size, item.source_w - sx)
-                        sh = min(size, item.source_h - sy)
+                        sw = min(tw, item.source_w - sx)
+                        sh = min(th, item.source_h - sy)
                         image = context.asset_manager.get_image(asset.id)
                         if image is None or image.isNull():
                             continue
