@@ -66,7 +66,7 @@ from .widgets.switch_toggle import SwitchToggle
 from .widgets.update_toast import UpdateToastWidget
 from .toolbar_manager import ToolbarManager, CustomizableToolBar, ToolbarEditModeBanner
 from .minimap_widget import MinimapWidget
-from .dialogs import MapSettingsDialog, NewMapDialog, ExportDialog, ShortcutsDialog, PreferencesDialog, UpdateDialog
+from .dialogs import MapSettingsDialog, NewMapDialog, ExportDialog, TmxExportScopeDialog, ShortcutsDialog, PreferencesDialog, UpdateDialog
 from .dock_manager import DockManager
 from .drag_safety import DragSafetyManager
 from .dialogs.path_generator_dialog import PathGeneratorDialog
@@ -3173,6 +3173,69 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def export_tmx_dialog(self) -> None:
+        map_count = len(self.project.maps)
+        scope = TmxExportScopeDialog.SCOPE_ACTIVE
+        if map_count > 1:
+            scope_dialog = TmxExportScopeDialog(self.project, self)
+            if not scope_dialog.exec():
+                return
+            scope = (
+                scope_dialog.selected_scope
+                or TmxExportScopeDialog.SCOPE_ACTIVE
+            )
+            if scope == TmxExportScopeDialog.SCOPE_ACTIVE:
+                active_name = self.project.get_active_map().name
+                msg = QMessageBox(self)
+                msg.setIcon(QMessageBox.Icon.Warning)
+                msg.setWindowTitle(tr("dialog.tmx.export_title"))
+                msg.setText(
+                    tr(
+                        "dialog.tmx.active_only_warning",
+                        name=active_name,
+                        others=map_count - 1,
+                    )
+                )
+                btn_continue = msg.addButton(
+                    tr("dialog.tmx.active_only_continue"),
+                    QMessageBox.ButtonRole.AcceptRole,
+                )
+                msg.addButton(QMessageBox.StandardButton.Cancel)
+                msg.setDefaultButton(btn_continue)
+                msg.exec()
+                if msg.clickedButton() != btn_continue:
+                    return
+        if scope == TmxExportScopeDialog.SCOPE_ALL:
+            default_dir = (
+                os.path.dirname(self.project.file_path)
+                if self.project.file_path
+                else ""
+            )
+            output_dir = QFileDialog.getExistingDirectory(
+                self,
+                tr("dialog.tmx.export_all_dir_title"),
+                default_dir,
+            )
+            if not output_dir:
+                return
+            if not ProjectIO.export_maps_tmx(
+                self.project, self.asset_manager, output_dir
+            ):
+                QMessageBox.critical(
+                    self,
+                    tr("dialog.tmx.export_title"),
+                    ProjectIO.get_last_error()
+                    or tr("dialog.tmx.export_error"),
+                )
+                return
+            message = tr(
+                "dialog.tmx.export_all_success",
+                count=map_count,
+                path=output_dir,
+            )
+            if hasattr(self, "notification_banner"):
+                self.notification_banner.show_message(message, "success")
+            self.statusBar().showMessage(message, 5000)
+            return
         path, _ = QFileDialog.getSaveFileName(
             self,
             tr("dialog.tmx.export_title"),

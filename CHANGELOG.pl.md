@@ -4,6 +4,16 @@
 
 Wszystkie istotne zmiany w projekcie **TileSet Map Maker** są dokumentowane w tym pliku.
 
+## [9.18.0] - 2027-01-02
+
+### Dodano — Wybór zakresu eksportu TMX w projektach wielomapowych (aktywna mapa lub wszystkie mapy)
+
+- **Dialog zakresu eksportu TMX (`ui/dialogs/export_dialog.py`, `ui/main_window.py`):** gdy projekt zawiera więcej niż jedną mapę, `MainWindow.export_tmx_dialog()` otwiera teraz `TmxExportScopeDialog` zamiast po cichu eksportować tylko aktywną mapę. Dialog pokazuje nazwę projektu, liczbę map i opisuje oba zakresy, z przetłumaczonymi tekstami EN/PL dla `Tylko aktywna mapa ('<nazwa>')` i `Wszystkie mapy (osobne pliki .tmx)`. Projekty z jedną mapą zachowują dotychczasowy przepływ zapisu pliku.
+- **Jawne ostrzeżenie przy eksporcie tylko aktywnej mapy:** wybór samej aktywnej mapy w projekcie wielomapowym pokazuje ostrzeżenie z nazwą aktywnej mapy i liczbą pozostałych map, które NIE zostaną zapisane do TMX, z przyciskiem potwierdzenia `Eksportuj tylko aktywną mapę` i opcją anulowania.
+- **Eksport wszystkich map (`core/project_io.py`):** nowa metoda `ProjectIO.export_maps_tmx(project, asset_manager, output_dir)` zapisuje po jednym pliku `<bezpieczna nazwa mapy>.tmx` dla każdej mapy projektu (te same zasady bezpiecznych nazw co `export_maps_png`: znaki Unicode są zachowywane, nieprawidłowe znaki zastępowane przez `_`, pusta nazwa używa id mapy, duplikaty nazw dostają sufiksy `_2`, `_3`, … dzięki czemu żadna mapa nie jest nadpisywana), tymczasowo przełącza `project.active_map_id` dla każdej mapy i zawsze przywraca pierwotną aktywną mapę w bloku `finally`. `ProjectIO.export_tmx(project, asset_manager, file_path)` zachowuje dotychczasową sygnaturę i eksport aktywnej mapy dla kompatybilności.
+- **Atomowy zapis TMX (`core/external_formats.py`):** `TiledTMX.export_project()` zapisuje teraz plik TMX do pliku tymczasowego w katalogu docelowym, wykonuje fsync i atomowo zastępuje plik docelowy, usuwając plik tymczasowy przy błędzie.
+- **Testy regresyjne (`tests/test_tmx_multimap_export.py`):** projekt z 3 mapami eksportuje 3 bezpiecznie nazwane pliki `.tmx` ze zgodnymi id map, wymiarami i zawartością kafelków, id aktywnej mapy pozostaje bez zmian, eksport tylko aktywnej mapy zachowuje sygnaturę, duplikaty nazw pozostają unikalne, nieudany eksport przywraca aktywną mapę bez częściowego TMX/plików tymczasowych, opcje dialogu zakresu, przepływ eksportu wszystkich map w MainWindow oraz przepływ ostrzeżenia przy eksporcie aktywnej mapy.
+
 ## [9.17.11] - 2027-01-02
 
 ### Naprawiono — Eksport TMX: grupy warstw, puste warstwy i kafelki bez GID

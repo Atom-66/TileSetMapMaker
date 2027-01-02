@@ -229,3 +229,64 @@ class ExportDialog(QDialog):
                 tr("dialog.export.error_title"),
                 tr("dialog.export.failure"),
             )
+
+
+class TmxExportScopeDialog(QDialog):
+    """Dialog for choosing whether TMX export covers the active map or all maps."""
+
+    SCOPE_ACTIVE = "active"
+    SCOPE_ALL = "all"
+
+    def __init__(
+        self,
+        project: Project,
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__(parent)
+        self.project = project
+        self.selected_scope: Optional[str] = None
+        self.setWindowTitle(tr("dialog.tmx.export_title"))
+        self.resize(460, 240)
+
+        layout = QVBoxLayout(self)
+        self.lbl_info = QLabel(
+            tr(
+                "dialog.tmx.scope_info",
+                project=project.name,
+                count=len(project.maps),
+            )
+        )
+        self.lbl_info.setWordWrap(True)
+        layout.addWidget(self.lbl_info)
+
+        self.lbl_hint = QLabel(tr("dialog.tmx.scope_hint"))
+        self.lbl_hint.setWordWrap(True)
+        self.lbl_hint.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        layout.addWidget(self.lbl_hint)
+
+        layout.addStretch()
+
+        active_name = project.get_active_map().name
+        self.btn_active = QPushButton(
+            " " + tr("dialog.tmx.scope_active", name=active_name)
+        )
+        self.btn_active.setIcon(IconFactory.get_icon("export", 14))
+        self.btn_active.clicked.connect(
+            lambda: self._choose(self.SCOPE_ACTIVE)
+        )
+        layout.addWidget(self.btn_active)
+
+        self.btn_all = QPushButton(" " + tr("dialog.tmx.scope_all"))
+        self.btn_all.setIcon(IconFactory.get_icon("export", 16))
+        self.btn_all.setProperty("class", "primary")
+        self.btn_all.clicked.connect(lambda: self._choose(self.SCOPE_ALL))
+        layout.addWidget(self.btn_all)
+
+        self.btn_cancel = QPushButton(" " + tr("dialog.map.cancel"))
+        self.btn_cancel.setIcon(IconFactory.get_icon("close", 14))
+        self.btn_cancel.clicked.connect(self.reject)
+        layout.addWidget(self.btn_cancel)
+
+    def _choose(self, scope: str) -> None:
+        self.selected_scope = scope
+        self.accept()

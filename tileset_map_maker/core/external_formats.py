@@ -6,6 +6,7 @@ import math
 import os
 import shutil
 import struct
+import tempfile
 import xml.etree.ElementTree as ET
 import zlib
 from pathlib import PureWindowsPath
@@ -766,7 +767,32 @@ class TiledTMX:
             tileset.insert(insertion_index, tile_node)
 
         ET.indent(root, space="  ")
-        ET.ElementTree(root).write(file_path, encoding="utf-8", xml_declaration=True)
+        target_dir = os.path.dirname(os.path.abspath(file_path))
+        os.makedirs(target_dir, exist_ok=True)
+        fd, temp_path = tempfile.mkstemp(
+            dir=target_dir,
+            prefix=f".{os.path.basename(file_path)}.",
+            suffix=".tmp",
+        )
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                ET.ElementTree(root).write(
+                    handle, encoding="utf-8", xml_declaration=True
+                )
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_path, file_path)
+            try:
+                dir_fd = os.open(target_dir, os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
 
     @staticmethod
     def _add_properties(node: ET.Element, properties: Dict[str, object]) -> None:

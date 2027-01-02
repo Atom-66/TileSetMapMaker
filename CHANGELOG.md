@@ -4,6 +4,16 @@
 
 All notable changes to **TileSet Map Maker** are documented in this file.
 
+## [9.18.0] - 2027-01-02
+
+### Added — Scoped TMX export for multi-map projects (active map or all maps)
+
+- **TMX export scope dialog (`ui/dialogs/export_dialog.py`, `ui/main_window.py`):** when a project contains more than one map, `MainWindow.export_tmx_dialog()` now opens `TmxExportScopeDialog` instead of silently exporting only the active map. The dialog shows the project name, map count and explains both scopes, with localized EN/PL texts for `Active map only ('<name>')` and `All maps (separate .tmx files)`. Single-map projects keep the previous save-file flow.
+- **Explicit warning for active-only export:** choosing only the active map in a multi-map project shows a warning naming the active map and the number of other maps that will NOT be saved to TMX, with an `Export Active Map Only` confirmation button and a Cancel option.
+- **Export all maps (`core/project_io.py`):** new `ProjectIO.export_maps_tmx(project, asset_manager, output_dir)` writes one `<safe map name>.tmx` per project map (same safe-name rules as `export_maps_png`, Unicode preserved, invalid characters replaced with `_`, empty names fall back to the map id, duplicate names get `_2`, `_3`, … suffixes so no map is overwritten), temporarily switches `project.active_map_id` per map and always restores the original active map in a `finally` block. `ProjectIO.export_tmx(project, asset_manager, file_path)` keeps its existing signature and active-map behavior for compatibility.
+- **Atomic TMX write (`core/external_formats.py`):** `TiledTMX.export_project()` now writes the TMX to a temporary file in the target directory, fsyncs it and atomically replaces the destination, cleaning up the temp file on failure.
+- **Regression tests (`tests/test_tmx_multimap_export.py`):** 3-map project exports 3 safely named `.tmx` files with matching map ids, dimensions and tile contents, active map id unchanged, active-only export keeps its signature, duplicate names stay unique, failed export restores the active map without leaving partial TMX/temp files, scope dialog options, MainWindow all-maps flow and active-only warning flow.
+
 ## [9.17.11] - 2027-01-02
 
 ### Fixed — TMX export: layer groups, empty layers and unmapped tiles

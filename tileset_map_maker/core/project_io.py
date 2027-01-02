@@ -621,6 +621,14 @@ class ProjectIO:
                         )
         return errors
 
+    @staticmethod
+    def _safe_map_export_name(name: str, fallback: str) -> str:
+        safe_name = "".join(
+            ch if ch.isalnum() or ch in ("-", "_") else "_"
+            for ch in (name or "")
+        ).strip("_")
+        return safe_name or fallback
+
     @classmethod
     def export_maps_png(
         cls,
@@ -635,10 +643,7 @@ class ProjectIO:
         try:
             for map_model in project.maps.values():
                 project.active_map_id = map_model.id
-                safe_name = "".join(
-                    ch if ch.isalnum() or ch in ("-", "_") else "_"
-                    for ch in map_model.name
-                ).strip("_") or map_model.id
+                safe_name = cls._safe_map_export_name(map_model.name, map_model.id)
                 if not cls.export_png(
                     project,
                     render_engine,
@@ -827,6 +832,42 @@ class ProjectIO:
             return True
         except (ExternalFormatError, OSError, ValueError) as exc:
             cls._set_error(f"Błąd eksportu TMX '{file_path}': {exc}")
+            return False
+
+    @classmethod
+    def export_maps_tmx(
+        cls,
+        project: Project,
+        asset_manager: AssetManager,
+        output_dir: str,
+    ) -> bool:
+        """Export every project map to a separate TMX without changing the active map."""
+        try:
+            os.makedirs(output_dir, exist_ok=True)
+            previous_map_id = project.active_map_id
+            used_names: set = set()
+            try:
+                for map_model in project.maps.values():
+                    project.active_map_id = map_model.id
+                    base_name = cls._safe_map_export_name(
+                        map_model.name, map_model.id
+                    )
+                    safe_name = base_name
+                    suffix = 2
+                    while safe_name.casefold() in used_names:
+                        safe_name = f"{base_name}_{suffix}"
+                        suffix += 1
+                    used_names.add(safe_name.casefold())
+                    target = os.path.join(output_dir, f"{safe_name}.tmx")
+                    TiledTMX.export_project(project, asset_manager, target)
+                cls._last_error = None
+                return True
+            finally:
+                project.active_map_id = previous_map_id
+        except (ExternalFormatError, OSError, ValueError) as exc:
+            cls._set_error(
+                f"Błąd eksportu TMX do katalogu '{output_dir}': {exc}"
+            )
             return False
 
     @classmethod
